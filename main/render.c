@@ -99,3 +99,22 @@ void render_cell(uint16_t *fb, bool flip, const font_t *f, int x, int y, const c
     if (cursor == 2) render_fill(fb, flip, x, y + f->h - 3, f->w, 3, c->fg);
     if (cursor == 3) render_fill(fb, flip, x, y, 2, f->h, c->fg);
 }
+
+uint32_t render_utf8(const char **s)
+{
+    const unsigned char *p = (const unsigned char *)*s;
+    const unsigned b = p[0];
+    int more = b >= 0xf0 && b <= 0xf4 ? 3 : b >= 0xe0 && b < 0xf0 ? 2 : b >= 0xc2 && b < 0xe0 ? 1 : 0;
+    uint32_t cp = more ? b & (0x3f >> more) : b;
+    int used = 1;
+    for (; used <= more; used++) {
+        if ((p[used] & 0xc0) != 0x80) break; // also true for the NUL: we stop there
+        cp = cp << 6 | (p[used] & 63);
+    }
+    if (!more && b >= 0x80) cp = 0xfffd; // a lone continuation byte, C0, C1, F5..FF
+    static const uint32_t least[] = {0, 0x80, 0x800, 0x10000};
+    if (used <= more || cp < least[more] || cp > 0x10ffff || (cp >= 0xd800 && cp < 0xe000)) cp = 0xfffd;
+    if (cp < 0x20 || (cp >= 0x7f && cp < 0xa0)) cp = 0xfffd; // not text: never draw it
+    *s = (const char *)p + used;
+    return cp;
+}

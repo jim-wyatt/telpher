@@ -49,8 +49,56 @@ static void press(int r, int c, uint32_t t)
 static void rel(int r, int c, uint32_t t) { key_event_t e; keymap_event(r, c, false, t, &e); }
 static void tap(int r, int c, uint32_t t) { press(r, c, t); rel(r, c, t + 50); }
 
+// Decode a string whose NUL is the last byte of a malloc'ed block, so that
+// a sanitizer build notices any read beyond it. Returns the code points as
+// "U+XXXX " text.
+static const char *utf8_of(const char *bytes, size_t n)
+{
+    static char out[256];
+    char *buf = malloc(n + 1);
+    memcpy(buf, bytes, n);
+    buf[n] = 0;
+    const char *p = buf;
+    out[0] = 0;
+    while (*p) {
+        const uint32_t cp = render_utf8(&p);
+        assert(p <= buf + n);
+        sprintf(out + strlen(out), "%X ", cp);
+    }
+    free(buf);
+    return out;
+}
+#define UTF8(what, s, want) do { \
+        if (strcmp(utf8_of(s, sizeof(s) - 1), want)) { printf("FAIL utf8 %s: got %s\n", what, utf8_of(s, sizeof(s) - 1)); exit(1); } \
+        printf("ok   utf8 %s\n", what); } while (0)
+
+static void utf8_unit(void)
+{
+    UTF8("ASCII", "Hi!", "48 69 21 ");
+    UTF8("2 bytes", "\xc3\xa9", "E9 ");
+    UTF8("3 bytes", "\xe2\x82\xac", "20AC ");
+    UTF8("4 bytes", "\xf0\x9f\x98\x80", "1F600 ");
+    UTF8("cut after 1st of 2", "a\xc3", "61 FFFD ");
+    UTF8("cut after 1st of 3", "a\xe0", "61 FFFD ");
+    UTF8("cut after 2nd of 3", "a\xe2\x82", "61 FFFD ");
+    UTF8("cut after 1st of 4", "a\xf0", "61 FFFD ");
+    UTF8("cut after 2nd of 4", "a\xf0\x9f", "61 FFFD ");
+    UTF8("cut after 3rd of 4", "a\xf0\x9f\x98", "61 FFFD ");
+    UTF8("broken, then ASCII", "\xe2\x82z", "FFFD 7A ");
+    UTF8("broken, then a new character", "\xe2\xc3\xa9", "FFFD E9 ");
+    UTF8("lone continuation bytes", "\x80\xbf", "FFFD FFFD ");
+    UTF8("C0 and C1 (overlong)", "\xc0\xaf\xc1\xbf", "FFFD FFFD FFFD FFFD ");
+    UTF8("overlong 3 bytes", "\xe0\x80\xaf", "FFFD ");
+    UTF8("overlong 4 bytes", "\xf0\x80\x80\xaf", "FFFD ");
+    UTF8("surrogate", "\xed\xa0\x80", "FFFD ");
+    UTF8("above U+10FFFF", "\xf4\x90\x80\x80", "FFFD ");
+    UTF8("F5 and FF", "\xf5\xff", "FFFD FFFD ");
+    UTF8("control characters", "a\n\x1b\x7f\xc2\x85", "61 FFFD FFFD FFFD FFFD ");
+}
+
 static int unit(void)
 {
+    utf8_unit();
     key_event_t e;
     term_init(24, 80);
     tap(2, 1, 0); EXPECT("q", "q");

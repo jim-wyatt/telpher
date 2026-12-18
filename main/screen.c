@@ -72,9 +72,7 @@ static void use_font(int index)
 static void put_text(cell_t *row, int col, const char *s, uint32_t color)
 {
     while (*s && col < s_cols) {
-        uint32_t cp = (unsigned char)*s++;
-        if (cp >= 0xe0) { cp = (cp & 15) << 12 | (s[0] & 63) << 6 | (s[1] & 63); s += 2; }
-        else if (cp >= 0xc0) { cp = (cp & 31) << 6 | (s[0] & 63); s += 1; }
+        const uint32_t cp = render_utf8(&s);
         row[col++] = (cell_t){.cp = cp, .fg = rgb565(color), .bg = rgb565(0x1c2833)};
     }
 }
@@ -82,7 +80,7 @@ static void put_text(cell_t *row, int col, const char *s, uint32_t color)
 static int text_width(const char *s)
 {
     int n = 0;
-    for (; *s; s++) n += (*s & 0xc0) != 0x80;
+    while (*s) { render_utf8(&s); n++; } // as many as put_text draws
     return n;
 }
 
@@ -217,6 +215,8 @@ bool screen_start(void)
     s_shown = heap_caps_calloc(n, sizeof(cell_t), MALLOC_CAP_SPIRAM);
     s_flip = setting_get_int("flip", 0);
     s_brightness = setting_get_int("bright", 70);
+    if (s_brightness > 100) s_brightness = 100; // the same limits as the keys
+    if (s_brightness < 5) s_brightness = 5;
     int f = setting_get_int("font", 1);
     use_font(f >= 0 && f < N_FONTS ? f : 1);
     if (!s_lock || !s_next || !s_shown || !term_init(s_rows, s_cols)) return false;

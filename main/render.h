@@ -30,3 +30,9 @@ bool font_open(font_t *f, const uint8_t *data);
 void render_cell(uint16_t *fb, bool flip, const font_t *f, int x, int y, const cell_t *c, int cursor);
 // Fill a landscape rectangle.
 void render_fill(uint16_t *fb, bool flip, int x, int y, int w, int h, uint16_t color);
+// Next character of a UTF-8 string that comes from outside (a Wi-Fi name, say).
+// Moves *s on by at least one byte and never past the terminating NUL. A broken
+// or cut-off sequence, an overlong form, a surrogate, a value above U+10FFFF
+// and a control character each give U+FFFD; decoding resumes at the next byte
+// that is not a continuation byte of the broken sequence.
+uint32_t render_utf8(const char **s);
