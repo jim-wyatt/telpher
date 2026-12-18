@@ -19,6 +19,15 @@
 #include "update.h"
 #include "vpn.h"
 
+// A task of its own, not an esp_timer: writing the log can block, and the Wi-Fi
+// needs the timer task. It ends after this, so its stack is lent for a minute only.
+static void log_stacks_later(void *arg)
+{
+    vTaskDelay(pdMS_TO_TICKS(60000));
+    board_log_stacks("60 s after start");
+    vTaskDelete(NULL);
+}
+
 void app_main(void)
 {
     board_init();                 // first: it resets the chip that also powers the Wi-Fi
@@ -37,4 +46,6 @@ void app_main(void)
         ESP_LOGE("main", "Not enough memory for the console");
         if (update_on_trial()) esp_restart();
     }
+    // Once Wi-Fi and the first session are likely up, and again after each SSH session.
+    xTaskCreate(log_stacks_later, "stacks", 3072, NULL, 1, NULL);
 }

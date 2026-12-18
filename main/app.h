@@ -62,6 +62,8 @@ void wifi_screen(void);                   // full-screen settings; returns when 
 
 /* ---- board.c ------------------------------------------------------------ */
 void board_init(void);
+bool board_settings_were_reset(void);     // NVS had to be erased at this start
+void board_log_stacks(const char *when);  // log each task's unused stack
 typedef struct { bool valid, charging, usb; float volts, amps; int percent; } battery_t;
 battery_t board_battery(void);
 void board_clock_from_network(void);      // after SNTP: also set the RTC

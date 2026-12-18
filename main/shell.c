@@ -332,7 +332,7 @@ static void cmd_ssh(int argc, char **argv)
     ssh_target_t t;
     if (argc < 2) { con_printf("usage: ssh [user@]host[:port]   or a saved name (see: host)\n"); return; }
     if (parse_target(argv[1], &t) && need_network(&t)) ssh_run(&t, NULL);
-    ESP_LOGI("shell", "Stack never used: %u bytes", (unsigned)uxTaskGetStackHighWaterMark(NULL));
+    board_log_stacks("after ssh");
 }
 
 // The console is one key press away while nothing is connected yet.
@@ -364,6 +364,7 @@ static void auto_session(void)
             }
         }
         const ssh_result_t r = ssh_run(&t, NULL);
+        board_log_stacks("after ssh");
         if (r == SSH_ENDED || r == SSH_REFUSED) return;
         if (esp_timer_get_time() - t0 > 60000000) wait = 2; // it had worked for a while: try again soon
         if (key_within(wait * 1000)) return;
@@ -461,6 +462,7 @@ static void cmd_claude(int argc, char **argv)
              "\\; set -s escape-time 10 \\; set -g status off; "
              "else exec claude; fi'", dir);
     ssh_run(&t, command);
+    board_log_stacks("after ssh");
 }
 
 /* ---- Commands: Wi-Fi ------------------------------------------------------ */
@@ -616,6 +618,13 @@ void shell_task(void *arg)
     con_printf("\n");
     cmd_info(0, NULL);
     con_printf("\nType " C_HI "help" C_0 " for commands, " C_HI "keys" C_0 " for the special keys.\n\n");
+    if (board_settings_were_reset()) {
+        con_printf(C_ERR "All settings were lost:" C_0 " the settings memory could not be read and was\n"
+                   "erased. Wi-Fi, saved servers, the passphrase and this Tab5's keys are gone.\n"
+                   "Join Wi-Fi again (" C_HI "wifi" C_0 "). The Tab5 has new keys now: give your servers the\n"
+                   "one " C_HI "key" C_0 " shows, and the hub the one " C_HI "vpn" C_0 " shows. Each server's own key is\n"
+                   "asked about again, as at a first connection.\n\n");
+    }
     s_running = true;
     if (unlock()) auto_session();
     for (;;) {

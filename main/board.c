@@ -142,10 +142,36 @@ static void clock_init(void)
     if (rx8130_time_is_valid(s_rtc, &valid) == ESP_OK && valid) rx8130_sync_system_from_rtc(s_rtc);
 }
 
+// The console starts later than NVS: it says so then.
+static bool s_settings_reset;
+bool board_settings_were_reset(void) { return s_settings_reset; }
+
+// Unused stack of each task, to see on the board how close any comes. Needs
+// the trace facility (on already, for the task list).
+void board_log_stacks(const char *when)
+{
+    const UBaseType_t cap = uxTaskGetNumberOfTasks() + 4;
+    TaskStatus_t *t = malloc(cap * sizeof(*t)); // not on the stack: this runs in small tasks
+    if (!t) return;
+    const UBaseType_t n = uxTaskGetSystemState(t, cap, NULL);
+    char line[160];
+    int len = 0;
+    for (UBaseType_t i = 0; i < n; i++) {
+        // several lines rather than one cut short: the tasks at the end matter as much
+        if (len > (int)sizeof(line) - 40) { ESP_LOGI("stack", "%s", line); len = 0; }
+        if (!len) len = snprintf(line, sizeof(line), "Stack never used (bytes), %s:", when);
+        len += snprintf(line + len, sizeof(line) - len, " %.16s=%u", t[i].pcTaskName, (unsigned)t[i].usStackHighWaterMark * (unsigned)sizeof(StackType_t));
+    }
+    if (len) ESP_LOGI("stack", "%s", line);
+    free(t);
+}
+
 void board_init(void)
 {
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_LOGW("board", "The settings memory could not be used (%s): erased, all settings are gone", esp_err_to_name(err));
+        s_settings_reset = true;
         ESP_ERROR_CHECK(nvs_flash_erase());
         err = nvs_flash_init();
     }
