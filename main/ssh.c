@@ -1,0 +1,458 @@
+/*
+ * The SSH client, on top of libssh.
+ *
+ *   connect -> check the server's identity -> log in -> open a terminal on
+ *   the other side -> pass keys out and text in until it closes
+ *
+ * Identity: the first time you connect to a host, you are shown its key
+ * fingerprint and asked; the answer is saved in NVS. If the key is ever
+ * different, the connection is refused (someone may be in the middle), until
+ * `forget-host` removes the saved one.
+ *
+ * Login: first this board's own key (Ed25519, made on first use and kept in
+ * NVS; `key` prints the public half for ~/.ssh/authorized_keys), then a
+ * password, which is never stored and never logged.
+ *
+ * Only libssh and app.h are used, so test/ can also run this file on the PC.
+ */
+#include <errno.h>
+#include <fcntl.h>
+#include <libssh/libssh.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "app.h"
+
+int ssh_send_keepalive(ssh_session session); // declared in libssh/server.h, works for clients too
+
+#ifndef QUIET_S
+#define QUIET_S 30  // nothing from the server for so long: ask if it is still there
+#endif
+#define ANSWER_S 10 // and give it this long to answer
+
+static int64_t now_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
+}
+
+static void wipe(void *p, size_t n) // a plain memset() at the end of a function is optimised away
+{
+    for (volatile unsigned char *c = p; n; n--) *c++ = 0;
+}
+
+// Text from the other side, or from anyone in between until we know who it is:
+// without the control characters that would change our own screen.
+static const char *harmless(const char *text)
+{
+    static char out[200];
+    snprintf(out, sizeof(out), "%s", text ? text : "");
+    for (char *c = out; *c; c++) if ((unsigned char)*c < 0x20 || *c == 0x7f) *c = '?';
+    return out;
+}
+
+// As a static library libssh has to be started by hand, once.
+static bool library_ready(void)
+{
+    static bool ready;
+    // It looks for ~/.ssh/id_* and known_hosts. There are no users or home
+    // folders here (ours are in NVS), so point it at one that doesn't exist.
+    setenv("HOME", "/nohome", 0);
+    if (!ready) ready = ssh_init() == SSH_OK;
+    if (!ready) con_printf(C_ERR "libssh did not start" C_0 "\n");
+    return ready;
+}
+
+/* ---- This board's key --------------------------------------------------- */
+static ssh_key load_key(bool create)
+{
+    static char pem[600];
+    ssh_key key = NULL;
+    if (setting_get("ssh", "key", pem, sizeof(pem)) &&
+        ssh_pki_import_privkey_base64(pem, NULL, NULL, NULL, &key) == SSH_OK) {
+        wipe(pem, sizeof(pem));
+        return key;
+    }
+    if (!create) return NULL;
+    char *out = NULL;
+    if (ssh_pki_generate(SSH_KEYTYPE_ED25519, 0, &key) != SSH_OK) return NULL;
+    if (ssh_pki_export_privkey_base64(key, NULL, NULL, NULL, &out) == SSH_OK) {
+        const bool saved = setting_set("ssh", "key", out);
+        wipe(out, strlen(out));
+        ssh_string_free_char(out);
+        if (saved) return key;
+    }
+    ssh_key_free(key); // a key we can't keep is of no use
+    return NULL;
+}
+
+void ssh_show_key(void)
+{
+    if (!library_ready()) return;
+    ssh_key key = load_key(true);
+    char *b64 = NULL;
+    if (!key || ssh_pki_export_pubkey_base64(key, &b64) != SSH_OK) {
+        con_printf(C_ERR "could not make a key" C_0 "\n");
+    } else {
+        con_printf("This Tab5's public key. Add it as one line to ~/.ssh/authorized_keys on the\n"
+                   "server, and it will let you in without a password:\n\n" C_HI "ssh-ed25519 %s tab5" C_0 "\n\n", b64);
+    }
+    ssh_string_free_char(b64);
+    ssh_key_free(key);
+}
+
+void ssh_new_key(void)
+{
+    setting_set("ssh", "key", NULL);
+    ssh_show_key();
+}
+
+/* ---- Is this really the right server? ------------------------------------ */
+// NVS keys are limited to 15 characters: use a hash of "host:port" (FNV-1a).
+static void host_slot(const char *host, int port, char out[16])
+{
+    char name[80];
+    snprintf(name, sizeof(name), "%s:%d", host, port);
+    uint64_t h = 14695981039346656037ull;
+    for (const char *p = name; *p; p++) h = (h ^ (unsigned char)*p) * 1099511628211ull;
+    snprintf(out, 16, "%014llx", (unsigned long long)(h & 0xffffffffffffffull));
+}
+
+void ssh_forget_host(const char *host, int port)
+{
+    char slot[16];
+    host_slot(host, port, slot);
+    setting_set("sshhosts", slot, NULL);
+}
+
+static bool check_host(ssh_session s, const ssh_target_t *t)
+{
+    ssh_key key = NULL;
+    unsigned char *hash = NULL;
+    size_t len = 0;
+    if (ssh_get_server_publickey(s, &key) != SSH_OK) return false;
+    const int rc = ssh_get_publickey_hash(key, SSH_PUBLICKEY_HASH_SHA256, &hash, &len);
+    const char *type = ssh_key_type_to_char(ssh_key_type(key));
+    char fp[80] = "", known[80], slot[16];
+    if (rc == SSH_OK) {
+        char *f = ssh_get_fingerprint_hash(SSH_PUBLICKEY_HASH_SHA256, hash, len);
+        if (f) snprintf(fp, sizeof(fp), "%s", f);
+        ssh_string_free_char(f);
+        ssh_clean_pubkey_hash(&hash);
+    }
+    bool ok = false;
+    host_slot(t->host, t->port, slot);
+    if (!fp[0]) {
+        con_printf(C_ERR "could not read the server's key" C_0 "\n");
+    } else if (setting_get("sshhosts", slot, known, sizeof(known))) {
+        ok = strcmp(known, fp) == 0;
+        if (!ok) {
+            con_printf("\n" C_ERR "THE SERVER'S KEY HAS CHANGED" C_0 " - not connecting.\n"
+                       "Either the server was reinstalled, or something is pretending to be it.\n"
+                       "  saved: %s\n  now:   %s\n"
+                       "If you expected this: forget-host %s%s", known, fp, t->host, "");
+            if (t->port != 22) con_printf(":%d", t->port);
+            con_printf("\n");
+        }
+    } else {
+        char answer[8];
+        con_printf("First connection to %s. Its %s key is\n  " C_HI "%s" C_0 "\n", t->host, type, fp);
+        if (con_ask("Trust it and continue? (yes/no) ", answer, sizeof(answer), false) && (answer[0] | 32) == 'y') {
+            if (!setting_set("sshhosts", slot, fp)) con_printf("It can't be saved, so you will be asked again.\n");
+            ok = true;
+        }
+    }
+    ssh_key_free(key);
+    return ok;
+}
+
+/* ---- Log in -------------------------------------------------------------- */
+// The server asks, we answer: usually one question for a password or a code.
+static int ask_interactive(ssh_session s)
+{
+    char secret[128];
+    int rc = ssh_userauth_kbdint(s, NULL, NULL);
+    for (int round = 0; rc == SSH_AUTH_INFO && round < 20; round++) {
+        const int n = ssh_userauth_kbdint_getnprompts(s);
+        for (int i = 0; i < n; i++) {
+            char echo = 0;
+            const char *q = ssh_userauth_kbdint_getprompt(s, i, &echo);
+            if (!con_ask(q ? harmless(q) : "? ", secret, sizeof(secret), !echo)) return SSH_AUTH_ERROR; // Ctrl+C
+            ssh_userauth_kbdint_setanswer(s, i, secret);
+            wipe(secret, sizeof(secret));
+        }
+        rc = ssh_userauth_kbdint(s, NULL, NULL);
+    }
+    return rc == SSH_AUTH_INFO ? SSH_AUTH_ERROR : rc;
+}
+
+// Some servers want two proofs: then the first one gives SSH_AUTH_PARTIAL, and
+// the list of what they accept next has changed.
+static bool login(ssh_session s, const ssh_target_t *t)
+{
+    int rc = ssh_userauth_none(s, NULL); // also tells us which methods the server accepts
+    bool key_tried = false;
+    for (int wrong = 0, steps = 0; wrong < 3 && steps < 12; steps++) {
+        if (rc == SSH_AUTH_SUCCESS) return true;
+        if (rc == SSH_AUTH_ERROR) return false;
+        const int methods = ssh_userauth_list(s, NULL);
+        if (methods & SSH_AUTH_METHOD_PUBLICKEY && !key_tried) {
+            key_tried = true;
+            ssh_key key = load_key(false);
+            if (key) {
+                rc = ssh_userauth_publickey(s, NULL, key);
+                ssh_key_free(key);
+            }
+            continue;
+        }
+        if (methods & SSH_AUTH_METHOD_PASSWORD) {
+            char prompt[128], secret[128];
+            snprintf(prompt, sizeof(prompt), "%s@%s's password: ", t->user, t->host);
+            if (!con_ask(prompt, secret, sizeof(secret), true)) return false;
+            rc = ssh_userauth_password(s, NULL, secret);
+            wipe(secret, sizeof(secret));
+        } else if (methods & SSH_AUTH_METHOD_INTERACTIVE) {
+            rc = ask_interactive(s);
+        } else {
+            con_printf("This server only accepts keys. Type " C_HI "key" C_0 " to see this Tab5's key.\n");
+            return false;
+        }
+        if (rc == SSH_AUTH_DENIED) {
+            wrong++;
+            con_printf("Permission denied.\n");
+        }
+    }
+    return false;
+}
+
+/* ---- The TCP connection --------------------------------------------------- */
+// Opened here rather than by libssh, whose own code for it stumbles over lwIP.
+static int open_connection(const char *host, int port, int timeout_s)
+{
+    char service[8];
+    snprintf(service, sizeof(service), "%d", port);
+    const struct addrinfo hints = {.ai_family = AF_INET, .ai_socktype = SOCK_STREAM};
+    struct addrinfo *res = NULL;
+    if (getaddrinfo(host, service, &hints, &res) != 0 || !res) {
+        con_printf(C_ERR "%s: name not found" C_0 "\n", host);
+        return -1;
+    }
+    const int fd = socket(AF_INET, SOCK_STREAM, 0);
+    int err = fd < 0 ? errno : 0;
+    if (!err) {
+        fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK); // so that we can give up in time
+        if (connect(fd, res->ai_addr, res->ai_addrlen) != 0 && (err = errno) == EINPROGRESS) {
+            fd_set w;
+            FD_ZERO(&w);
+            FD_SET(fd, &w);
+            struct timeval tv = {.tv_sec = timeout_s};
+            socklen_t len = sizeof(err);
+            if (select(fd + 1, NULL, &w, NULL, &tv) <= 0) err = ETIMEDOUT;
+            else getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len);
+        }
+    }
+    freeaddrinfo(res);
+    if (err) {
+        con_printf(C_ERR "%s port %d: %s" C_0 "\n", host, port,
+                   err == ETIMEDOUT ? "no answer (is it on, and does its firewall allow SSH?)"
+                   : err == ECONNREFUSED || err == ECONNRESET ? "connection refused (no SSH server there?)" : strerror(err));
+        if (fd >= 0) close(fd);
+        return -1;
+    }
+    const int on = 1;
+    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on)); // send every key at once
+    return fd;
+}
+
+/* ---- The session ---------------------------------------------------------- */
+enum { LOST = -1, LEFT = -2, KILLED = -3 }; // or the exit status of what ran there, 0 and up
+
+static int how_it_ended(ssh_channel ch)
+{
+    uint32_t status = 0;
+    char *signal = NULL;
+    int core;
+    if (ssh_channel_get_exit_state(ch, &status, &signal, &core) != SSH_OK) return LOST; // it didn't say
+    const bool killed = signal != NULL;
+    ssh_string_free_char(signal);
+    return killed ? KILLED : (int)(status & 0xff);
+}
+
+static int pump(ssh_session s, ssh_channel ch)
+{
+    static char buf[8192];
+    int rows, cols, r, c;
+    int64_t heard = now_ms();
+    term_get_size(&rows, &cols);
+    for (;;) {
+        bool busy = false;
+        // Text from the server. A few rounds at most, so keys (Ctrl+C!) still
+        // get through while something floods the screen.
+        for (int i = 0; i < 4; i++) {
+            const int n = ssh_channel_read_nonblocking(ch, buf, sizeof(buf), 0);
+            if (n == SSH_ERROR) return LOST;
+            if (n <= 0) break;
+            term_write(buf, n);
+            heard = now_ms();
+            busy = true;
+        }
+        if (ssh_channel_is_closed(ch) || ssh_channel_is_eof(ch)) return how_it_ended(ch);
+        // Keys, and the terminal's own answers to queries
+        key_event_t k;
+        while (keys_get(&k, busy ? 0 : 10)) {
+            if (k.code == KEY_DISCONNECT) return LEFT;
+            term_key(&k);
+            busy = true;
+        }
+        size_t n;
+        while ((n = term_read_output(buf, sizeof(buf))) > 0) {
+            if (ssh_channel_write(ch, buf, n) == SSH_ERROR) return LOST;
+            busy = true;
+        }
+        term_get_size(&r, &c); // the font size was changed
+        if (r != rows || c != cols) {
+            rows = r;
+            cols = c;
+            ssh_channel_change_pty_size(ch, cols, rows);
+        }
+        // Also keeps routers from dropping a quiet connection. Its result says
+        // nothing, but no answer takes as long as we are willing to wait.
+        if (now_ms() - heard > QUIET_S * 1000) {
+            heard = now_ms();
+            ssh_send_keepalive(s);
+            if (!ssh_is_connected(s) || now_ms() - heard >= ANSWER_S * 1000 - 500) return LOST;
+            heard = now_ms();
+        }
+    }
+}
+
+// Connected, the right server, logged in. Otherwise NULL, and *why says whether
+// trying again later makes sense.
+static ssh_session log_in_to(const ssh_target_t *t, ssh_result_t *why)
+{
+    *why = SSH_REFUSED;
+    if (!library_ready()) return NULL;
+    *why = SSH_LOST;
+    con_printf(C_DIM "Connecting to %s port %d..." C_0 "\n", t->host, t->port);
+    socket_t fd = open_connection(t->host, t->port, 10);
+    if (fd < 0) return NULL;
+    ssh_session s = ssh_new();
+    if (!s) { close(fd); return NULL; }
+    const long timeout_s = 15;
+    const bool process_config = false;
+    ssh_options_set(s, SSH_OPTIONS_PROCESS_CONFIG, &process_config);
+    ssh_options_set(s, SSH_OPTIONS_HOST, t->host);
+    ssh_options_set(s, SSH_OPTIONS_PORT, &t->port);
+    ssh_options_set(s, SSH_OPTIONS_USER, t->user);
+    ssh_options_set(s, SSH_OPTIONS_TIMEOUT, &timeout_s);
+    ssh_options_set(s, SSH_OPTIONS_FD, &fd); // libssh closes it at the end
+
+    if (ssh_connect(s) != SSH_OK) {
+        con_printf(C_ERR "%s" C_0 "\n", harmless(ssh_get_error(s)));
+    } else if (!check_host(s, t)) {
+        *why = SSH_REFUSED;
+    } else if (!login(s, t)) {
+        *why = ssh_is_connected(s) ? SSH_REFUSED : SSH_LOST;
+        con_printf(C_ERR "Not logged in." C_0 "\n");
+    } else {
+        const long answer_s = ANSWER_S;
+        ssh_options_set(s, SSH_OPTIONS_TIMEOUT, &answer_s);
+        return s;
+    }
+    ssh_disconnect(s);
+    ssh_free(s);
+    return NULL;
+}
+
+static void hang_up(ssh_session s, ssh_channel ch)
+{
+    if (ch) {
+        ssh_channel_close(ch);
+        ssh_channel_free(ch);
+    }
+    ssh_disconnect(s);
+    ssh_free(s);
+}
+
+ssh_result_t ssh_run(const ssh_target_t *t, const char *command)
+{
+    ssh_result_t result;
+    ssh_session s = log_in_to(t, &result);
+    if (!s) return result;
+    result = SSH_LOST;
+    bool started = false;
+    int rows, cols;
+    term_get_size(&rows, &cols);
+    ssh_channel ch = ssh_channel_new(s);
+    if (ch && ssh_channel_open_session(ch) == SSH_OK) {
+        ssh_channel_request_env(ch, "COLORTERM", "truecolor"); // many servers ignore these two
+        ssh_channel_request_env(ch, "LANG", "C.UTF-8");
+        // Terminal modes: only the line speed (38400), the rest as the
+        // server likes it. (libssh would copy our serial port's modes.)
+        static const unsigned char MODES[] = {128, 0, 0, 0x96, 0, 129, 0, 0, 0x96, 0, 0};
+        started = ssh_channel_request_pty_size_modes(ch, "xterm-256color", cols, rows, MODES, sizeof(MODES)) == SSH_OK &&
+                  (command ? ssh_channel_request_exec(ch, command) : ssh_channel_request_shell(ch)) == SSH_OK;
+    }
+    if (!started) {
+        con_printf(C_ERR "%s" C_0 "\n", harmless(ssh_get_error(s)));
+    } else {
+        char label[110];
+        snprintf(label, sizeof(label), "ssh %s@%s", t->user, t->host);
+        status_left(label);
+        term_discard_output();
+        const int status = pump(s, ch);
+        term_reset();
+        status_left("");
+        if (status == LOST) {
+            con_printf("\n" C_ERR "Connection lost%s%s" C_0 "\n", ssh_is_connected(s) ? "" : ": ", ssh_is_connected(s) ? "." : harmless(ssh_get_error(s)));
+        } else if (status == LEFT) {
+            result = SSH_ENDED;
+            con_printf("\n" C_DIM "Disconnected." C_0 "\n");
+        } else {
+            result = status == 0 ? SSH_ENDED : SSH_FAILED;
+            con_printf("\n" C_DIM "Connection to %s closed%s." C_0 "\n", t->host, status == KILLED ? ", the session was stopped there" : "");
+        }
+    }
+    hang_up(s, ch);
+    return result;
+}
+
+/* ---- What a command prints, as data --------------------------------------- */
+ssh_result_t ssh_fetch(const ssh_target_t *t, const char *command, bool (*take)(void *ctx, const void *data, size_t n), void *ctx)
+{
+    static char buf[8192];
+    ssh_result_t why;
+    ssh_session s = log_in_to(t, &why);
+    if (!s) return why;
+    bool ok = false;
+    ssh_channel ch = ssh_channel_new(s);
+    // No terminal: it would change line endings, and an image has those too.
+    if (ch && ssh_channel_open_session(ch) == SSH_OK && ssh_channel_request_exec(ch, command) == SSH_OK) {
+        for (int quiet = 0; quiet < 80;) { // give up after 20 silent seconds
+            const int n = ssh_channel_read_timeout(ch, buf, sizeof(buf), 0, 250);
+            if (n == SSH_ERROR) break;
+            if (n > 0) {
+                quiet = 0;
+                if (!take(ctx, buf, n)) break;
+            } else if (ssh_channel_is_eof(ch)) {
+                ok = how_it_ended(ch) == 0;
+                break;
+            } else {
+                quiet++;
+            }
+            key_event_t k;
+            if (keys_get(&k, 0) && (k.code == KEY_DISCONNECT || (k.code == KEY_CHAR && (k.mods & MOD_CTRL) && (k.cp | 32) == 'c'))) break;
+        }
+    }
+    hang_up(s, ch);
+    return ok ? SSH_ENDED : SSH_FAILED;
+}

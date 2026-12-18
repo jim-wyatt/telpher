@@ -1,0 +1,146 @@
+/*
+ * Battery, clock and saved settings.
+ */
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/time.h>
+#include <time.h>
+
+#include "app.h"
+#include "bsp/m5stack_tab5.h"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "ina226.h"
+#include "nvs.h"
+#include "nvs_flash.h"
+#include "rx8130.h"
+
+static const char *TAG = "board";
+
+static rx8130_handle_t s_rtc;
+static ina226_handle_t s_ina;
+static esp_io_expander_handle_t s_exp1;
+
+/* ---- Settings ---------------------------------------------------------------- */
+bool setting_get(const char *ns, const char *key, char *out, size_t cap)
+{
+    nvs_handle_t h;
+    out[0] = '\0';
+    if (nvs_open(ns, NVS_READONLY, &h) != ESP_OK) return false;
+    const esp_err_t err = nvs_get_str(h, key, out, &cap);
+    nvs_close(h);
+    if (err != ESP_OK) out[0] = '\0';
+    return err == ESP_OK;
+}
+
+bool setting_set(const char *ns, const char *key, const char *value)
+{
+    nvs_handle_t h;
+    if (nvs_open(ns, NVS_READWRITE, &h) != ESP_OK) return false;
+    esp_err_t err = value ? nvs_set_str(h, key, value) : nvs_erase_key(h, key);
+    if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_OK;
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    if (err != ESP_OK) ESP_LOGE(TAG, "Saving %s/%s: %s", ns, key, esp_err_to_name(err));
+    return err == ESP_OK;
+}
+
+int setting_get_int(const char *key, int fallback)
+{
+    char t[16];
+    return setting_get("cyberdeck", key, t, sizeof(t)) ? atoi(t) : fallback;
+}
+
+void setting_set_int(const char *key, int value)
+{
+    char t[16];
+    snprintf(t, sizeof(t), "%d", value);
+    setting_set("cyberdeck", key, t);
+}
+
+void setting_each(const char *ns, void (*fn)(const char *, const char *))
+{
+    nvs_iterator_t it = NULL;
+    for (esp_err_t e = nvs_entry_find(NVS_DEFAULT_PART_NAME, ns, NVS_TYPE_STR, &it); e == ESP_OK; e = nvs_entry_next(&it)) {
+        nvs_entry_info_t info;
+        char value[110];
+        nvs_entry_info(it, &info);
+        if (setting_get(ns, info.key, value, sizeof(value))) fn(info.key, value);
+    }
+    nvs_release_iterator(it);
+}
+
+/* ---- Charger and Wi-Fi power (expander 0x44) ----------------------------------- */
+static void set_output(uint32_t pin, bool level)
+{
+    esp_io_expander_set_dir(s_exp1, pin, IO_EXPANDER_OUTPUT);
+    esp_io_expander_set_level(s_exp1, pin, level);
+    esp_io_expander_set_output_mode(s_exp1, pin, IO_EXPANDER_OUTPUT_MODE_PUSH_PULL);
+}
+
+static void charger_init(void)
+{
+    s_exp1 = bsp_io_expander1_init(); // resets the chip: the charger and Wi-Fi go off
+    if (!s_exp1) return;
+    esp_io_expander_set_dir(s_exp1, IO_EXPANDER_PIN_NUM_6 | IO_EXPANDER_PIN_NUM_1 | IO_EXPANDER_PIN_NUM_2, IO_EXPANDER_INPUT);
+    set_output(IO_EXPANDER_PIN_NUM_4, 0);  // power-off pulse: keep low
+    set_output(IO_EXPANDER_PIN_NUM_5, 0);  // quick charge on
+    vTaskDelay(pdMS_TO_TICKS(50));
+    set_output(IO_EXPANDER_PIN_NUM_7, 1);  // charger on
+}
+
+battery_t board_battery(void)
+{
+    battery_t b = {0};
+    if (!s_ina || ina226_read_bus_voltage(s_ina, &b.volts) != ESP_OK || ina226_read_current(s_ina, &b.amps) != ESP_OK) return b;
+    uint32_t level = 0;
+    b.usb = s_exp1 && esp_io_expander_get_level(s_exp1, IO_EXPANDER_PIN_NUM_6, &level) == ESP_OK && level;
+    b.valid = b.volts > 5.0f;              // below that no battery is fitted
+    b.charging = b.usb && b.amps < -0.02f; // charging current reads negative
+    b.percent = (int)fminf(100, fmaxf(0, (b.volts - 6.0f) / (8.4f - 6.0f) * 100)); // two Li-ion cells, a rough guess
+    return b;
+}
+
+/* ---- Clock ------------------------------------------------------------------------ */
+void board_set_tz(const char *tz)
+{
+    setting_set("cyberdeck", "tz", tz);
+    setenv("TZ", tz, 1);
+    tzset();
+}
+
+void board_clock_from_network(void)
+{
+    if (s_rtc) rx8130_sync_rtc_from_system(s_rtc);
+}
+
+static void clock_init(void)
+{
+    char tz[64];
+    if (!setting_get("cyberdeck", "tz", tz, sizeof(tz))) snprintf(tz, sizeof(tz), "%s", CONFIG_CYBERDECK_TZ);
+    setenv("TZ", tz, 1);
+    tzset();
+    if (rx8130_new(bsp_i2c_get_handle(), RX8130_I2C_ADDRESS, &s_rtc) != ESP_OK) { s_rtc = NULL; return; }
+    rx8130_enable_backup(s_rtc);
+    rx8130_disable_interrupts(s_rtc);
+    bool valid = false;
+    if (rx8130_time_is_valid(s_rtc, &valid) == ESP_OK && valid) rx8130_sync_system_from_rtc(s_rtc);
+}
+
+void board_init(void)
+{
+    esp_err_t err = nvs_flash_init();
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        err = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(err);
+    ESP_ERROR_CHECK(bsp_i2c_init());
+    clock_init();
+    charger_init();
+    const ina226_config_t cfg = INA226_TAB5_CONFIG();
+    if (ina226_new(bsp_i2c_get_handle(), INA226_TAB5_ADDRESS, &cfg, &s_ina) != ESP_OK) s_ina = NULL;
+}

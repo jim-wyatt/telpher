@@ -1,0 +1,530 @@
+/*
+ * The console: a line editor and a handful of commands.
+ *
+ * Everything prints through con_printf() into the same terminal that SSH
+ * sessions use. One task runs the whole thing: while an SSH session is open,
+ * ssh_run() simply hasn't returned yet.
+ */
+#include <ctype.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include "app.h"
+#include "esp_chip_info.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "ping.h"
+#include "update.h"
+#include "vpn.h"
+
+#define MAX_LINE 256
+#define HISTORY  20
+
+/* ---- Printing ----------------------------------------------------------- */
+void con_printf(const char *fmt, ...)
+{
+    static char text[2048], out[2300]; // only the shell task prints
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(text, sizeof(text), fmt, ap);
+    va_end(ap);
+    size_t n = 0;
+    for (const char *p = text; *p && n < sizeof(out) - 2; p++) {
+        if (*p == '\n') out[n++] = '\r'; // a terminal needs both
+        out[n++] = *p;
+    }
+    term_write(out, n);
+}
+
+/* ---- Line editor -------------------------------------------------------- */
+typedef struct { const char *name, *args, *help; void (*run)(int argc, char **argv); } command_t;
+static const command_t COMMANDS[];
+
+static char s_history[HISTORY][MAX_LINE];
+static int s_history_count;
+static char s_typed[MAX_LINE], s_complete[MAX_LINE]; // Tab: what is there, and what all matches have in common
+static int s_matches;
+static volatile bool s_running;
+
+static void match(const char *name, const char *value)
+{
+    if (strncmp(name, s_typed, strlen(s_typed))) return;
+    if (++s_matches == 1) snprintf(s_complete, sizeof(s_complete), "%s", name);
+    size_t same = 0;
+    while (s_complete[same] && s_complete[same] == name[same]) same++;
+    s_complete[same] = '\0';
+}
+
+// Tab: complete a command (first word) or a saved host (after that).
+static void complete(char *line, int *len, int *pos)
+{
+    if (*pos != *len) return;
+    char *word = strrchr(line, ' ');
+    word = word ? word + 1 : line;
+    const size_t had = strlen(word);
+    if (!had) return;
+    strlcpy(s_typed, word, sizeof(s_typed));
+    s_matches = 0;
+    if (word == line) {
+        for (const command_t *c = COMMANDS; c->name; c++) match(c->name, "");
+    } else {
+        setting_each("hosts", match);
+    }
+    if (!s_matches) return;
+    const int add = snprintf(line + *len, MAX_LINE - *len, "%s%s", s_complete + had, s_matches == 1 ? " " : "");
+    *len = *pos = *len + add < MAX_LINE ? *len + add : MAX_LINE - 1;
+}
+
+static void redraw(const char *prompt, const char *line, int len, int pos, bool mask, int *drawn_row)
+{
+    int rows, cols, plen = 0;
+    term_get_size(&rows, &cols);
+    for (const char *p = prompt; *p; p++) { // prompt width without colour codes
+        if (*p == '\x1b') { while (*p && *p != 'm') p++; if (!*p) break; } else if ((*p & 0xc0) != 0x80) plen++;
+    }
+    if (*drawn_row > 0) con_printf("\x1b[%dA", *drawn_row);
+    con_printf("\r\x1b[J%s%s", prompt, mask ? "" : line);
+    const int end = plen + (mask ? 0 : len), want = plen + (mask ? 0 : pos);
+    if (end && end % cols == 0) con_printf("\n"); // the terminal waits at the margin: move on
+    const int up = end / cols - want / cols;
+    if (up > 0) con_printf("\x1b[%dA", up);
+    con_printf("\r");
+    if (want % cols) con_printf("\x1b[%dC", want % cols);
+    *drawn_row = want / cols;
+}
+
+static bool read_line(const char *prompt, char *line, size_t cap, bool mask, bool history)
+{
+    int len = 0, pos = 0, hist = s_history_count, drawn = 0;
+    bool done = false, ok = true;
+    if (cap > MAX_LINE) cap = MAX_LINE;
+    line[0] = '\0';
+    term_discard_output();
+    redraw(prompt, line, len, pos, mask, &drawn);
+    while (!done) {
+        key_event_t k;
+        if (!keys_get(&k, 1000)) continue;
+        const bool ctrl = k.mods & MOD_CTRL;
+        const uint32_t c = k.cp | (ctrl && k.cp >= 'A' && k.cp <= 'Z' ? 32 : 0);
+        if (k.code == KEY_CHAR && ctrl) {
+            if (c == 'c') { ok = false; done = true; }
+            else if (c == 'd' && len == 0) { ok = false; done = true; }
+            else if (c == 'a') pos = 0;
+            else if (c == 'e') pos = len;
+            else if (c == 'u') { memmove(line, line + pos, len - pos + 1); len -= pos; pos = 0; }
+            else if (c == 'k') { len = pos; line[len] = '\0'; }
+            else if (c == 'l') { con_printf("\x1b[2J\x1b[H"); drawn = 0; }
+            else if (c == 'w') {
+                int p = pos;
+                while (p > 0 && line[p - 1] == ' ') p--;
+                while (p > 0 && line[p - 1] != ' ') p--;
+                memmove(line + p, line + pos, len - pos + 1);
+                len -= pos - p;
+                pos = p;
+            }
+        } else if (k.code == KEY_CHAR && !(k.mods & MOD_ALT)) {
+            if (k.cp >= 0x20 && k.cp < 0x7f && len < (int)cap - 1) {
+                memmove(line + pos + 1, line + pos, len - pos + 1);
+                line[pos++] = k.cp;
+                len++;
+            }
+        } else {
+            switch (k.code) {
+            case KEY_ENTER: done = true; pos = len; break;
+            case KEY_BACKSPACE:
+                if (pos > 0) { memmove(line + pos - 1, line + pos, len - pos + 1); pos--; len--; }
+                break;
+            case KEY_DEL: if (pos < len) { memmove(line + pos, line + pos + 1, len - pos); len--; } break;
+            case KEY_LEFT: if (pos > 0) pos--; break;
+            case KEY_RIGHT: if (pos < len) pos++; break;
+            case KEY_HOME: pos = 0; break;
+            case KEY_END: pos = len; break;
+            case KEY_TAB: if (history) complete(line, &len, &pos); break;
+            case KEY_UP: case KEY_DOWN: {
+                const int to = hist + (k.code == KEY_UP ? -1 : 1);
+                if (!history || to < 0 || to > s_history_count) break;
+                hist = to;
+                snprintf(line, cap, "%s", hist < s_history_count ? s_history[hist] : "");
+                len = pos = strlen(line);
+                break;
+            }
+            default: break;
+            }
+        }
+        redraw(prompt, line, len, pos, mask, &drawn);
+    }
+    con_printf(ok ? "\n" : "^C\n");
+    if (ok && history && len && (!s_history_count || strcmp(s_history[s_history_count - 1], line))) {
+        if (s_history_count == HISTORY) memmove(s_history[0], s_history[1], (HISTORY - 1) * MAX_LINE);
+        else s_history_count++;
+        snprintf(s_history[s_history_count - 1], MAX_LINE, "%s", line);
+    }
+    return ok;
+}
+
+bool con_ask(const char *prompt, char *out, size_t cap, bool mask)
+{
+    return read_line(prompt, out, cap, mask, false);
+}
+
+/* ---- Commands: SSH ------------------------------------------------------- */
+static bool safe_name(const char *s) // host and user names: nothing a shell could misread
+{
+    for (; *s; s++) if (!isalnum((unsigned char)*s) && !strchr("._-:", *s)) return false;
+    return true;
+}
+
+// "[user@]host[:port]" or the name of a saved host
+static bool parse_target(const char *arg, ssh_target_t *t)
+{
+    char saved[110];
+    if (!strchr(arg, '@') && strlen(arg) <= 15 && setting_get("hosts", arg, saved, sizeof(saved))) arg = saved;
+    memset(t, 0, sizeof(*t));
+    t->port = 22;
+    const char *at = strchr(arg, '@');
+    if (at) snprintf(t->user, sizeof(t->user), "%.*s", (int)(at - arg), arg);
+    strlcpy(t->host, at ? at + 1 : arg, sizeof(t->host));
+    char *colon = strchr(t->host, ':');
+    if (colon) { t->port = atoi(colon + 1); *colon = '\0'; }
+    if (!t->user[0]) {
+        char prompt[96];
+        snprintf(prompt, sizeof(prompt), "User name on %s: ", t->host);
+        if (!con_ask(prompt, t->user, sizeof(t->user), false)) return false;
+    }
+    if (!t->user[0] || !t->host[0] || t->port < 1 || t->port > 65535 || !safe_name(t->host)) {
+        con_printf("That doesn't look like user@host or user@host:port\n");
+        return false;
+    }
+    return true;
+}
+
+static bool need_wifi(void)
+{
+    if (net_info().state == NET_UP) return true;
+    con_printf(C_DIM "Waiting for Wi-Fi..." C_0 "\n");
+    if (net_wait_up(20000)) return true;
+    con_printf(C_ERR "No Wi-Fi." C_0 " Type " C_HI "wifi" C_0 " to choose a network.\n");
+    return false;
+}
+
+// Wi-Fi, and the tunnel if the host is behind it.
+static bool need_network(const ssh_target_t *t)
+{
+    if (!need_wifi()) return false;
+    if (!vpn_covers(t->host) || vpn_state() == VPN_UP) return true;
+    con_printf(C_DIM "Waiting for the VPN..." C_0 "\n");
+    if (vpn_wait_up(15000)) return true;
+    con_printf(C_ERR "The VPN doesn't answer." C_0 " See: vpn\n");
+    return false;
+}
+
+bool shell_target(const char *arg, ssh_target_t *t) { return parse_target(arg, t) && need_network(t); }
+
+static void cmd_ssh(int argc, char **argv)
+{
+    ssh_target_t t;
+    if (argc < 2) { con_printf("usage: ssh [user@]host[:port]   or a saved name (see: host)\n"); return; }
+    if (parse_target(argv[1], &t) && need_network(&t)) ssh_run(&t, NULL);
+    ESP_LOGI("shell", "Stack never used: %u bytes", (unsigned)uxTaskGetStackHighWaterMark(NULL));
+}
+
+// The console is one key press away while nothing is connected yet.
+static bool key_within(uint32_t ms)
+{
+    key_event_t k;
+    return keys_get(&k, ms);
+}
+
+// Connect to the host chosen with `auto`, and again whenever the connection
+// drops or the session there breaks off (its computer or service restarts).
+// Returns when you end the session, press a key while it is waiting, or
+// when trying again makes no sense.
+static void auto_session(void)
+{
+    char name[16], saved[110];
+    ssh_target_t t;
+    if (!setting_get("cyberdeck", "auto", name, sizeof(name)) || !setting_get("hosts", name, saved, sizeof(saved)) ||
+        !strchr(saved, '@') || !parse_target(name, &t)) return;
+    for (int wait = 2;; wait = wait < 30 ? wait * 2 : 30) {
+        con_printf("\n" C_DIM "Connecting to %s by itself. Any key: stop and use the console." C_0 "\n", name);
+        const int64_t t0 = esp_timer_get_time();
+        while (net_info().state != NET_UP || (vpn_covers(t.host) && vpn_state() != VPN_UP)) {
+            if (key_within(200)) return;
+            if (net_info().state == NET_FAILED) return;
+            if (net_info().state == NET_IDLE && esp_timer_get_time() - t0 > 40000000) { // no network we know
+                wifi_screen();
+                if (net_info().state != NET_UP) return;
+            }
+        }
+        const ssh_result_t r = ssh_run(&t, NULL);
+        if (r == SSH_ENDED || r == SSH_REFUSED) return;
+        if (esp_timer_get_time() - t0 > 60000000) wait = 2; // it had worked for a while: try again soon
+        if (key_within(wait * 1000)) return;
+    }
+}
+
+static void cmd_auto(int argc, char **argv)
+{
+    char name[16], saved[110];
+    if (argc == 2 && !strcmp(argv[1], "off")) setting_set("cyberdeck", "auto", NULL);
+    else if (argc == 2) {
+        if (strlen(argv[1]) > 15 || !setting_get("hosts", argv[1], saved, sizeof(saved)) || !strchr(saved, '@')) {
+            con_printf("First save it, with its user name: host add %.15s user@address\n", argv[1]);
+            return;
+        }
+        setting_set("cyberdeck", "auto", argv[1]);
+    }
+    if (setting_get("cyberdeck", "auto", name, sizeof(name))) con_printf("Connects to " C_HI "%s" C_0 " at startup, and again after a drop.\n", name);
+    else con_printf("Doesn't connect by itself.   auto NAME   turns it on for a saved host.\n");
+    if (argc == 2 && strcmp(argv[1], "off")) auto_session();
+}
+
+static void print_host(const char *name, const char *value) { con_printf("  " C_HI "%-16s" C_0 "%s\n", name, value); }
+
+static void cmd_host(int argc, char **argv)
+{
+    if (argc == 4 && !strcmp(argv[1], "add")) {
+        if (strlen(argv[2]) > 15) { con_printf("The name can have 15 characters at most.\n"); return; }
+        if (strlen(argv[3]) > 105 || !setting_set("hosts", argv[2], argv[3])) con_printf(C_ERR "Could not save that." C_0 "\n");
+        else con_printf("Saved. Connect with: ssh %s\n", argv[2]);
+    } else if (argc == 3 && !strcmp(argv[1], "rm")) {
+        setting_set("hosts", argv[2], NULL);
+    } else {
+        con_printf("Saved hosts:\n");
+        setting_each("hosts", print_host);
+        con_printf(C_DIM "  host add NAME user@address[:port]     host rm NAME" C_0 "\n");
+    }
+}
+
+static void cmd_forget_host(int argc, char **argv)
+{
+    ssh_target_t t;
+    if (argc < 2) { con_printf("usage: forget-host host[:port]\n"); return; }
+    char with_user[100];
+    snprintf(with_user, sizeof(with_user), "%s%s", strchr(argv[1], '@') ? "" : "x@", argv[1]);
+    char saved[110];
+    const bool is_saved = setting_get("hosts", argv[1], saved, sizeof(saved));
+    if (parse_target(is_saved ? argv[1] : with_user, &t)) {
+        ssh_forget_host(t.host, t.port);
+        con_printf("Forgot the saved key of %s port %d.\n", t.host, t.port);
+    }
+}
+
+static void cmd_key(int argc, char **argv)
+{
+    if (argc == 2 && !strcmp(argv[1], "new")) {
+        char a[8];
+        if (con_ask("Replace this Tab5's key? Servers that know the old one will stop accepting it. (yes/no) ", a, sizeof(a), false) &&
+            (a[0] | 32) == 'y') ssh_new_key();
+        return;
+    }
+    ssh_show_key();
+}
+
+// Claude Code needs a full computer, so it runs on one and this is its
+// screen and keyboard. In tmux (if installed) the session survives losing
+// Wi-Fi: run `claude` again and it is where you left it.
+static void cmd_claude(int argc, char **argv)
+{
+    char where[110], dir[100], command[640];
+    if (argc >= 2) {
+        setting_set("cyberdeck", "claude", argv[1]);
+        setting_set("cyberdeck", "claude_dir", argc >= 3 ? argv[2] : NULL);
+    }
+    if (!setting_get("cyberdeck", "claude", where, sizeof(where))) {
+        con_printf("Runs Claude Code on another computer over SSH, and remembers where:\n"
+                   "  " C_HI "claude user@host [folder]" C_0 "     the first time\n"
+                   "  " C_HI "claude" C_0 "                        from then on\n"
+                   "That computer needs an SSH server and Claude Code (and tmux, to keep\n"
+                   "sessions alive when the connection drops).\n");
+        return;
+    }
+    if (!setting_get("cyberdeck", "claude_dir", dir, sizeof(dir))) strcpy(dir, "~");
+    for (const char *p = dir; *p; p++) { // it goes into a shell command on the other side
+        if (!isalnum((unsigned char)*p) && !strchr("~/._-", *p)) { con_printf("Folder names may only have letters, digits and ~ / . _ -\n"); return; }
+    }
+    ssh_target_t t;
+    if (!parse_target(where, &t) || !need_network(&t)) return;
+    snprintf(command, sizeof(command),
+             "exec \"${SHELL:-/bin/sh}\" -lic 'cd %s || exit; export COLORTERM=truecolor; "
+             "command -v claude >/dev/null || { echo \"Claude Code is not installed here.\"; exit 1; }; "
+             "if command -v tmux >/dev/null; then "
+             "exec tmux -L tab5 -T 256,RGB new-session -A -s claude -e COLORTERM=truecolor claude "
+             "\\; set -s escape-time 10 \\; set -g status off; "
+             "else exec claude; fi'", dir);
+    ssh_run(&t, command);
+}
+
+/* ---- Commands: Wi-Fi ------------------------------------------------------ */
+static void cmd_wifi(int argc, char **argv)
+{
+    if (net_info().state == NET_FAILED) con_printf(C_ERR "The Wi-Fi chip did not start" C_0 " (see the serial log).\n");
+    else wifi_screen();
+}
+
+static void cmd_vpn(int argc, char **argv)
+{
+    char key[48], addr[20], endpoint[80], network[24];
+    if (argc >= 2 && !strcmp(argv[1], "set")) {
+        if (argc != 6 || !vpn_set(argv[2], argv[3], argv[4], argv[5])) {
+            con_printf("That isn't right. Example:\n  vpn set 10.8.0.5 <the hub's public key> hub.example.com:51820 10.8.0.0/24\n"
+                       "The network has to contain our own address.\n");
+            return;
+        }
+        con_printf(C_DIM "Connecting..." C_0 "\n");
+        vTaskDelay(pdMS_TO_TICKS(1500)); // let it drop the old tunnel first
+        vpn_wait_up(10000);
+    }
+    if (vpn_public_key(key, sizeof(key))) con_printf("This Tab5's WireGuard public key, for the hub:\n  " C_HI "%s" C_0 "\n", key);
+    if (setting_get("vpn", "endpoint", endpoint, sizeof(endpoint)) && setting_get("vpn", "addr", addr, sizeof(addr)) &&
+        setting_get("vpn", "net", network, sizeof(network))) {
+        con_printf("Tunnel to %s: %s. We are %s; %s goes through it.\n", endpoint,
+                   vpn_state() == VPN_UP ? C_OK "up" C_0 : C_ERR "no answer" C_0, addr, network);
+    } else {
+        con_printf("No tunnel yet: vpn set OUR-ADDRESS HUB-KEY HUB:PORT NETWORK/BITS\n");
+    }
+}
+
+static void cmd_ping(int argc, char **argv)
+{
+    if (argc < 2) { con_printf("usage: ping host\n"); return; }
+    if (need_wifi()) ping_run(argv[1]);
+}
+
+/* ---- Commands: this board --------------------------------------------------- */
+static void cmd_info(int argc, char **argv)
+{
+    esp_chip_info_t chip;
+    esp_chip_info(&chip);
+    const battery_t b = board_battery();
+    const net_info_t n = net_info();
+    const uint32_t up = esp_timer_get_time() / 1000000;
+    int rows, cols;
+    term_get_size(&rows, &cols);
+    const char *L[] = {" ▗▄▄▄▄▄▄▄▄▄▖ ", " ▐ >_      ▌ ", " ▐         ▌ ", " ▝▀▀▀▀▀▀▀▀▀▘ ", " ▟▒▒▒▒▒▒▒▒▒▙ ", " ▜▒▒▒▒▒▒▒▒▒▛ ", "             ", "             "};
+#define ROW(i, label, ...) do { con_printf("\x1b[38;2;255;112;67m%s" C_0 "  " C_HI "%-9s" C_0, L[i], label); con_printf(__VA_ARGS__); con_printf("\n"); } while (0)
+    ROW(0, "board", "M5Stack Tab5, keyboard %s", keyboard_present() ? "attached" : "not attached");
+    ROW(1, "chip", "ESP32-P4 rev %d.%d, %d cores, 360 MHz", chip.revision / 100, chip.revision % 100, chip.cores);
+    ROW(2, "memory", "%u KB internal and %.1f MB PSRAM free", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1024,
+        heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1048576.0);
+    ROW(3, "screen", "%d x %d characters (%s font)", cols, rows, screen_font_name());
+    if (n.state == NET_UP) ROW(4, "wi-fi", "%s, %s, %d dBm", n.ssid, n.ip, n.rssi);
+    else ROW(4, "wi-fi", n.state == NET_STARTING || n.state == NET_JOINING ? "connecting..." : "not connected");
+    if (b.valid) ROW(5, "power", "%.2f V, %d %%%s", b.volts, b.percent, b.charging ? ", charging" : b.usb ? ", on USB" : "");
+    else ROW(5, "power", "no battery reading");
+    ROW(6, "uptime", "%lu h %lu min, ESP-IDF %s", (unsigned long)up / 3600, (unsigned long)up / 60 % 60, esp_get_idf_version());
+    ROW(7, "version", "%s%s", update_version(), update_on_trial() ? ", on trial (see: update)" : "");
+#undef ROW
+}
+
+static void cmd_date(int argc, char **argv)
+{
+    char text[64];
+    time_t now = time(NULL);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    strftime(text, sizeof(text), "%A %d %B %Y, %H:%M:%S %Z", &tm);
+    con_printf("%s\n", text);
+}
+
+static void cmd_tz(int argc, char **argv)
+{
+    if (argc < 2) {
+        con_printf("usage: tz ZONE   for example  EST5EDT,M3.2.0,M11.1.0  (US Eastern)\n"
+                   "                              PST8PDT,M3.2.0,M11.1.0  (US Pacific)\n"
+                   "                              CET-1CEST,M3.5.0,M10.5.0/3  (Central Europe)\n");
+        return;
+    }
+    board_set_tz(argv[1]);
+    cmd_date(0, NULL);
+}
+
+static void cmd_font(int argc, char **argv)
+{
+    const bool ok = argc == 2 && (!strcmp(argv[1], "+") || !strcmp(argv[1], "-")) && screen_font_step(argv[1][0] == '+' ? 1 : -1);
+    if (!ok) con_printf("usage: font + | font -     (now %s; also Ctrl+Alt with + and -)\n", screen_font_name());
+}
+
+static void cmd_flip(int argc, char **argv) { screen_flip(); }
+static void cmd_clear(int argc, char **argv) { con_printf("\x1b[2J\x1b[3J\x1b[H"); }
+
+static void cmd_restart(int argc, char **argv)
+{
+    con_printf("Restarting...\n");
+    vTaskDelay(pdMS_TO_TICKS(200));
+    esp_restart();
+}
+
+static void cmd_keys(int argc, char **argv)
+{
+    con_printf(C_HI "  Aa" C_0 "                     hold: Shift   tap: one capital   double tap: caps lock\n"
+               C_HI "  Sym" C_0 "                    the symbol at the top right of a key\n"
+               C_HI "  Sym + 1..0 - +" C_0 "         F1 .. F12\n"
+               C_HI "  Sym + arrows" C_0 "           Page Up, Page Down, Home, End\n"
+               C_HI "  Sym + Aa + up/down" C_0 "     scroll back through earlier text\n"
+               C_HI "  Ctrl + Alt + + / -" C_0 "     bigger / smaller text\n"
+               C_HI "  Ctrl + Alt + up/down" C_0 "   screen brightness\n"
+               C_HI "  Ctrl + Alt + Del" C_0 "       drop the SSH connection\n"
+               C_HI "  Alt + Enter" C_0 "            new line without sending (Claude Code)\n");
+}
+
+static void cmd_help(int argc, char **argv)
+{
+    for (const command_t *c = COMMANDS; c->name; c++) {
+        con_printf("  " C_HI "%-12s" C_0 "%-31s" C_DIM "%s" C_0 "\n", c->name, c->args, c->help);
+    }
+}
+
+static const command_t COMMANDS[] = {
+    {"ssh", "[user@]host[:port] | name", "open a session on another computer", cmd_ssh},
+    {"claude", "[user@host [folder]]", "Claude Code, running on another computer", cmd_claude},
+    {"host", "[add NAME user@host | rm NAME]", "saved hosts", cmd_host},
+    {"key", "[new]", "this Tab5's public key, to log in without a password", cmd_key},
+    {"forget-host", "host[:port]", "accept a server's new identity", cmd_forget_host},
+    {"wifi", "", "Wi-Fi settings", cmd_wifi},
+    {"vpn", "[set ADDRESS KEY HOST:PORT NET]", "WireGuard tunnel", cmd_vpn},
+    {"auto", "[NAME | off]", "connect to a saved host by itself", cmd_auto},
+    {"update", "[from NAME | keep | back]", "new version of this app, over the network", cmd_update},
+    {"ping", "host", "is it reachable?", cmd_ping},
+    {"info", "", "about this machine", cmd_info},
+    {"date", "", "", cmd_date},
+    {"tz", "ZONE", "time zone", cmd_tz},
+    {"font", "+ | -", "text size", cmd_font},
+    {"flip", "", "turn the picture upside down", cmd_flip},
+    {"keys", "", "what the special keys do", cmd_keys},
+    {"clear", "", "", cmd_clear},
+    {"restart", "", "", cmd_restart},
+    {"help", "", "", cmd_help},
+    {0},
+};
+
+bool shell_running(void) { return s_running; }
+
+void shell_task(void *arg)
+{
+    static char line[MAX_LINE];
+    con_printf("\n");
+    cmd_info(0, NULL);
+    con_printf("\nType " C_HI "help" C_0 " for commands, " C_HI "keys" C_0 " for the special keys.\n\n");
+    s_running = true;
+    auto_session();
+    for (;;) {
+        status_left("");
+        if (!read_line("\x1b[1;38;2;255;112;67mtab5" C_0 " > ", line, sizeof(line), false, true)) continue;
+        char *argv[8], *save = NULL;
+        int argc = 0;
+        for (char *w = strtok_r(line, " ", &save); w && argc < 8; w = strtok_r(NULL, " ", &save)) argv[argc++] = w;
+        if (!argc) continue;
+        const command_t *c = COMMANDS;
+        while (c->name && strcmp(c->name, argv[0])) c++;
+        if (c->name) c->run(argc, argv);
+        else con_printf("%s: no such command (try " C_HI "help" C_0 ")\n", argv[0]);
+    }
+}

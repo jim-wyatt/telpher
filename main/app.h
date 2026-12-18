@@ -1,0 +1,108 @@
+/*
+ * What the modules of the cyberdeck offer each other.
+ *
+ *   term.c / render.c / keymap.c   portable core (also tested on the PC)
+ *   screen.c     panel, drawing task, status bar
+ *   keyboard.c   Tab5 Keyboard (I2C) and typing over USB serial -> key queue
+ *   net.c        Wi-Fi through the ESP32-C6, time from the internet
+ *   board.c      battery, clock, charger, saved settings (NVS)
+ *   shell.c      the console: line editor and commands
+ *   ssh.c        the SSH client
+ *   update.c     new versions of this app, over SSH
+ */
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "term.h"
+
+/* ---- keyboard.c --------------------------------------------------------- */
+void keyboard_start(void);
+bool keyboard_present(void);
+// Next key, waiting up to timeout_ms. Scrolling, font size and brightness
+// keys are handled inside and never returned.
+bool keys_get(key_event_t *k, uint32_t timeout_ms);
+
+/* ---- screen.c ----------------------------------------------------------- */
+bool screen_start(void);
+bool screen_font_step(int step);          // -1 / +1; false at the end of the list
+void screen_flip(void);                   // turn the picture by 180 degrees
+int screen_brightness(int delta);         // returns the new value in percent
+void status_left(const char *text);       // left side of the status bar
+const char *screen_font_name(void);
+
+/* ---- net.c -------------------------------------------------------------- */
+typedef enum { NET_OFF, NET_STARTING, NET_IDLE, NET_JOINING, NET_UP, NET_FAILED } net_state_t;
+typedef struct {
+    net_state_t state;
+    char ssid[33], ip[16];
+    int rssi;
+} net_info_t;
+typedef struct { char ssid[33]; int rssi, channel; bool open, wifi6; } net_ap_t;
+
+void net_start(void);
+net_info_t net_info(void);
+bool net_wait_up(uint32_t timeout_ms);
+int net_scan(net_ap_t *out, int max);     // blocks about 3 s; -1 on error
+bool net_join(const char *ssid, const char *pass); // blocks; remembers the network if it works. pass NULL: the remembered one
+const char *net_problem(void);            // why joining failed, in words
+#define NET_MAX_SAVED 8
+int net_saved(char out[][33]);            // names of remembered networks, newest first
+bool net_is_saved(const char *ssid);
+void net_forget(const char *ssid);
+
+/* ---- wifi_ui.c ---------------------------------------------------------- */
+void wifi_screen(void);                   // full-screen settings; returns when left
+
+/* ---- board.c ------------------------------------------------------------ */
+void board_init(void);
+typedef struct { bool valid, charging, usb; float volts, amps; int percent; } battery_t;
+battery_t board_battery(void);
+void board_clock_from_network(void);      // after SNTP: also set the RTC
+void board_set_tz(const char *tz);
+
+// Settings in NVS. Strings; get returns false (and "") if not set.
+bool setting_get(const char *ns, const char *key, char *out, size_t cap);
+bool setting_set(const char *ns, const char *key, const char *value); // NULL: erase. False: not saved
+int setting_get_int(const char *key, int fallback);
+void setting_set_int(const char *key, int value);
+void setting_each(const char *ns, void (*fn)(const char *key, const char *value));
+
+/* ---- shell.c ------------------------------------------------------------ */
+void shell_task(void *arg);
+bool shell_running(void);                 // the console has started
+void con_printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+// Ask for a line. mask: show nothing while typing. false: Ctrl+C / Ctrl+D.
+bool con_ask(const char *prompt, char *out, size_t cap, bool mask);
+
+/* ---- ssh.c -------------------------------------------------------------- */
+typedef struct {
+    char user[33], host[65];
+    int port;
+} ssh_target_t;
+// Connect, log in and run until the session ends. command NULL: login shell.
+typedef enum {
+    SSH_ENDED,   // finished, or you left
+    SSH_LOST,    // no connection (any more): try again later
+    SSH_REFUSED, // trying again makes no sense
+    SSH_FAILED,  // what ran there broke off or ended with an error, e.g. tmux when its server was restarted
+} ssh_result_t;
+ssh_result_t ssh_run(const ssh_target_t *t, const char *command);
+// Run a command there without a terminal and hand over what it prints, piece by
+// piece. SSH_ENDED: all of it; SSH_FAILED: the command failed, take() said no
+// or Ctrl+C was pressed.
+ssh_result_t ssh_fetch(const ssh_target_t *t, const char *command, bool (*take)(void *ctx, const void *data, size_t n), void *ctx);
+void ssh_show_key(void);                  // this board's public key
+void ssh_new_key(void);
+void ssh_forget_host(const char *host, int port);
+
+// "[user@]host[:port]" or a saved name, and its network is up. Explains if not.
+bool shell_target(const char *arg, ssh_target_t *t);
+
+#define C_DIM "\x1b[2m"
+#define C_ERR "\x1b[91m"
+#define C_OK  "\x1b[92m"
+#define C_HI  "\x1b[96m"
+#define C_0   "\x1b[0m"

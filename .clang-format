@@ -1,0 +1,32 @@
+# C style (used by clangd's "Format Document/Selection").
+# 4-space indent, 100 columns, function braces on their own line, K&R braces
+# elsewhere, `char *p`. Formatting is never applied automatically (see
+# your editor's settings), so hand-aligned tables stay as they are.
+BasedOnStyle: LLVM
+IndentWidth: 4
+ContinuationIndentWidth: 4
+ColumnLimit: 100
+BreakBeforeBraces: Linux
+PointerAlignment: Right
+IndentCaseLabels: false
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortCaseLabelsOnASingleLine: true
+AllowShortFunctionsOnASingleLine: None
+AllowShortBlocksOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AlignConsecutiveMacros: Consecutive
+AlignConsecutiveShortCaseStatements:
+  Enabled: true
+AlignTrailingComments:
+  Kind: Always
+  OverEmptyLines: 0
+SpacesBeforeTrailingComments: 1
+AlignAfterOpenBracket: Align
+AlignEscapedNewlines: Left
+BinPackArguments: true
+BinPackParameters: true
+# Keep comments as written .
+ReflowComments: false
+# Keep include order as written (ESP-IDF headers sometimes depend on order).
+SortIncludes: Never
+MaxEmptyLinesToKeep: 2

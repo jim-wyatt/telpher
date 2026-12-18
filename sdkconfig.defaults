@@ -1,0 +1,106 @@
+# Settings for the M5Stack Tab5 (ESP32-P4, 16 MB flash, 32 MB PSRAM). The
+# board-level ones are based on M5Stack's M5Tab5-UserDemo (MIT licence).
+# Your own changes (idf.py menuconfig) go into sdkconfig, which git ignores.
+
+CONFIG_IDF_TARGET="esp32p4"
+# This board's ESP32-P4 is silicon revision v1.3. ESP-IDF 5.5+ targets v3.x
+# chips by default, so explicitly select "revisions below v3".
+CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y
+CONFIG_ESP32P4_REV_MIN_1=y
+
+# Flash: 16 MB quad SPI
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+
+# Logs go out over the USB-C port (USB-Serial/JTAG -> /dev/ttyACM0)
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+# CPU and memory
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_360=y
+CONFIG_IDF_EXPERIMENTAL_FEATURES=y
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_HEX=y
+CONFIG_SPIRAM_SPEED_200M=y
+CONFIG_CACHE_L2_CACHE_256KB=y
+CONFIG_CACHE_L2_CACHE_LINE_128B=y
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+
+# The audio library in the board package must use the same I2C driver as the
+# rest: mixing in the old one aborts at boot.
+# CONFIG_CODEC_I2C_BACKWARD_COMPATIBLE is not set
+
+# FreeRTOS: 1 ms tick so vTaskDelay(pdMS_TO_TICKS(1)) means what it says
+CONFIG_FREERTOS_HZ=1000
+CONFIG_FREERTOS_USE_TRACE_FACILITY=y
+CONFIG_FREERTOS_USE_STATS_FORMATTING_FUNCTIONS=y
+CONFIG_FREERTOS_VTASKLIST_INCLUDE_COREID=y
+CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
+
+# One frame buffer: the app draws only what changed, straight into it.
+CONFIG_BSP_LCD_DPI_BUFFER_NUMS=1
+
+# --- The app ------------------------------------------------------------------
+# BSP calls return errors instead of rebooting.
+# CONFIG_BSP_ERROR_CHECK is not set
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+
+# libssh: Mbed TLS with locking, because several tasks use it (SSH, SNTP...).
+CONFIG_MBEDTLS_THREADING_C=y
+CONFIG_MBEDTLS_THREADING_PTHREAD=y
+CONFIG_LWIP_NETIF_API=y
+# libssh refers to terminal settings (termios) even where it has no terminal.
+CONFIG_VFS_SUPPORT_TERMIOS=y
+# A modern key exchange that is also safe against future quantum computers;
+# OpenSSH 10 warns about servers and clients without one.
+CONFIG_LIBSSH_MLKEM=y
+# WireGuard does its cryptography in the TCP/IP task: its default 3 KB stack is
+# far too small for that.
+CONFIG_LWIP_TCPIP_TASK_STACK_SIZE=12288
+# Not for PPP itself: ESP-IDF stores a pointer in every network interface where
+# WireGuard keeps its own data, and crashes ("Load access fault") on mistaking
+# one for the other. With PPP enabled it stores its pointer elsewhere.
+CONFIG_LWIP_PPP_SUPPORT=y
+# Faster downloads: larger receive window.
+CONFIG_LWIP_TCP_WND_DEFAULT=32768
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=16384
+
+# --- Wi-Fi through the ESP32-C6 ----------------------------------------------
+CONFIG_SLAVE_IDF_TARGET_ESP32C6=y
+CONFIG_ESP_HOSTED=y
+CONFIG_ESP_HOSTED_HOST=y
+# Transport: 4-bit SDIO at 40 MHz on SDMMC slot 1. (The SD card uses slot 0
+# of the same SDMMC controller; the two slots work side by side.)
+CONFIG_ESP_HOSTED_HOST_TRANSPORT_BUS_SDIO=y
+CONFIG_ESP32P4_TAB5_C6_BOARD=y
+CONFIG_ESP_HOSTED_SDIO_SLOT_1=y
+CONFIG_ESP_HOSTED_HOST_SDIO_BUS_WIDTH_4=y
+CONFIG_ESP_HOSTED_HOST_SDIO_CLK_KHZ=40000
+CONFIG_ESP_HOSTED_HOST_RESET_GPIO=15
+CONFIG_ESP_HOSTED_HOST_SDIO_PIN_CMD=13
+CONFIG_ESP_HOSTED_HOST_SDIO_PIN_CLK=12
+CONFIG_ESP_HOSTED_HOST_SDIO_PIN_D0=11
+CONFIG_ESP_HOSTED_HOST_SDIO_PIN_D1=10
+CONFIG_ESP_HOSTED_HOST_SDIO_PIN_D2=9
+CONFIG_ESP_HOSTED_HOST_SDIO_PIN_D3=8
+# The factory C6 firmware uses SDIO streaming mode.
+CONFIG_ESP_HOSTED_HOST_SDIO_RX_STREAMING_MODE=y
+# Do NOT start ESP-Hosted before app_main(): the C6 is powered through the
+# 0x44 I/O expander, which we switch on first (in the Wi-Fi task).
+# CONFIG_ESP_HOSTED_AUTO_CALL_INIT_BEFORE_APP_MAIN is not set
+CONFIG_ESP_HOSTED_HOST_FEAT_WIFI=y
+
+# SNTP: allow the server list to come from DHCP as well as from our config
+CONFIG_LWIP_DHCP_GET_NTP_SRV=y
+CONFIG_LWIP_SNTP_MAX_SERVERS=2
+
+# --- Wireless updates ---------------------------------------------------------
+# Two places for the app (see partitions.csv)...
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+# ...and a new version that crashes or never gets online is not started twice.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+# Writing to flash stops all code that runs from flash for a moment. The
+# interrupt that feeds the display must not wait that long: the panel runs out
+# of pixels and flashes cyan.
+CONFIG_LCD_DSI_ISR_CACHE_SAFE=y

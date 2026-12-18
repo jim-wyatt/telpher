@@ -1,0 +1,21 @@
+# Code navigation with clangd, after the first build (it reads
+# build/compile_commands.json). Start clangd with
+# --query-driver=**/riscv32-esp-elf-* so that it finds the compiler's headers.
+# The flags below are replaced because clang doesn't know them.
+CompileFlags:
+  CompilationDatabase: build
+  Remove:
+    - -march=*
+    - -mabi=*
+    - -mno-*
+    - -mtune=*
+    - -fstrict-volatile-bitfields
+    - -fno-tree-switch-conversion
+    - -fno-shrink-wrap
+    - -fzero-init-padding-bits=*
+  Add:
+    - -march=rv32imafc_zicsr_zifencei
+    - -mabi=ilp32f
+Diagnostics:
+  # ESP-IDF headers are often included only for their macros
+  UnusedIncludes: None

@@ -1,0 +1,347 @@
+/*
+ * Wi-Fi, without the user interface (that is wifi_ui.c).
+ *
+ * The radio is the ESP32-C6 next to the ESP32-P4 (ESP-Hosted over SDIO). A
+ * start-up task powers it, joins the saved network and fetches the time; the
+ * shell's `wifi` command scans and joins through the functions below.
+ *
+ * Up to 8 networks are remembered (NVS namespace "wifi", newest first). When
+ * there is no connection, it scans and takes the strongest one it knows.
+ */
+#include <stdio.h>
+#include <string.h>
+
+#include "app.h"
+#include "bsp/m5stack_tab5.h"
+#include "c6_sdio_fix.h"
+#include "esp_event.h"
+#include "esp_hosted.h"
+#include "esp_log.h"
+#include "esp_netif.h"
+#include "esp_netif_sntp.h"
+#include "esp_wifi.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/event_groups.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+
+static const char *TAG = "net";
+
+#define BIT_UP     BIT0
+#define BIT_FAILED BIT1
+#define BIT_READY  BIT2     // the radio is running
+static EventGroupHandle_t s_events;
+static SemaphoreHandle_t s_radio;      // one scan or join at a time
+static volatile net_state_t s_state = NET_OFF;
+static volatile bool s_stay_off;       // a disconnect we asked for
+static volatile int s_tries;
+static char s_ssid[33], s_ip[16];
+static volatile int s_reason;          // why the last attempt failed (wifi_err_reason_t)
+
+typedef struct { char ssid[33], pass[65]; uint8_t fails; } known_t; // fails: joins since the last success
+static known_t s_known[NET_MAX_SAVED]; // protected by s_radio, like everything that joins
+static int s_nknown;
+static volatile int s_rssi;
+
+static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    if (id != WIFI_EVENT_STA_DISCONNECTED) return;
+    const wifi_event_sta_disconnected_t *e = data;
+    ESP_LOGW(TAG, "Disconnected (reason %d)", e->reason);
+    if (!s_stay_off) s_reason = e->reason;
+    xEventGroupClearBits(s_events, BIT_UP);
+    s_ip[0] = '\0';
+    if (s_stay_off) return;
+    if (s_state == NET_JOINING && ++s_tries > 4) {
+        xEventGroupSetBits(s_events, BIT_FAILED);
+        return;
+    }
+    if (s_state == NET_UP) s_state = NET_IDLE; // lost: the watch task brings it back
+    else esp_wifi_connect();
+}
+
+static void on_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    const ip_event_got_ip_t *e = data;
+    if (s_stay_off) return; // too late: we have just given up on this network
+    snprintf(s_ip, sizeof(s_ip), IPSTR, IP2STR(&e->ip_info.ip));
+    s_state = NET_UP;
+    xEventGroupSetBits(s_events, BIT_UP);
+}
+
+static bool join(const char *ssid, const char *pass) // with s_radio held
+{
+    s_stay_off = true;
+    esp_wifi_disconnect();
+    vTaskDelay(pdMS_TO_TICKS(200));
+    xEventGroupClearBits(s_events, BIT_UP | BIT_FAILED);
+    s_tries = 0;
+    s_state = NET_JOINING;
+    s_stay_off = false;
+    wifi_config_t cfg = {0};
+    memcpy(cfg.sta.ssid, ssid, strnlen(ssid, sizeof(cfg.sta.ssid))); // full length: no NUL at the end
+    memcpy(cfg.sta.password, pass, strnlen(pass, sizeof(cfg.sta.password)));
+    cfg.sta.threshold.authmode = pass[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN; // WPA3 is accepted too
+    cfg.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
+    EventBits_t bits = 0;
+    if (esp_wifi_set_config(WIFI_IF_STA, &cfg) == ESP_OK && esp_wifi_connect() == ESP_OK) {
+        bits = xEventGroupWaitBits(s_events, BIT_UP | BIT_FAILED, pdFALSE, pdFALSE, pdMS_TO_TICKS(25000));
+    }
+    if (bits & BIT_UP) {
+        // Answer keystrokes at once instead of sleeping between beacons.
+        esp_wifi_set_ps(WIFI_PS_NONE);
+        return true;
+    }
+    s_stay_off = true;
+    esp_wifi_disconnect();
+    s_state = NET_IDLE;
+    return false;
+}
+
+/* ---- Remembered networks (call with s_radio held) ------------------------------ */
+static void known_save(void)
+{
+    char key[14];
+    for (int i = 0; i < NET_MAX_SAVED; i++) {
+        snprintf(key, sizeof(key), "s%d", i);
+        setting_set("wifi", key, i < s_nknown ? s_known[i].ssid : NULL);
+        key[0] = 'p';
+        setting_set("wifi", key, i < s_nknown ? s_known[i].pass : NULL);
+    }
+}
+
+static void known_load(void)
+{
+    char key[14];
+    for (s_nknown = 0; s_nknown < NET_MAX_SAVED; s_nknown++) {
+        known_t *k = &s_known[s_nknown];
+        snprintf(key, sizeof(key), "s%d", s_nknown);
+        if (!setting_get("wifi", key, k->ssid, sizeof(k->ssid))) break;
+        key[0] = 'p';
+        setting_get("wifi", key, k->pass, sizeof(k->pass));
+    }
+}
+
+static int known_find(const char *ssid)
+{
+    for (int i = 0; i < s_nknown; i++) if (!strcmp(s_known[i].ssid, ssid)) return i;
+    return -1;
+}
+
+static void known_remove(int i)
+{
+    memmove(&s_known[i], &s_known[i + 1], (NET_MAX_SAVED - 1 - i) * sizeof(known_t));
+    memset(&s_known[NET_MAX_SAVED - 1], 0, sizeof(known_t));
+    s_nknown--;
+}
+
+static void known_add(const char *ssid, const char *pass)
+{
+    known_t k = {0};
+    strlcpy(k.ssid, ssid, sizeof(k.ssid));
+    strlcpy(k.pass, pass, sizeof(k.pass));
+    const int old = known_find(ssid);
+    if (old >= 0) known_remove(old);
+    if (s_nknown == NET_MAX_SAVED) s_nknown--; // full: the oldest goes
+    memmove(&s_known[1], &s_known[0], s_nknown * sizeof(known_t));
+    s_known[0] = k;
+    s_nknown++;
+    known_save();
+}
+
+bool net_is_saved(const char *ssid)
+{
+    xSemaphoreTake(s_radio, portMAX_DELAY);
+    const bool yes = known_find(ssid) >= 0;
+    xSemaphoreGive(s_radio);
+    return yes;
+}
+
+int net_saved(char out[][33])
+{
+    xSemaphoreTake(s_radio, portMAX_DELAY);
+    const int n = s_nknown;
+    for (int i = 0; i < n; i++) strlcpy(out[i], s_known[i].ssid, 33);
+    xSemaphoreGive(s_radio);
+    return n;
+}
+
+const char *net_problem(void)
+{
+    switch (s_reason) {
+    case WIFI_REASON_NO_AP_FOUND: return "not found (too far away, or 5 GHz only?)";
+    case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT: case WIFI_REASON_HANDSHAKE_TIMEOUT: case WIFI_REASON_AUTH_FAIL: case WIFI_REASON_MIC_FAILURE:
+        return "wrong password?";
+    case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY: case WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD:
+        return "its security type isn't supported (WPA2 or WPA3 with a password, or open)";
+    default: return "no answer";
+    }
+}
+
+bool net_join(const char *ssid, const char *pass)
+{
+    if (!(xEventGroupWaitBits(s_events, BIT_READY, pdFALSE, pdTRUE, pdMS_TO_TICKS(15000)) & BIT_READY)) return false;
+    xSemaphoreTake(s_radio, portMAX_DELAY);
+    char saved[65] = "";
+    const int k = known_find(ssid);
+    if (!pass && k >= 0) strlcpy(saved, s_known[k].pass, sizeof(saved)); // NULL: use the remembered password
+    s_reason = 0;
+    strlcpy(s_ssid, ssid, sizeof(s_ssid));
+    const bool ok = join(ssid, pass ? pass : saved);
+    if (ok) {
+        known_add(ssid, pass ? pass : saved);
+    } else {
+        s_ssid[0] = '\0'; // the watch task goes back to a network that works
+    }
+    memset(saved, 0, sizeof(saved));
+    xSemaphoreGive(s_radio);
+    return ok;
+}
+
+void net_forget(const char *ssid)
+{
+    xSemaphoreTake(s_radio, portMAX_DELAY);
+    const int k = known_find(ssid);
+    if (k >= 0) { known_remove(k); known_save(); }
+    if (!strcmp(s_ssid, ssid) && (s_state == NET_UP || s_state == NET_JOINING)) {
+        s_stay_off = true;
+        esp_wifi_disconnect();
+        s_ssid[0] = s_ip[0] = '\0';
+        s_state = NET_IDLE;
+    }
+    xSemaphoreGive(s_radio);
+}
+
+static int scan(net_ap_t *out, int max) // with s_radio held
+{
+    static wifi_ap_record_t aps[30];
+    uint16_t n = 30;
+    const bool ok = esp_wifi_scan_start(NULL, true) == ESP_OK && esp_wifi_scan_get_ap_records(&n, aps) == ESP_OK;
+    int count = 0;
+    for (int i = 0; ok && i < n && count < max; i++) { // strongest first; list each name once
+        bool seen = !aps[i].ssid[0]; // hidden
+        for (const uint8_t *p = aps[i].ssid; *p; p++) seen |= *p < 0x20 || *p == 0x7f; // no control codes from strangers
+        for (int k = 0; k < count; k++) seen |= !strcmp(out[k].ssid, (char *)aps[i].ssid);
+        if (seen) continue;
+        net_ap_t *a = &out[count++];
+        strlcpy(a->ssid, (char *)aps[i].ssid, sizeof(a->ssid));
+        a->rssi = aps[i].rssi;
+        a->channel = aps[i].primary;
+        a->open = aps[i].authmode == WIFI_AUTH_OPEN;
+        a->wifi6 = aps[i].phy_11ax;
+    }
+    return ok ? count : -1;
+}
+
+int net_scan(net_ap_t *out, int max)
+{
+    if (!(xEventGroupWaitBits(s_events, BIT_READY, pdFALSE, pdTRUE, pdMS_TO_TICKS(15000)) & BIT_READY)) return -1;
+    xSemaphoreTake(s_radio, portMAX_DELAY);
+    const int n = scan(out, max);
+    xSemaphoreGive(s_radio);
+    return n;
+}
+
+// The network to try next: of those we know, the one that has failed least
+// often, so that one with a new password doesn't keep us from the others. If
+// equal: the strongest in range, then those not in the scan (they may be
+// hidden), newest first.
+static int best_known(void)
+{
+    static net_ap_t aps[20];
+    const int found = scan(aps, 20), n = found > 0 ? found : 0;
+    int best = -1;
+    for (int i = 0; i < n + s_nknown; i++) {
+        const int k = i < n ? known_find(aps[i].ssid) : i - n;
+        if (k >= 0 && (best < 0 || s_known[k].fails < s_known[best].fails)) best = k;
+    }
+    return best;
+}
+
+// Only copies what is known, never asks the C6: the drawing task calls this.
+net_info_t net_info(void)
+{
+    net_info_t i = {.state = s_state, .rssi = s_rssi};
+    strlcpy(i.ssid, s_ssid, sizeof(i.ssid));
+    strlcpy(i.ip, s_ip, sizeof(i.ip));
+    return i;
+}
+
+bool net_wait_up(uint32_t ms)
+{
+    if (s_state == NET_FAILED || (s_state == NET_IDLE && !s_nknown)) return false;
+    return xEventGroupWaitBits(s_events, BIT_UP, pdFALSE, pdTRUE, pdMS_TO_TICKS(ms)) & BIT_UP;
+}
+
+static bool radio_start(void)
+{
+    if (bsp_feature_enable(BSP_FEATURE_WIFI, true) != ESP_OK) return false;
+    esp_io_expander_handle_t exp0 = bsp_io_expander_init();
+    if (exp0) { // antenna switch: internal
+        esp_io_expander_set_dir(exp0, IO_EXPANDER_PIN_NUM_0, IO_EXPANDER_OUTPUT);
+        esp_io_expander_set_level(exp0, IO_EXPANDER_PIN_NUM_0, 0);
+    }
+    vTaskDelay(pdMS_TO_TICKS(100));
+    if (esp_hosted_init() != 0 || esp_hosted_connect_to_slave() != 0) return false;
+    c6_sdio_fix_apply(); // or the first burst of data kills the link
+    const wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+    return esp_wifi_init(&cfg) == ESP_OK && esp_wifi_set_mode(WIFI_MODE_STA) == ESP_OK && esp_wifi_start() == ESP_OK;
+}
+
+static volatile bool s_new_time;
+static void on_time(struct timeval *tv) { s_new_time = true; } // every hour; the clock chip is set by net_task
+
+static void net_task(void *arg)
+{
+    s_state = NET_STARTING;
+    if (!radio_start()) {
+        ESP_LOGE(TAG, "The ESP32-C6 did not start");
+        s_state = NET_FAILED;
+        vTaskDelete(NULL);
+    }
+    known_load();
+    s_state = NET_IDLE;
+    xEventGroupSetBits(s_events, BIT_READY);
+    bool have_time = false;
+    TickType_t asked = 0;
+    for (;; vTaskDelay(pdMS_TO_TICKS(s_state == NET_UP ? 1000 : 5000))) {
+        if (s_state == NET_IDLE && s_nknown && xSemaphoreTake(s_radio, 0)) { // at start, and after losing the network
+            const int k = s_state == NET_IDLE ? best_known() : -1;
+            if (k >= 0) {
+                strlcpy(s_ssid, s_known[k].ssid, sizeof(s_ssid));
+                s_reason = 0;
+                if (join(s_known[k].ssid, s_known[k].pass)) {
+                    ESP_LOGI(TAG, "Connected to \"%s\", address %s", s_ssid, s_ip);
+                    for (int i = 0; i < s_nknown; i++) s_known[i].fails = 0;
+                } else if (s_known[k].fails < 255) s_known[k].fails++;
+            }
+            xSemaphoreGive(s_radio);
+        }
+        wifi_ap_record_t ap;
+        if (s_state == NET_UP && (!s_rssi || xTaskGetTickCount() - asked > pdMS_TO_TICKS(5000))) {
+            asked = xTaskGetTickCount();
+            if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) s_rssi = ap.rssi;
+        }
+        if (s_state == NET_UP && !have_time) {
+            esp_sntp_config_t cfg = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
+            cfg.sync_cb = on_time;
+            have_time = esp_netif_sntp_init(&cfg) == ESP_OK; // it keeps asking in the background
+        }
+        if (s_new_time) {
+            s_new_time = false;
+            board_clock_from_network();
+        }
+    }
+}
+
+void net_start(void)
+{
+    s_events = xEventGroupCreate();
+    s_radio = xSemaphoreCreateMutex();
+    ESP_ERROR_CHECK(esp_netif_init());
+    ESP_ERROR_CHECK(esp_event_loop_create_default());
+    esp_netif_create_default_wifi_sta();
+    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_wifi, NULL));
+    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_ip, NULL));
+    xTaskCreate(net_task, "net", 6144, NULL, 4, NULL);
+}

@@ -1,0 +1,28 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: test/run.sh
+      - run: test/run.sh fuzz 20
+  firmware:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container: espressif/idf:v6.1.1
+    steps:
+      - uses: actions/checkout@v7
+      # Fails too if the image doesn't fit into its place in partitions.csv
+      - name: Build without an update key
+        shell: bash
+        run: . "$IDF_PATH/export.sh" && idf.py build
+      - name: Update signatures
+        shell: bash
+        run: apt-get update && apt-get install -y --no-install-recommends libsodium23 openssl && test/update.sh

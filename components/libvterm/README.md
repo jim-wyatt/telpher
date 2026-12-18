@@ -1,0 +1,16 @@
+# libvterm
+
+Copy of <https://github.com/neovim/libvterm> (commit
+934bc2f), MIT licensed (`LICENSE`). Only the sources needed
+for the library are included; `CMakeLists.txt` makes it an ESP-IDF component.
+
+Four changes:
+
+- The "dim" text attribute (SGR 2), which upstream ignores and programs such as
+  Claude Code use for hints. Search for `VTERM_ATTR_DIM`.
+- Scrolling swaps row numbers instead of copying the whole screen, which is
+  slow in the Tab5's PSRAM. Search for `rowmap` in `src/screen.c`.
+- Resizing resets the scroll region, as in xterm. Upstream keeps it, and a region
+  outside a screen that got smaller made scrolling write out of bounds.
+- Output from a hostile or broken program can no longer write out of bounds,
+  hang or stop the terminal. Search for `HARDENED`; `test/run.sh fuzz` checks it.

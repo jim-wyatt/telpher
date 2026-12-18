@@ -1,0 +1,23 @@
+# Working on the cyberdeck
+
+Console, SSH client and WireGuard for the M5Stack Tab5 (ESP32-P4, ESP-IDF v6.1.1).
+`README.md` is for users, `docs/how-it-works.md` says which file does what.
+
+- Build: `. ~/esp/esp-idf/export.sh && idf.py build`.
+- Before every commit: `test/run.sh`, `test/run.sh fuzz`, `test/update.sh`;
+  after changes to `main/ssh.c` or `main/term.c` also `test/ssh.sh`.
+- On the board: `test/deck.py 'info\r'` types over USB and prints the screen.
+  Arguments like `@2` wait. It must be at its console, not in a session.
+- Install: `idf.py flash` over USB, or `tools/publish.py "what is new"` and then
+  `update` on the Tab5.
+- `main/update_key.h` is local and ignored by git. A build without it can't
+  install updates: never install one like that on a Tab5 that is updated
+  over the network.
+- The bootloader must stay under 24 KB (it has about 900 bytes left).
+- `components/libvterm` is Neovim's; our changes there are marked `HARDENED`.
+- Don't update the ESP32-C6's firmware: there is no way back if it fails.
+- Everything from a server is untrusted: text goes through `harmless()` or the
+  terminal, sizes are checked.
+- C style: see `.clang-format`. Comments say why, in plain words.
+- This repository is meant for the public: no addresses, network names, keys or passwords in
+  it, also not in examples and commit messages.

@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Test main/manifest.c on the PC: a genuine update is accepted, and nothing else.
+# Uses a throw-away key and tools/publish.py's own signing code.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"; l="$here/.."; b="$(mktemp -d)"; trap 'rm -rf "$b"' EXIT
+na="$l/managed_components/esphome__libsodium"
+gcc -O1 -g -Wall -Wextra -fsanitize=address,undefined -I"$l/main" -I"$na/port_include" -I"$na/port_include/sodium" \
+    -I"$na/libsodium/src/libsodium/include" -I"$na/libsodium/src/libsodium/include/sodium" \
+    "$here/update_test.c" "$l/main/manifest.c" -l:libsodium.so.23 -o "$b/t"
+openssl genpkey -algorithm ed25519 -out "$b/key"; openssl genpkey -algorithm ed25519 -out "$b/other"
+openssl pkey -in "$b/key" -pubout -outform DER | tail -c 32 > "$b/pub"
+python3 - "$l/tools" "$b" <<'P'
+import pathlib, sys
+sys.path.insert(0, sys.argv[1]); import publish
+b = pathlib.Path(sys.argv[2]); publish.CONFIG = b
+for out, key in (("good", "key"), ("forged", "other")):
+    (b / out).write_bytes(publish.signed_manifest(b"x" * 5000, "20261218.204512", "fix the status bar", b / key))
+P
+"$b/t" "$b/pub" "$b/good" "$b/forged"

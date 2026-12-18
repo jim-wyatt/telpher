@@ -1,0 +1,182 @@
+/*
+ * Can output from a hostile server harm the terminal?
+ * Built by test/run.sh with memory checks on (AddressSanitizer, UBSan).
+ *   fuzz SEED SECONDS FONT     first the sequences that once did, then random ones
+ */
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "keymap.h"
+#include "render.h"
+#include "term.h"
+
+static unsigned long long s_x;
+static unsigned rnd(unsigned n)
+{
+    s_x ^= s_x << 13; s_x ^= s_x >> 7; s_x ^= s_x << 17;
+    return (s_x >> 11) % n;
+}
+
+static const char *s_now = "";
+static void on_alarm(int sig) { fprintf(stderr, "FAIL hangs: %s\n", s_now); _exit(1); }
+
+static void feed(const char *p, size_t n) // from a block of its own, so that reading past it is noticed
+{
+    char *copy = malloc(n ? n : 1);
+    memcpy(copy, p, n);
+    term_write(copy, n);
+    free(copy);
+}
+#define W(s) feed(s, sizeof(s) - 1)
+
+static void look(void) // what the drawing task does
+{
+    int rows, cols;
+    term_cursor_t c;
+    term_get_size(&rows, &cols);
+    cell_t *cells = malloc(rows * cols * sizeof(cell_t));
+    term_snapshot(cells, &c);
+    if (c.row < 0 || c.col < 0 || (c.visible && (c.row >= rows || c.col >= cols))) {
+        fprintf(stderr, "FAIL cursor at %d,%d of %d x %d: %s\n", c.row, c.col, rows, cols, s_now);
+        _exit(1);
+    }
+    free(cells);
+}
+
+static int s_found;
+static void find_vim(const char *line, void *arg) { s_found |= strncmp(line, "VIM", 3) == 0; }
+
+static void known(void) // each of these wrote out of bounds, crashed or hung once
+{
+    char b[1200];
+    int n;
+#define CASE(name) look(); term_reset(); term_resize(35, 128); W("\x1b[2J\x1b[Hhello\r\n"); alarm(5); s_now = name
+    CASE("more than 16 arguments");
+    n = sprintf(b, "\x1b[");
+    for (int i = 0; i < 40; i++) n += sprintf(b + n, "1;");
+    n += sprintf(b + n, "305419896m");
+    feed(b, n);
+    W("\x1b[99999999999999999999999999999C");
+    CASE("C1 characters as UTF-8");
+    W("\x1b[1;1H");
+    for (int i = 0; i < 200; i++) W("\xc2\x85");
+    look();
+    W("\x1bH\x1b[K");
+    term_resize(21, 80);
+    CASE("restoring a cursor from a larger screen");
+    W("\x1b[35;128H\x1b" "7");
+    term_resize(21, 80);
+    W("\x1b" "8XY\x1bH\x1b[1K");
+    CASE("repeating a combining character");
+    W("\r\xcc\x80\x1b[5b");
+    CASE("repeating a wide character up to the edge");
+    W("\x1b[1;1H\xe4\xb8\xad\x1b[1;126H\x1b[9b");
+    CASE("two characters from the last byte of a block");
+    W("a\xc3");
+    memset(b, 'a', 1024);
+    b[1022] = (char)0xc3;
+    feed(b, 1024);
+    CASE("endless combining characters");
+    for (int i = 0; i < 1024; i += 2) memcpy(b + i, "\xcc\x80", 2);
+    W("a");
+    for (int i = 0; i < 2000; i++) feed(b, 1024);
+    CASE("a session that ends inside an escape sequence");
+    W("\x1b[?1049hALT\x1b]0;title");
+    term_reset();
+    if (term_app_mode()) { fprintf(stderr, "FAIL still on the alternate screen\n"); _exit(1); }
+    CASE("font change inside a full-screen program");
+    W("\x1b[?1049h");
+    for (int i = 0; i < 34; i++) W("VIM\r\n");
+    term_resize(21, 80);
+    W("\x1b[?1049l");
+    for (int i = 0; i < 4; i++) { term_scroll(14); term_dump_text(find_vim, NULL); }
+    if (s_found) { fprintf(stderr, "FAIL its lines ended up in the history\n"); _exit(1); }
+    term_scroll(-1000);
+    CASE("");
+    alarm(0);
+}
+
+static int some_output(char *b)
+{
+    static const char FINAL[] = "@ABCDEFGHIJKLMPSTXZ`abcdefghjklmnpqrs";
+    static const int MODES[] = {1, 5, 6, 7, 12, 25, 69, 1000, 1004, 1047, 1048, 1049, 2004};
+#define FINAL_CHAR FINAL[rnd(sizeof(FINAL) - 1)]
+    int n = 0, k;
+    for (int todo = 1 + rnd(12); todo; todo--) {
+        switch (rnd(15)) {
+        case 0: case 1: case 2: n += sprintf(b + n, "\x1b[%s%u;%u%c", rnd(8) ? "" : "?", rnd(140), rnd(140), FINAL_CHAR); break;
+        case 3:
+            n += sprintf(b + n, "\x1b[");
+            for (k = rnd(22); k; k--) n += sprintf(b + n, "%u%c", rnd(256), rnd(9) ? ';' : ':');
+            b[n++] = rnd(2) ? 'm' : FINAL_CHAR;
+            break;
+        case 4: n += sprintf(b + n, "\x1b[?%d%c", MODES[rnd(13)], rnd(2) ? 'h' : 'l'); break;
+        case 5: n += sprintf(b + n, "\x1b[%d%c", rnd(2) ? 4 : 20, rnd(2) ? 'h' : 'l'); break;
+        case 6: b[n++] = 27; b[n++] = "78cDEHMNOn=>~}|"[rnd(15)]; break;
+        case 7: n += sprintf(b + n, "\x1b#%c", "34568"[rnd(5)]); break;
+        case 8: for (k = rnd(200); k; k--) b[n++] = 32 + rnd(95); break;
+        case 9: for (k = rnd(40); k; k--, n += 3) memcpy(b + n, "\xe4\xb8\xad", 3); break;
+        case 10: for (k = rnd(20); k; k--, n += 2) memcpy(b + n, "\xcc\x80", 2); break;
+        case 11: for (k = rnd(20); k; k--) b[n++] = rnd(256); break;
+        case 12: for (k = rnd(10); k; k--) b[n++] = "\r\n\b\t\x0b\x0e\x0f"[rnd(7)]; break;
+        case 13: b[n++] = 0xc2; b[n++] = 0x80 + rnd(32); break;
+        case 14: n += sprintf(b + n, rnd(2) ? "\x1b[%u;%ur" : "\x1b]%d;title %u\x07", rnd(40), rnd(40)); break;
+        }
+    }
+    return n;
+}
+
+int main(int argc, char **argv)
+{
+    static const int ROWS[] = {35, 29, 21}, COLS[] = {128, 106, 80};
+    static char b[1 << 15], out[300];
+    if (argc < 4) return 2;
+    s_x = strtoull(argv[1], NULL, 10) * 0x9E3779B97F4A7C15ull + 1;
+    FILE *f = fopen(argv[3], "rb");
+    if (!f) return 2;
+    static uint8_t data[1 << 20];
+    const size_t size = fread(data, 1, sizeof(data), f);
+    uint8_t *exact = malloc(size);
+    memcpy(exact, data, size);
+    font_t font;
+    font_open(&font, exact);
+    uint16_t *fb = malloc(720 * 1280 * 2);
+    signal(SIGALRM, on_alarm);
+    term_init(35, 128);
+    known();
+    s_now = "random output";
+    long rounds = 0;
+    for (const time_t end = time(NULL) + atoi(argv[2]); time(NULL) < end; rounds++) {
+        alarm(5);
+        feed(b, some_output(b));
+        if (!rnd(12)) { const int k = rnd(3); term_resize(ROWS[k], COLS[k]); }
+        if (!rnd(20)) term_scroll((int)rnd(60) - 25);
+        if (!rnd(200)) term_reset();
+        if (!rnd(9)) {
+            const key_event_t k = {.code = 1 + rnd(KEY_F12), .mods = rnd(8), .cp = rnd(128)};
+            term_key(&k);
+        }
+        while (term_read_output(out, sizeof(out)) > 0) { }
+        if (!rnd(6)) look();
+        if (!rnd(60)) {
+            int rows, cols;
+            term_cursor_t c;
+            term_get_size(&rows, &cols);
+            cell_t *cells = malloc(rows * cols * sizeof(cell_t));
+            term_snapshot(cells, &c);
+            const int rows_fit = 720 / font.h;
+            for (int i = 0; i < rows * cols; i++) {
+                if (i / cols < rows_fit && (i % cols + 1) * font.w <= 1280) render_cell(fb, rnd(2), &font, i % cols * font.w, i / cols * font.h, &cells[i], i % 4);
+            }
+            free(cells);
+        }
+    }
+    free(fb);
+    free(exact);
+    printf("ok   known attacks, and %ld rounds of random output (seed %s)\n", rounds, argv[1]);
+    return 0;
+}

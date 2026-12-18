@@ -1,0 +1,12 @@
+# Two places for the app, so that a new version can be downloaded
+# into one while the other is running (see "Wireless updates" in docs/updates.md).
+# Everything else is where M5Stack's factory firmware has it.
+# Name,         Type, SubType, Offset,   Size, Flags
+nvs,            data, nvs,     0x9000,   0x6000,
+phy_init,       data, phy,     0xf000,   0x1000,
+ota_0,          app,  ota_0,   0x10000,  0x4F0000,
+ota_1,          app,  ota_1,   0x500000, 0x4F0000,
+# Which of the two to start, and whether it has proved itself yet
+otadata,        data, ota,     0x9F0000, 0x2000,
+human_face_det, data, spiffs,  0xA10000, 400K,
+storage,        data, spiffs,  0xA74000, 2M,

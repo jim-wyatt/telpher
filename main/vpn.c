@@ -1,0 +1,226 @@
+/*
+ * A WireGuard tunnel to one fixed peer (a "hub").
+ *
+ * WireGuard is a small VPN: both sides know each other's public key, and
+ * everything between them is encrypted UDP. The Tab5 calls out to the hub, so
+ * this works from any Wi-Fi without opening ports anywhere. Only addresses in
+ * the hub's network go through the tunnel; the rest uses Wi-Fi as before.
+ *
+ * Needs the right time: handshakes carry a timestamp that must never go
+ * backwards (that is how the hub spots replayed ones). The RTC takes care.
+ *
+ * Settings, in NVS namespace "vpn":
+ *   priv      our private key, made here and never shown
+ *   addr      our address in the tunnel, e.g. 10.8.0.5
+ *   peer      the hub's public key
+ *   endpoint  where the hub is, host:port
+ *   net       what is reached through it, e.g. 10.8.0.0/24
+ *
+ * The library (esphome/wireguard) works inside lwIP, so its functions have to
+ * run in the TCP/IP task: that is what esp_netif_tcpip_exec() is for.
+ */
+#include "vpn.h"
+
+#include <netdb.h>
+#include <sodium.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include "app.h"
+#include "esp_log.h"
+#include "esp_netif.h"
+#include "esp_random.h"
+#include "esp_wireguard.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "lwip/sockets.h"
+
+static const char *TAG = "vpn";
+
+#define KEY_B64 45 // 32 bytes in base64, with the NUL
+static char s_priv[KEY_B64], s_peer[KEY_B64], s_addr[16], s_host[64], s_net[16], s_mask[16];
+static wireguard_config_t s_cfg;
+static wireguard_ctx_t s_ctx;
+static volatile vpn_state_t s_state = VPN_NONE;
+static atomic_bool s_restart;
+
+static bool valid_key(const char *b64)
+{
+    unsigned char raw[33];
+    size_t n = 0;
+    return strlen(b64) == KEY_B64 - 1 &&
+           sodium_base642bin(raw, sizeof(raw), b64, KEY_B64 - 1, NULL, &n, NULL, sodium_base64_VARIANT_ORIGINAL) == 0 && n == 32;
+}
+
+bool vpn_public_key(char *out, size_t cap)
+{
+    unsigned char priv[32], pub[32];
+    char b64[KEY_B64];
+    size_t n = 0;
+    if (!setting_get("vpn", "priv", b64, sizeof(b64))) {
+        esp_fill_random(priv, sizeof(priv)); // the ESP32-P4's hardware noise source is always on
+        priv[0] &= 248;                      // the shape every X25519 key has
+        priv[31] = (priv[31] & 127) | 64;
+        sodium_bin2base64(b64, sizeof(b64), priv, 32, sodium_base64_VARIANT_ORIGINAL);
+        if (!setting_set("vpn", "priv", b64)) return false;
+    } else if (sodium_base642bin(priv, sizeof(priv), b64, strlen(b64), NULL, &n, NULL, sodium_base64_VARIANT_ORIGINAL) != 0 || n != 32) {
+        return false;
+    }
+    const bool ok = crypto_scalarmult_curve25519_base(pub, priv) == 0;
+    if (ok) sodium_bin2base64(out, cap, pub, 32, sodium_base64_VARIANT_ORIGINAL);
+    sodium_memzero(priv, sizeof(priv));
+    sodium_memzero(b64, sizeof(b64));
+    return ok;
+}
+
+// "10.8.0.0/24" -> address and mask
+static bool parse_net(const char *text, char net[16], char mask[16])
+{
+    unsigned a, b, c, d, bits;
+    char extra;
+    if (sscanf(text, "%u.%u.%u.%u/%u%c", &a, &b, &c, &d, &bits, &extra) != 5 || (a | b | c | d) > 255 || bits < 1 || bits > 32) return false;
+    const uint32_t m = 0xffffffffu << (32 - bits);
+    snprintf(net, 16, "%u.%u.%u.%u", a, b, c, d);
+    snprintf(mask, 16, "%u.%u.%u.%u", (unsigned)(m >> 24), (unsigned)(m >> 16 & 255), (unsigned)(m >> 8 & 255), (unsigned)(m & 255));
+    return true;
+}
+
+// The only route into the tunnel is the network our own address is in: traffic
+// for any other would leave over plain Wi-Fi, while we say it doesn't.
+static bool same_net(const char *a, const char *b, const char *mask)
+{
+    struct in_addr x, y, m;
+    return inet_aton(a, &x) && inet_aton(b, &y) && inet_aton(mask, &m) && (x.s_addr & m.s_addr) == (y.s_addr & m.s_addr);
+}
+
+bool vpn_set(const char *address, const char *peer_key, const char *endpoint, const char *network)
+{
+    char net[16], mask[16], pub[KEY_B64];
+    const char *colon = strrchr(endpoint, ':');
+    const int port = colon ? atoi(colon + 1) : 0;
+    unsigned a, b, c, d;
+    char extra;
+    if (sscanf(address, "%u.%u.%u.%u%c", &a, &b, &c, &d, &extra) != 4 || (a | b | c | d) > 255 || !valid_key(peer_key) || port < 1 ||
+        port > 65535 || colon - endpoint >= (int)sizeof(s_host) || !parse_net(network, net, mask)) return false;
+    if (!same_net(address, net, mask)) return false;
+    if (!vpn_public_key(pub, sizeof(pub)) || // make sure we have a key of our own
+        !setting_set("vpn", "addr", address) || !setting_set("vpn", "peer", peer_key) ||
+        !setting_set("vpn", "endpoint", endpoint) || !setting_set("vpn", "net", network)) return false;
+    vpn_restart();
+    return true;
+}
+
+static bool load(void)
+{
+    char endpoint[80], network[24];
+    if (!setting_get("vpn", "priv", s_priv, sizeof(s_priv)) || !setting_get("vpn", "addr", s_addr, sizeof(s_addr)) ||
+        !setting_get("vpn", "peer", s_peer, sizeof(s_peer)) || !setting_get("vpn", "endpoint", endpoint, sizeof(endpoint)) ||
+        !setting_get("vpn", "net", network, sizeof(network)) || !parse_net(network, s_net, s_mask) ||
+        !same_net(s_addr, s_net, s_mask)) return false;
+    char *colon = strrchr(endpoint, ':');
+    if (!colon) return false;
+    *colon = '\0';
+    strlcpy(s_host, endpoint, sizeof(s_host));
+    s_cfg = (wireguard_config_t)ESP_WIREGUARD_CONFIG_DEFAULT();
+    s_cfg.private_key = s_priv;
+    s_cfg.public_key = s_peer;
+    s_cfg.address = s_addr;
+    s_cfg.netmask = s_mask; // also the route: lwIP sends this network to the tunnel
+    s_cfg.endpoint = s_host;
+    s_cfg.port = atoi(colon + 1);
+    s_cfg.persistent_keepalive = 25; // keeps the way back open through home and hotel routers
+    return true;
+}
+
+/* ---- These run in the TCP/IP task ------------------------------------------ */
+static esp_err_t do_init(void *arg) { return esp_wireguard_init(&s_cfg, &s_ctx); }
+static esp_err_t do_connect(void *arg)
+{
+    const esp_err_t err = esp_wireguard_connect(&s_ctx); // ESP_ERR_RETRY: still looking up the name
+    return err != ESP_OK ? err : esp_wireguard_add_allowed_ip(&s_ctx, s_net, s_mask);
+}
+static esp_err_t do_disconnect(void *arg) { return esp_wireguard_disconnect(&s_ctx); }
+static esp_err_t do_check(void *arg) { return esp_wireguard_peer_is_up(&s_ctx); }
+
+static void vpn_task(void *arg)
+{
+    bool running = false;
+    int waiting = 0; // seconds without an answer
+    for (;; vTaskDelay(pdMS_TO_TICKS(1000))) {
+        const bool wifi = net_info().state == NET_UP;
+        const bool restart = atomic_exchange(&s_restart, false);
+        if (running && (restart || !wifi)) { // new settings, or the Wi-Fi underneath is gone
+            esp_netif_tcpip_exec(do_disconnect, NULL);
+            running = false;
+        }
+        if (!running) {
+            s_state = load() ? VPN_WAITING : VPN_NONE;
+            if (s_state == VPN_NONE || !wifi || time(NULL) < 1750000000) continue; // without the time there's no point
+            memset(&s_ctx, 0, sizeof(s_ctx));
+            esp_err_t err = esp_netif_tcpip_exec(do_init, NULL);
+            for (int i = 0; err == ESP_OK && i < 20; i++) {
+                err = esp_netif_tcpip_exec(do_connect, NULL);
+                if (err != ESP_ERR_RETRY) break;
+                vTaskDelay(pdMS_TO_TICKS(250));
+                if (i < 19) err = ESP_OK; // still no address after 5 s: start all over, below
+            }
+            running = s_ctx.netif != NULL;
+            waiting = 0;
+            if (err != ESP_OK) {
+                ESP_LOGW(TAG, "Could not start: %s", esp_err_to_name(err));
+                s_restart = running; // half set up is no use: take it down and try again
+                vTaskDelay(pdMS_TO_TICKS(4000));
+            }
+            continue;
+        }
+        const vpn_state_t now = esp_netif_tcpip_exec(do_check, NULL) == ESP_OK ? VPN_UP : VPN_WAITING;
+        if (now != s_state) ESP_LOGI(TAG, "Tunnel to %s is %s", s_host, now == VPN_UP ? "up" : "down");
+        s_state = now;
+        waiting = now == VPN_UP ? 0 : waiting + 1;
+        if (waiting >= 120) s_restart = true; // look the hub's name up again: it may have moved
+    }
+}
+
+// libsodium knows no random source on this chip and aborts without one.
+static const char *rng_name(void) { return "esp32p4"; }
+static uint32_t rng_word(void) { return esp_random(); }
+static void rng_fill(void *buf, size_t n) { esp_fill_random(buf, n); }
+static randombytes_implementation s_rng = {.implementation_name = rng_name, .random = rng_word, .buf = rng_fill};
+
+void vpn_start(void)
+{
+    randombytes_set_implementation(&s_rng);
+    if (sodium_init() < 0) {
+        ESP_LOGE(TAG, "libsodium did not start");
+        s_state = VPN_FAILED;
+        return;
+    }
+    if (xTaskCreate(vpn_task, "vpn", 6144, NULL, 4, NULL) != pdPASS) s_state = VPN_FAILED;
+}
+
+vpn_state_t vpn_state(void) { return s_state; }
+void vpn_restart(void) { s_restart = true; }
+
+bool vpn_covers(const char *host)
+{
+    char network[24], net[16], mask[16], ip[16];
+    if (!setting_get("vpn", "net", network, sizeof(network)) || !parse_net(network, net, mask)) return false;
+    struct in_addr a;
+    if (!inet_aton(host, &a)) { // a name: what counts is where it leads
+        const struct addrinfo hints = {.ai_family = AF_INET, .ai_socktype = SOCK_STREAM};
+        struct addrinfo *res = NULL;
+        if (getaddrinfo(host, NULL, &hints, &res) != 0 || !res) return false;
+        a = ((struct sockaddr_in *)res->ai_addr)->sin_addr;
+        freeaddrinfo(res);
+    }
+    return same_net(inet_ntoa_r(a, ip, sizeof(ip)), net, mask);
+}
+
+bool vpn_wait_up(unsigned timeout_ms)
+{
+    for (unsigned t = 0; t < timeout_ms && s_state != VPN_UP; t += 100) vTaskDelay(pdMS_TO_TICKS(100));
+    return s_state == VPN_UP;
+}

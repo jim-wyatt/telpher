@@ -1,0 +1,10 @@
+# Shows up in `idf.py menuconfig` as "Cyberdeck".
+menu "Cyberdeck"
+
+    config CYBERDECK_TZ
+        string "Time zone (POSIX TZ string)"
+        default "UTC0"
+        help
+            Until set with the `tz` command. Example: "EST5EDT,M3.2.0,M11.1.0".
+
+endmenu

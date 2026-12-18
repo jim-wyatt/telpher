@@ -1,0 +1,15 @@
+build/
+managed_components/
+sdkconfig
+sdkconfig.old
+*.log
+.cache/
+__pycache__/
+
+# The public half of your own update key (tools/publish.py --key)
+main/update_key.h
+
+# Editors
+*.swp
+*~
+.vscode/

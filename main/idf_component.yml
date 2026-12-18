@@ -1,0 +1,12 @@
+## Components the build downloads from the ESP Component Registry. Exact
+## resolved versions are recorded in ../dependencies.lock.
+dependencies:
+  idf: ">=6.1"
+  # Board support: display, I2C bus, I/O expanders.
+  espressif/m5stack_tab5: "^1.3.4"
+  # Wi-Fi through the ESP32-C6.
+  espressif/esp_hosted: "~3.1.0"
+  # The SSH protocol: libssh (LGPL-2.1), built on ESP-IDF's Mbed TLS.
+  david-cermak/libssh: "~0.12.2"
+  # WireGuard (BSD-3-Clause), the library ESPHome uses; brings libsodium.
+  esphome/wireguard: "~0.4.8"
