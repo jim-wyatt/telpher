@@ -1,16 +1,46 @@
+# Made by the build (idf.py, the site, the tests)
 build/
 managed_components/
 sdkconfig
 sdkconfig.old
+/_site/
 *.log
 .cache/
-__pycache__/
 
-# The public half of your own update key (tools/publish.py --key)
+# Secrets: never in this repository. The update key's public half is local
+# too, because a build without it can't install updates (see CLAUDE.md).
 main/update_key.h
+*.pem
+*.key
+*.p12
+id_ed25519*
+id_rsa*
+.env
+.env.*
 
-# Editors
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.ruff_cache/
+.pytest_cache/
+
+# What fuzzers leave behind
+crash-*
+leak-*
+timeout-*
+oom-*
+
+# Leftovers of git apply and merges
+*.orig
+*.rej
+
+# Editors, tools and systems
+.vscode/
+.idea/
 *.swp
 *~
-.vscode/
-/_site/
+.DS_Store
+Thumbs.db
+.claude/worktrees/
+.claude/settings.local.json
