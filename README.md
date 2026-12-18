@@ -136,7 +136,11 @@ tab5 > auto home
 Only that network goes through the tunnel. `auto` waits for the Wi-Fi and, if
 the host is behind it, for the tunnel. After a drop it tries again in
 2 seconds, then less and less often, up to about every 30. Any key stops it while it
-waits. Ending the session yourself (`exit`) returns to the console.
+waits. A session that ends without an error, such as `exit` after a command
+that worked, returns to the console. One that ends with an error counts as a
+drop: `exit` after a failed command, too, and so does a program like Claude
+Code that the server restarts. Then a key at the "Connecting" line takes you
+to the console.
 
 ### Passphrase
 
