@@ -84,6 +84,12 @@ static void known(void) // each of these wrote out of bounds, crashed or hung on
     for (int i = 0; i < 1024; i += 2) memcpy(b + i, "\xcc\x80", 2);
     W("a");
     for (int i = 0; i < 2000; i++) feed(b, 1024);
+    CASE("a string that breaks off after ESC and a control character");
+    feed("\x1bP$q\x1b\0", 6);
+    W("\x18\x1b]52;c;\x1b\n");
+    W("\x18\x1b_\x1b");
+    feed("\0", 1);
+    W("\x18");
     CASE("a session that ends inside an escape sequence");
     W("\x1b[?1049hALT\x1b]0;title");
     term_reset();
@@ -100,6 +106,21 @@ static void known(void) // each of these wrote out of bounds, crashed or hung on
     alarm(0);
 }
 
+static int control_string(char *b) // DCS, OSC, APC, PM and SOS: short or long, whole or cut off
+{
+    static const char *START[] = {"\x1bP", "\x1bP$q", "\x1bP$qm", "\x1bP$q q", "\x1bP$qr", "\x1bP+q", "\x1b]", "\x1b]0;", "\x1b]2;",
+                                  "\x1b]8;;", "\x1b]8;id=1;", "\x1b]52;c;", "\x1b]52;", "\x1b]52;c;?", "\x1b]4;1;", "\x1b]10;?",
+                                  "\x1b_", "\x1b^", "\x1bX"};
+    static const char *END[] = {"\x07", "\x1b\\", "\x9c", "\xc2\x9c", "\x18", "\x1a", "\x1b", ""}; // BEL, ST, C1 ST, CAN, SUB, ESC, none
+    int n = sprintf(b, "%s", START[rnd(sizeof(START) / sizeof(*START))]);
+    for (int k = rnd(6) ? rnd(60) : rnd(9000); k; k--) {
+        const unsigned r = rnd(10);
+        b[n++] = r < 5 ? 32 + rnd(95) : r < 7 ? "0123456789;:?$\"' !qrmpc"[rnd(23)] : r < 8 ? "ABCDabcd+/="[rnd(11)] : r < 9 ? rnd(256) : 27;
+    }
+    if (rnd(5)) n += sprintf(b + n, "%s", END[rnd(sizeof(END) / sizeof(*END) - 1)]); // otherwise cut off: what comes next ends up inside
+    return n;
+}
+
 static int some_output(char *b)
 {
     static const char FINAL[] = "@ABCDEFGHIJKLMPSTXZ`abcdefghjklmnpqrs";
@@ -107,7 +128,7 @@ static int some_output(char *b)
 #define FINAL_CHAR FINAL[rnd(sizeof(FINAL) - 1)]
     int n = 0, k;
     for (int todo = 1 + rnd(12); todo; todo--) {
-        switch (rnd(15)) {
+        switch (rnd(17)) {
         case 0: case 1: case 2: n += sprintf(b + n, "\x1b[%s%u;%u%c", rnd(8) ? "" : "?", rnd(140), rnd(140), FINAL_CHAR); break;
         case 3:
             n += sprintf(b + n, "\x1b[");
@@ -125,6 +146,7 @@ static int some_output(char *b)
         case 12: for (k = rnd(10); k; k--) b[n++] = "\r\n\b\t\x0b\x0e\x0f"[rnd(7)]; break;
         case 13: b[n++] = 0xc2; b[n++] = 0x80 + rnd(32); break;
         case 14: n += sprintf(b + n, rnd(2) ? "\x1b[%u;%ur" : "\x1b]%d;title %u\x07", rnd(40), rnd(40)); break;
+        case 15: case 16: n += control_string(b + n); break;
         }
     }
     return n;
@@ -133,7 +155,7 @@ static int some_output(char *b)
 int main(int argc, char **argv)
 {
     static const int ROWS[] = {35, 29, 21}, COLS[] = {128, 106, 80};
-    static char b[1 << 15], out[300];
+    static char b[1 << 17], out[300]; // 12 parts of up to 9000 bytes
     if (argc < 4) return 2;
     s_x = strtoull(argv[1], NULL, 10) * 0x9E3779B97F4A7C15ull + 1;
     FILE *f = fopen(argv[3], "rb");

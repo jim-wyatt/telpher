@@ -6,15 +6,20 @@
 #   test/run.sh shot OUT.png CMD...              a command as the Tab5 would show it
 #     (FONT=10x20|12x24|16x32, SECS=seconds to run, KEYS=text to type)
 set -euo pipefail
-here="$(cd "$(dirname "$0")" && pwd)"; l="$here/.."; b="${TMPDIR:-/tmp}/tab5-cyberdeck-test"; mkdir -p "$b"
-gcc -O2 -g -Wall -Wno-unused-parameter -Wno-maybe-uninitialized -I"$l/main" -I"$l/components/libvterm/include" -I"$l/components/libvterm/src" \
+here="$(cd "$(dirname "$0")" && pwd)"; l="$here/.."; jobs=()
+# A folder per run, so that two runs at the same time don't overwrite each other's programs.
+b="$(mktemp -d)"; trap 'kill "${jobs[@]}" 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$b"' EXIT
+# Plain char is unsigned on the ESP32-P4 and signed on a PC: test it the way the board has it.
+gcc -funsigned-char -O2 -g -Wall -Wno-unused-parameter -Wno-maybe-uninitialized -I"$l/main" -I"$l/components/libvterm/include" -I"$l/components/libvterm/src" \
     "$here/host_test.c" "$l"/main/{term,render,keymap}.c "$l"/components/libvterm/src/*.c -lutil -lpthread -lm -o "$b/host_test"
 if [[ "${1:-}" == fuzz ]]; then
-    gcc -O1 -g -w -fsanitize=address,undefined -fno-sanitize-recover=all -I"$l/main" -I"$l/components/libvterm/include" -I"$l/components/libvterm/src" \
+    gcc -funsigned-char -O1 -g -w -fsanitize=address,undefined -fno-sanitize-recover=all -I"$l/main" -I"$l/components/libvterm/include" -I"$l/components/libvterm/src" \
         "$here/fuzz.c" "$l"/main/{term,render}.c "$l"/components/libvterm/src/*.c -lpthread -lm -o "$b/fuzz"
-    seed="${3:-$RANDOM}"; jobs=()
+    seed="${3:-$RANDOM}"; failed=0
     for i in 0 1 2 3; do "$b/fuzz" $((seed + i)) "${2:-20}" "$l/main/fonts/term10x20.bin" & jobs+=($!); done
-    for j in "${jobs[@]}"; do wait "$j"; done
+    # wait for all four, also after a failure: the folder must stay until the last one has ended
+    for j in "${jobs[@]}"; do wait "$j" || failed=1; done
+    jobs=(); exit "$failed"
 elif [[ "${1:-}" == shot ]]; then
     out="$2"; shift 2; f="${FONT:-12x24}"; w="${f%x*}"; h="${f#*x}"
     "$b/host_test" run "$b/out.ppm" "$((720 / h - 1))x$((1280 / w))" "$l/main/fonts/term$f.bin" "${SECS:-3}" "${KEYS:-}" "$@"

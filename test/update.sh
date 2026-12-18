@@ -4,7 +4,8 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; l="$here/.."; b="$(mktemp -d)"; trap 'rm -rf "$b"' EXIT
 na="$l/managed_components/esphome__libsodium"
-gcc -O1 -g -Wall -Wextra -fsanitize=address,undefined -I"$l/main" -I"$na/port_include" -I"$na/port_include/sodium" \
+# Plain char is unsigned on the ESP32-P4 and signed on a PC: test it the way the board has it.
+gcc -funsigned-char -O1 -g -Wall -Wextra -fsanitize=address,undefined -I"$l/main" -I"$na/port_include" -I"$na/port_include/sodium" \
     -I"$na/libsodium/src/libsodium/include" -I"$na/libsodium/src/libsodium/include/sodium" \
     "$here/update_test.c" "$l/main/manifest.c" -l:libsodium.so.23 -o "$b/t"
 openssl genpkey -algorithm ed25519 -out "$b/key"; openssl genpkey -algorithm ed25519 -out "$b/other"
