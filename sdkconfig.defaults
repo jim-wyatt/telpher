@@ -90,10 +90,6 @@ CONFIG_ESP_HOSTED_HOST_SDIO_RX_STREAMING_MODE=y
 # CONFIG_ESP_HOSTED_AUTO_CALL_INIT_BEFORE_APP_MAIN is not set
 CONFIG_ESP_HOSTED_HOST_FEAT_WIFI=y
 
-# SNTP: allow the server list to come from DHCP as well as from our config
-CONFIG_LWIP_DHCP_GET_NTP_SRV=y
-CONFIG_LWIP_SNTP_MAX_SERVERS=2
-
 # --- Wireless updates ---------------------------------------------------------
 # Two places for the app (see partitions.csv)...
 CONFIG_PARTITION_TABLE_CUSTOM=y

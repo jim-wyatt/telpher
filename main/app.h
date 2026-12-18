@@ -5,10 +5,13 @@
  *   screen.c     panel, drawing task, status bar
  *   keyboard.c   Tab5 Keyboard (I2C) and typing over USB serial -> key queue
  *   net.c        Wi-Fi through the ESP32-C6, time from the internet
+ *   wifi_ui.c    Wi-Fi settings screen
  *   board.c      battery, clock, charger, saved settings (NVS)
  *   shell.c      the console: line editor and commands
+ *   ping.c       the ping command
  *   ssh.c        the SSH client
  *   vault.c      the private keys, behind a passphrase if you set one
+ *   vpn.c        the WireGuard tunnel
  *   update.c     new versions of this app, over SSH
  */
 #pragma once

@@ -1,5 +1,5 @@
 # Two places for the app, so that a new version can be downloaded
-# into one while the other is running (see "Wireless updates" in docs/updates.md).
+# into one while the other is running (see docs/updates.md).
 # Everything else is where M5Stack's factory firmware has it.
 # Name,         Type, SubType, Offset,   Size, Flags
 nvs,            data, nvs,     0x9000,   0x6000,

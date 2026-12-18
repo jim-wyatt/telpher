@@ -87,6 +87,7 @@ it prints to `~/.ssh/authorized_keys` on the server.
 | `ssh user@host[:port]` | open a session; after `host add pc user@192.168.1.20`, just `ssh pc` |
 | `host` | list, add and remove saved hosts |
 | `key` | this Tab5's public key |
+| `forget-host host` | accept a server's new identity, after its key has changed |
 | `auto pc` | connect to the saved host `pc` at startup and after a drop; `auto off` stops that |
 | `claude user@host [folder]` | Claude Code on that computer; after the first time just `claude` |
 | `passphrase set` | protect the SSH and WireGuard keys with a passphrase |
@@ -95,6 +96,7 @@ it prints to `~/.ssh/authorized_keys` on the server.
 | `update` | install a new version over the network: [docs/updates.md](docs/updates.md) |
 | `ping`, `info`, `date`, `tz` | network and machine |
 | `font +`, `font -`, `flip` | text size, picture upside down |
+| `clear`, `restart` | empty the screen; start again |
 | `keys`, `help` | special keys, all commands |
 
 ### Special keys
@@ -133,7 +135,7 @@ tab5 > auto home
 
 Only that network goes through the tunnel. `auto` waits for the Wi-Fi and, if
 the host is behind it, for the tunnel. After a drop it tries again in
-2 seconds, then less and less often, up to every 30. Any key stops it while it
+2 seconds, then less and less often, up to about every 30. Any key stops it while it
 waits. Ending the session yourself (`exit`) returns to the console.
 
 ### Passphrase
