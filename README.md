@@ -13,6 +13,8 @@ reach over Wi-Fi, if you like through a built-in WireGuard tunnel.
   (up to 128 × 35 characters).
 - **Wi-Fi settings screen**; remembers 8 networks.
 - **WireGuard**, so that a computer at home is reachable from any network.
+- **Passphrase at startup**, if you want one: it encrypts the SSH and WireGuard
+  keys, so that a lost Tab5 doesn't give them away.
 - **Updates over the network**, signed with a key of your own. A version that
   doesn't work is undone by itself.
 
@@ -87,6 +89,7 @@ it prints to `~/.ssh/authorized_keys` on the server.
 | `key` | this Tab5's public key |
 | `auto pc` | connect to the saved host `pc` at startup and after a drop; `auto off` stops that |
 | `claude user@host [folder]` | Claude Code on that computer; after the first time just `claude` |
+| `passphrase set` | protect the SSH and WireGuard keys with a passphrase |
 | `wifi` | Wi-Fi settings |
 | `vpn` | the WireGuard tunnel |
 | `update` | install a new version over the network: [docs/updates.md](docs/updates.md) |
@@ -133,6 +136,18 @@ the host is behind it, for the tunnel. After a drop it tries again in
 2 seconds, then less and less often, up to every 30. Any key stops it while it
 waits. Ending the session yourself (`exit`) returns to the console.
 
+### Passphrase
+
+`passphrase set` encrypts this Tab5's SSH and WireGuard private keys. From then
+on it asks for the passphrase at every start, before `auto` connects. Ctrl+C
+skips it: the console works, and the question comes back when a key is needed.
+`passphrase off` removes it again.
+
+Choose a good one, for example five random words: somebody who has the Tab5 can
+copy the encrypted keys and try passphrases on a fast computer. Nobody can
+recover it. If you forget it, `passphrase forget` deletes the keys, and you add
+the new ones to your servers and the hub.
+
 ### Claude Code
 
 [Claude Code](https://claude.com/claude-code) needs a full computer, so `claude`
@@ -152,9 +167,14 @@ New-NetFirewallHyperVRule -Name tab5-ssh -DisplayName "SSH from the Tab5" -Direc
 
 ## If you lose the Tab5
 
-Its SSH key, its WireGuard key and the Wi-Fi passwords are stored **without
-encryption**. Anyone who has the board and a USB cable can read them. Remove
-its line from `authorized_keys` on every server and its peer from the WireGuard
+The Wi-Fi passwords, the saved hosts and, unless you have set a
+[passphrase](#passphrase), the SSH and WireGuard keys are stored **without
+encryption**. Anyone who has the board and a USB cable can read them. While it
+is switched on and unlocked, the passphrase doesn't help either. And if you get
+it back, don't type the passphrase before you have installed the software again
+over USB: it could have been replaced by one that listens.
+
+Remove its line from `authorized_keys` on every server and its peer from the WireGuard
 hub, and change the Wi-Fi password. SSH passwords are never stored.
 
 ## How it works
@@ -171,6 +191,7 @@ run on a Linux computer without the board:
 test/run.sh                                  # keymap, key encoding, terminal
 test/run.sh fuzz                             # hostile terminal output, with memory checks
 test/update.sh                               # which updates are accepted (after a build; needs libsodium)
+test/vault.sh                                # the passphrase (after a build; needs libsodium)
 test/ssh.sh                                  # the SSH client against a real sshd (see the script)
 SECS=3 test/run.sh shot vim.png vim README.md   # any program, as the Tab5 would show it
 test/deck.py 'info\r'                        # type on a real Tab5 over USB and print its screen

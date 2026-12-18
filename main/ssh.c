@@ -10,10 +10,10 @@
  * `forget-host` removes the saved one.
  *
  * Login: first this board's own key (Ed25519, made on first use and kept in
- * NVS; `key` prints the public half for ~/.ssh/authorized_keys), then a
+ * NVS, see vault.c; `key` prints the public half for ~/.ssh/authorized_keys), then a
  * password, which is never stored and never logged.
  *
- * Only libssh and app.h are used, so test/ can also run this file on the PC.
+ * Only libssh, app.h and vault.h are used, so test/ can also run this file on the PC.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -30,6 +30,7 @@
 #include <unistd.h>
 
 #include "app.h"
+#include "vault.h"
 
 int ssh_send_keepalive(ssh_session session); // declared in libssh/server.h, works for clients too
 
@@ -77,7 +78,9 @@ static ssh_key load_key(bool create)
 {
     static char pem[600];
     ssh_key key = NULL;
-    if (setting_get("ssh", "key", pem, sizeof(pem)) &&
+    const secret_t have = secret_get("ssh", "key", pem, sizeof(pem));
+    if (have == SECRET_LOCKED || have == SECRET_BAD) return NULL; // there is one: don't make another
+    if (have == SECRET_OK &&
         ssh_pki_import_privkey_base64(pem, NULL, NULL, NULL, &key) == SSH_OK) {
         wipe(pem, sizeof(pem));
         return key;
@@ -86,7 +89,7 @@ static ssh_key load_key(bool create)
     char *out = NULL;
     if (ssh_pki_generate(SSH_KEYTYPE_ED25519, 0, &key) != SSH_OK) return NULL;
     if (ssh_pki_export_privkey_base64(key, NULL, NULL, NULL, &out) == SSH_OK) {
-        const bool saved = setting_set("ssh", "key", out);
+        const bool saved = secret_set("ssh", "key", out);
         wipe(out, strlen(out));
         ssh_string_free_char(out);
         if (saved) return key;
@@ -112,8 +115,8 @@ void ssh_show_key(void)
 
 void ssh_new_key(void)
 {
-    setting_set("ssh", "key", NULL);
-    ssh_show_key();
+    if (secret_set("ssh", "key", NULL)) ssh_show_key();
+    else con_printf(C_ERR "Could not replace it." C_0 "\n");
 }
 
 /* ---- Is this really the right server? ------------------------------------ */
@@ -211,6 +214,8 @@ static bool login(ssh_session s, const ssh_target_t *t)
             if (key) {
                 rc = ssh_userauth_publickey(s, NULL, key);
                 ssh_key_free(key);
+            } else if (vault_state() == VAULT_LOCKED) {
+                con_printf(C_DIM "This Tab5's key is locked, see: passphrase" C_0 "\n");
             }
             continue;
         }

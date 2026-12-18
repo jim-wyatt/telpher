@@ -51,7 +51,7 @@ the account the Tab5 logs in to.
   runs.
 - **On trial.** The bootloader starts a new version once. It is kept after the
   Wi-Fi, and the tunnel if you use one, have worked for ten seconds, or when you
-  type `update keep`. If it crashes before that, the next start is the old
+  type `update keep`. With a passphrase, that is after you have typed it. If it crashes before that, the next start is the old
   version again.
 - **Back.** `update back` returns to the version before this one.
 - **USB.** The bootloader and the flash layout can only be changed over USB,

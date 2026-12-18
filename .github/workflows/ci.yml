@@ -23,6 +23,6 @@ jobs:
       - name: Build without an update key
         shell: bash
         run: . "$IDF_PATH/export.sh" && idf.py build
-      - name: Update signatures
+      - name: Update signatures and passphrase
         shell: bash
-        run: apt-get update && apt-get install -y --no-install-recommends libsodium23 openssl && test/update.sh
+        run: apt-get update && apt-get install -y --no-install-recommends libsodium23 openssl && test/update.sh && test/vault.sh

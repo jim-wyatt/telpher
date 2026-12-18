@@ -34,6 +34,7 @@ bool setting_set(const char *ns, const char *key, const char *v)
     if (!v) { unlink(p); return true; }
     FILE *f = fopen(p, "w"); fputs(v, f); fclose(f); return true;
 }
+void setting_purge(const char *ns) {}
 void con_printf(const char *fmt, ...) { va_list a; va_start(a, fmt); vprintf(fmt, a); va_end(a); fflush(stdout); }
 bool con_ask(const char *prompt, char *out, size_t cap, bool mask)
 {

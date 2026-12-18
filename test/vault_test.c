@@ -1,0 +1,171 @@
+// PC test of main/vault.c; run by test/vault.sh.
+#include <sodium.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "app.h"
+#include "vault.h"
+
+static int s_failed;
+static void check(const char *what, bool ok) { printf("%s %s\n", ok ? "ok  " : "FAIL", what); s_failed += !ok; }
+
+/* ---- Settings in memory, with a power cut after any number of writes ------------- */
+static struct { char name[40], value[1200]; } s_flash[16], s_saved[16];
+static int s_writes_left = -1; // -1: no power cut
+static int slot(const char *ns, const char *key)
+{
+    char name[40];
+    int empty = -1;
+    snprintf(name, sizeof(name), "%s/%s", ns, key);
+    for (int i = 0; i < 16; i++) {
+        if (!strcmp(s_flash[i].name, name)) return i;
+        if (!s_flash[i].name[0] && empty < 0) empty = i;
+    }
+    return ~empty;
+}
+bool setting_get(const char *ns, const char *key, char *out, size_t cap)
+{
+    const int i = slot(ns, key);
+    out[0] = '\0';
+    if (i < 0 || strlen(s_flash[i].value) >= cap) return false;
+    strcpy(out, s_flash[i].value);
+    return true;
+}
+bool setting_set(const char *ns, const char *key, const char *value)
+{
+    if (strlen(ns) > 15 || strlen(key) > 15) abort(); // NVS's limit
+    if (s_writes_left == 0) return false;
+    if (s_writes_left > 0) s_writes_left--;
+    int i = slot(ns, key);
+    if (!value) { if (i >= 0) memset(&s_flash[i], 0, sizeof(s_flash[i])); return true; }
+    if (i < 0) i = ~i;
+    snprintf(s_flash[i].name, sizeof(s_flash[i].name), "%s/%s", ns, key);
+    if (strlen(value) >= sizeof(s_flash[i].value)) abort();
+    strcpy(s_flash[i].value, value);
+    return true;
+}
+void setting_purge(const char *ns) {}
+static bool flash_has(const char *text)
+{
+    for (int i = 0; i < 16; i++) if (strstr(s_flash[i].value, text)) return true;
+    return false;
+}
+
+/* ---- vault.c itself, so that a restart can be played ------------------------------- */
+#include "../main/vault.c"
+static void restart(void) { s_open = false; memset(s_data_key, 0, sizeof(s_data_key)); s_writes_left = -1; }
+
+#define PEM  "-----BEGIN OPENSSH PRIVATE KEY-----\nc2VjcmV0LXNzaA==\n-----END OPENSSH PRIVATE KEY-----\n"
+#define WG   "d2lyZWd1YXJkLXNlY3JldC0wMTIzNDU2Nzg5MDEyMzQ="
+#define PASS "five random words are good"
+static char s_out[SECRET_MAX + 1];
+static bool is(const char *ns, const char *key, const char *want) { return secret_get(ns, key, s_out, sizeof(s_out)) == SECRET_OK && !strcmp(s_out, want); }
+static bool both(void) { return is("ssh", "key", PEM) && is("vpn", "priv", WG); }
+static void fresh(void) { memset(s_flash, 0, sizeof(s_flash)); restart(); secret_set("ssh", "key", PEM); secret_set("vpn", "priv", WG); }
+
+// Whatever the moment of the power cut: after a restart both keys are there,
+// and what the passphrase should have protected isn't readable.
+static bool power_cuts(bool (*step)(void), bool starts_protected)
+{
+    fresh();
+    if (starts_protected && !vault_protect(PASS)) return false;
+    memcpy(s_saved, s_flash, sizeof(s_flash));
+    for (int n = 0; n < 30; n++) {
+        memcpy(s_flash, s_saved, sizeof(s_flash));
+        restart();
+        if (starts_protected && !vault_unlock(PASS)) return false;
+        s_writes_left = n;
+        const bool done = step();
+        restart();
+        if (vault_state() == VAULT_LOCKED && !vault_unlock(PASS) && !vault_unlock("another passphrase")) return false;
+        if (!both()) { printf("     lost after %d writes\n", n); return false; }
+        if (vault_state() == VAULT_OPEN && (flash_has(PEM) || flash_has(WG))) { printf("     readable after %d writes\n", n); return false; }
+        if (done) return n > 0;
+    }
+    return false;
+}
+static bool do_protect(void) { return vault_protect(PASS); }
+static bool do_change(void) { return vault_protect("another passphrase"); }
+
+int main(int argc, char **argv)
+{
+    if (sodium_init() < 0) return 2;
+    if (argc > 1) { // for test/vault.sh: the key that comes out of our Argon2
+        uint8_t key[32], salt[16];
+        memset(salt, 's', sizeof(salt));
+        if (crypto_pwhash_argon2id(key, 32, argv[1], strlen(argv[1]), salt, 2, 16 << 20, crypto_pwhash_argon2id_ALG_ARGON2ID13)) return 1;
+        for (int i = 0; i < 32; i++) printf("%02x", key[i]);
+        puts("");
+        return 0;
+    }
+    fresh();
+    check("no passphrase: as before", vault_state() == VAULT_OFF && both() && flash_has(PEM));
+    check("too short: refused, nothing changes", !vault_protect("1234567") && vault_state() == VAULT_OFF && both());
+    check("set it", vault_protect(PASS) && vault_state() == VAULT_OPEN && both());
+    check("no readable key is left", !flash_has(PEM) && !flash_has(WG) && !flash_has("OPENSSH"));
+    restart();
+    check("after a restart: locked", vault_state() == VAULT_LOCKED && secret_get("ssh", "key", s_out, sizeof(s_out)) == SECRET_LOCKED && !s_out[0]);
+    check("locked: no new key in its place", !secret_set("ssh", "key", "x") && !secret_set("vpn", "priv", "x") && !secret_set("ssh", "key", NULL));
+    check("locked: can't be changed or removed", !vault_protect("another passphrase") && !vault_off());
+    check("wrong passphrases", !vault_unlock("") && !vault_unlock("five random words are gooD") && !vault_unlock(PASS " ") && vault_state() == VAULT_LOCKED);
+    check("the right one", vault_unlock(PASS) && both());
+    check("a wrong one while open: refused, stays open", !vault_unlock("no") && both());
+    check("a new secret is encrypted too", secret_set("vpn", "priv", "new-secret") && is("vpn", "priv", "new-secret") && !flash_has("new-secret"));
+    check("too long for the caller: damaged, not cut off", secret_get("ssh", "key", s_out, 20) == SECRET_BAD && !s_out[0]);
+    check("erase one", secret_set("vpn", "priv", NULL) && secret_get("vpn", "priv", s_out, sizeof(s_out)) == SECRET_NONE);
+
+    fresh();
+    vault_protect(PASS);
+    check("change it", vault_protect("another passphrase") && both());
+    restart();
+    check("only the new one opens", !vault_unlock(PASS) && vault_unlock("another passphrase") && both());
+    check("off: readable again", vault_off() && vault_state() == VAULT_OFF && both() && flash_has(WG) && slot("vault", "lock") < 0);
+
+    fresh();
+    vault_protect(PASS);
+    restart();
+    check("forget: the keys are gone", vault_forget() && vault_state() == VAULT_OFF && secret_get("ssh", "key", s_out, sizeof(s_out)) == SECRET_NONE);
+    check("and new ones can be made", secret_set("ssh", "key", "new") && is("ssh", "key", "new"));
+
+    memset(s_flash, 0, sizeof(s_flash));
+    restart();
+    check("before there are any keys", vault_protect(PASS) && secret_get("ssh", "key", s_out, sizeof(s_out)) == SECRET_NONE && secret_set("ssh", "key", PEM) && !flash_has(PEM));
+
+    // An older version of the app has run: it can't see the encrypted keys and made its own.
+    fresh();
+    vault_protect(PASS);
+    restart();
+    setting_set("ssh", "key", "older-version");
+    check("older version's key: ours stays, its goes", vault_unlock(PASS) && both() && !flash_has("older-version"));
+
+    // Somebody changes what is stored
+    fresh();
+    vault_protect(PASS);
+    const int a = slot("vault", "ssh.key"), b = slot("vault", "vpn.priv"), l = slot("vault", "lock");
+    char keep[1200];
+    strcpy(keep, s_flash[a].value);
+    strcpy(s_flash[a].value, s_flash[b].value);
+    check("one secret in the other's place: refused", secret_get("ssh", "key", s_out, sizeof(s_out)) == SECRET_BAD && !s_out[0]);
+    strcpy(s_flash[a].value, keep);
+    bool ok = true;
+    for (size_t i = 0; i < strlen(keep) - 4; i += 7) {
+        s_flash[a].value[i] = keep[i] == 'A' ? 'B' : 'A';
+        ok = ok && secret_get("ssh", "key", s_out, sizeof(s_out)) == SECRET_BAD;
+        s_flash[a].value[i] = keep[i];
+    }
+    check("changed bytes: refused", ok && both());
+    restart();
+    strcpy(keep, s_flash[l].value);
+    const char *bad[] = {"", "A", "////////////", "AQAAAA==", "not base64!"};
+    for (int i = 0; i < 5; i++) { strcpy(s_flash[l].value, bad[i]); ok = ok && !vault_unlock(PASS) && vault_state() == VAULT_LOCKED; }
+    for (int i = 0; i < 6; i++) { strcpy(s_flash[l].value, keep); s_flash[l].value[i] = '/'; ok = ok && !vault_unlock(PASS); }
+    strcpy(s_flash[l].value, keep);
+    check("damaged lock: stays locked, no crash", ok && vault_unlock(PASS) && both());
+
+    check("power cut while setting it", power_cuts(do_protect, false));
+    check("power cut while changing it", power_cuts(do_change, true));
+    check("power cut while removing it", power_cuts(vault_off, true));
+    puts(s_failed ? "FAILED" : "all passed");
+    return s_failed != 0;
+}

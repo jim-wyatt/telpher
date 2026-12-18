@@ -22,10 +22,12 @@
 #include "freertos/task.h"
 #include "ping.h"
 #include "update.h"
+#include "vault.h"
 #include "vpn.h"
 
 #define MAX_LINE 256
 #define HISTORY  20
+#define PASS_CAP (PASSPHRASE_MAX + 1)
 
 /* ---- Printing ----------------------------------------------------------- */
 void con_printf(const char *fmt, ...)
@@ -174,6 +176,102 @@ bool con_ask(const char *prompt, char *out, size_t cap, bool mask)
     return read_line(prompt, out, cap, mask, false);
 }
 
+/* ---- The passphrase ------------------------------------------------------ */
+static void wipe(char *p, size_t n) // a plain memset() at the end of a function is optimised away
+{
+    for (volatile char *v = p; n--;) *v++ = 0;
+}
+
+// Make sure our keys can be used: ask for the passphrase if there is one.
+// false: they stay locked (Ctrl+C).
+static bool unlock(void)
+{
+    char pass[PASS_CAP];
+    while (vault_state() == VAULT_LOCKED) {
+        if (!con_ask("Passphrase: ", pass, sizeof(pass), true)) {
+            con_printf("The keys stay locked. " C_HI "passphrase" C_0 " asks again.\n");
+            return false;
+        }
+        if (!pass[0]) continue;
+        con_printf(C_DIM "Checking..." C_0);
+        const bool ok = vault_unlock(pass);
+        wipe(pass, sizeof(pass));
+        con_printf("\r\x1b[K%s\n", ok ? C_OK "Unlocked." C_0 : C_ERR "That is not it." C_0);
+    }
+    return true;
+}
+
+// Changing or removing it takes the old one, also while unlocked: otherwise a
+// moment alone with a running Tab5 would be enough to make its keys readable.
+// This and passphrase_set() ask again after a mistake: back at the prompt, the
+// next passphrase would be typed as a command, for everyone to see.
+static bool know_passphrase(void)
+{
+    char pass[PASS_CAP];
+    bool ok = vault_state() == VAULT_OFF;
+    while (!ok) {
+        if (!con_ask("The passphrase you have now: ", pass, sizeof(pass), true)) {
+            con_printf("Nothing has changed.\n");
+            return false;
+        }
+        if (!pass[0]) continue;
+        ok = vault_unlock(pass);
+        wipe(pass, sizeof(pass));
+        if (!ok) con_printf(C_ERR "That is not it." C_0 " Ctrl+C leaves it as it is.\n");
+    }
+    return true;
+}
+
+static void passphrase_set(void)
+{
+    char pass[PASS_CAP], again[PASS_CAP];
+    if (!know_passphrase()) return;
+    con_printf("It is asked for at every start, and there is no way to recover it. Somebody who\n"
+               "has the Tab5 can try out many on a fast computer: five random words are good.\n");
+    while (true) {
+        if (!con_ask("New passphrase: ", pass, sizeof(pass), true)) { con_printf("Nothing has changed.\n"); break; }
+        if (strlen(pass) < PASSPHRASE_MIN) {
+            con_printf("It needs %d characters at least. Ctrl+C leaves everything as it is.\n", PASSPHRASE_MIN);
+            continue;
+        }
+        if (!con_ask("Once more: ", again, sizeof(again), true)) { con_printf("Nothing has changed.\n"); break; }
+        if (strcmp(pass, again)) {
+            con_printf("Those were different. Ctrl+C leaves everything as it is.\n");
+            continue;
+        }
+        if (vault_protect(pass)) con_printf(C_OK "Done." C_0 " The SSH and WireGuard keys are encrypted with it.\n");
+        else con_printf(C_ERR "That did not work." C_0 " See: passphrase\n");
+        break;
+    }
+    wipe(pass, sizeof(pass));
+    wipe(again, sizeof(again));
+}
+
+static void cmd_passphrase(int argc, char **argv)
+{
+    char a[8];
+    if (argc == 2 && !strcmp(argv[1], "set")) { passphrase_set(); return; }
+    if (argc == 2 && !strcmp(argv[1], "off")) {
+        if (vault_state() != VAULT_OFF && know_passphrase() && !vault_off()) con_printf(C_ERR "That did not work." C_0 "\n");
+    } else if (argc == 2 && !strcmp(argv[1], "forget")) {
+        if (vault_state() == VAULT_OFF) { con_printf("There is no passphrase.\n"); return; }
+        con_printf("This deletes the passphrase and this Tab5's SSH and WireGuard keys. New ones are\n"
+                   "made when needed (" C_HI "key" C_0 ", " C_HI "vpn" C_0 "): your servers and the hub have to be told.\n");
+        if (!con_ask("Delete them? (yes/no) ", a, sizeof(a), false) || (a[0] | 32) != 'y') return;
+        if (!vault_forget()) con_printf(C_ERR "That did not work." C_0 "\n");
+        vpn_restart();
+    } else if (argc != 1) {
+        con_printf("usage: passphrase           unlock the keys, or see if there is a passphrase\n"
+                   "       passphrase set       set or change it\n"
+                   "       passphrase off       store the keys without one again\n"
+                   "       passphrase forget    you don't know it any more: start over with new keys\n");
+        return;
+    }
+    if (!unlock()) return;
+    if (vault_state() == VAULT_OFF) con_printf("No passphrase: whoever has this Tab5 can read its keys. " C_HI "passphrase set" C_0 " changes that.\n");
+    else con_printf("The SSH and WireGuard keys are protected, and unlocked until the next start.\n");
+}
+
 /* ---- Commands: SSH ------------------------------------------------------- */
 static bool safe_name(const char *s) // host and user names: nothing a shell could misread
 {
@@ -218,7 +316,9 @@ static bool need_wifi(void)
 static bool need_network(const ssh_target_t *t)
 {
     if (!need_wifi()) return false;
+    const bool unlocked = unlock(); // if not: a server that takes a password is still possible
     if (!vpn_covers(t->host) || vpn_state() == VPN_UP) return true;
+    if (!unlocked) return false;
     con_printf(C_DIM "Waiting for the VPN..." C_0 "\n");
     if (vpn_wait_up(15000)) return true;
     con_printf(C_ERR "The VPN doesn't answer." C_0 " See: vpn\n");
@@ -283,7 +383,7 @@ static void cmd_auto(int argc, char **argv)
     }
     if (setting_get("cyberdeck", "auto", name, sizeof(name))) con_printf("Connects to " C_HI "%s" C_0 " at startup, and again after a drop.\n", name);
     else con_printf("Doesn't connect by itself.   auto NAME   turns it on for a saved host.\n");
-    if (argc == 2 && strcmp(argv[1], "off")) auto_session();
+    if (argc == 2 && strcmp(argv[1], "off") && unlock()) auto_session();
 }
 
 static void print_host(const char *name, const char *value) { con_printf("  " C_HI "%-16s" C_0 "%s\n", name, value); }
@@ -319,6 +419,7 @@ static void cmd_forget_host(int argc, char **argv)
 
 static void cmd_key(int argc, char **argv)
 {
+    if (!unlock()) return;
     if (argc == 2 && !strcmp(argv[1], "new")) {
         char a[8];
         if (con_ask("Replace this Tab5's key? Servers that know the old one will stop accepting it. (yes/no) ", a, sizeof(a), false) &&
@@ -372,6 +473,7 @@ static void cmd_wifi(int argc, char **argv)
 static void cmd_vpn(int argc, char **argv)
 {
     char key[48], addr[20], endpoint[80], network[24];
+    if (!unlock()) return;
     if (argc >= 2 && !strcmp(argv[1], "set")) {
         if (argc != 6 || !vpn_set(argv[2], argv[3], argv[4], argv[5])) {
             con_printf("That isn't right. Example:\n  vpn set 10.8.0.5 <the hub's public key> hub.example.com:51820 10.8.0.0/24\n"
@@ -487,6 +589,7 @@ static const command_t COMMANDS[] = {
     {"claude", "[user@host [folder]]", "Claude Code, running on another computer", cmd_claude},
     {"host", "[add NAME user@host | rm NAME]", "saved hosts", cmd_host},
     {"key", "[new]", "this Tab5's public key, to log in without a password", cmd_key},
+    {"passphrase", "[set | off | forget]", "protect this Tab5's keys", cmd_passphrase},
     {"forget-host", "host[:port]", "accept a server's new identity", cmd_forget_host},
     {"wifi", "", "Wi-Fi settings", cmd_wifi},
     {"vpn", "[set ADDRESS KEY HOST:PORT NET]", "WireGuard tunnel", cmd_vpn},
@@ -514,7 +617,7 @@ void shell_task(void *arg)
     cmd_info(0, NULL);
     con_printf("\nType " C_HI "help" C_0 " for commands, " C_HI "keys" C_0 " for the special keys.\n\n");
     s_running = true;
-    auto_session();
+    if (unlock()) auto_session();
     for (;;) {
         status_left("");
         if (!read_line("\x1b[1;38;2;255;112;67mtab5" C_0 " > ", line, sizeof(line), false, true)) continue;

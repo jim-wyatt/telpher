@@ -1,8 +1,8 @@
 idf_component_register(
-    SRCS "main.c" "term.c" "render.c" "keymap.c"                       # portable core (see test/)
+    SRCS "vault.c" "main.c" "term.c" "render.c" "keymap.c"                       # portable core (see test/)
          "screen.c" "keyboard.c" "board.c" "net.c" "vpn.c" "wifi_ui.c" "shell.c" "ssh.c" "ping.c"
-         "update.c" "manifest.c"
-    PRIV_REQUIRES libvterm rx8130 ina226 c6_sdio_fix esphome__libsodium
+         "update.c" "manifest.c" "vault.c"
+    PRIV_REQUIRES libvterm rx8130 ina226 c6_sdio_fix esphome__libsodium argon2
                   esp_driver_usb_serial_jtag esp_driver_gpio esp_driver_i2c esp_lcd esp_mm
                   esp_timer esp_wifi esp_netif esp_event nvs_flash lwip pthread app_update esp_app_format
     # Terminal fonts, made by tools/make_term_font.py

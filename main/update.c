@@ -31,6 +31,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "manifest.h"
+#include "vault.h"
 #include "vpn.h"
 
 // The public half of your signing key, made by `tools/publish.py --key`. It is
@@ -59,14 +60,14 @@ static bool keep(void)
     return err == ESP_OK;
 }
 
-// What must work is what the next update needs: the console, Wi-Fi and the
-// tunnel. If those broke, only a USB cable would help. Ten good seconds in a
-// row will do.
+// What must work is what the next update needs: the console, Wi-Fi, the tunnel
+// and our keys, so it waits for the passphrase. If those broke, only a USB
+// cable would help. Ten good seconds in a row will do.
 static void trial_task(void *arg)
 {
     for (int good = 0; s_trial && good < 10; vTaskDelay(pdMS_TO_TICKS(1000))) {
         const vpn_state_t vpn = vpn_state();
-        good = shell_running() && net_info().state == NET_UP && (vpn == VPN_UP || vpn == VPN_NONE) ? good + 1 : 0;
+        good = shell_running() && vault_state() != VAULT_LOCKED && net_info().state == NET_UP && (vpn == VPN_UP || vpn == VPN_NONE) ? good + 1 : 0;
     }
     if (s_trial) keep();
     vTaskDelete(NULL);
@@ -212,7 +213,7 @@ void cmd_update(int argc, char **argv)
     }
     con_printf("This is version %s%s.\n", update_version(), s_trial ? ", on trial" : "");
     if (s_trial) {
-        con_printf("It is kept once Wi-Fi and the tunnel work, or with " C_HI "update keep" C_0 ".\n");
+        con_printf("It is kept once the passphrase (if you set one), Wi-Fi and the tunnel work, or with " C_HI "update keep" C_0 ".\n");
         return;
     }
     if (!HAVE_KEY) {

@@ -39,13 +39,25 @@ bool setting_get(const char *ns, const char *key, char *out, size_t cap)
 bool setting_set(const char *ns, const char *key, const char *value)
 {
     nvs_handle_t h;
-    if (nvs_open(ns, NVS_READWRITE, &h) != ESP_OK) return false;
+    // PURGE: overwrite the old value. Otherwise it is only marked as deleted, and
+    // a key or password stays readable in the flash for a long time.
+    if (nvs_open(ns, NVS_READWRITE_PURGE, &h) != ESP_OK) return false;
     esp_err_t err = value ? nvs_set_str(h, key, value) : nvs_erase_key(h, key);
     if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_OK;
     if (err == ESP_OK) err = nvs_commit(h);
     nvs_close(h);
     if (err != ESP_OK) ESP_LOGE(TAG, "Saving %s/%s: %s", ns, key, esp_err_to_name(err));
     return err == ESP_OK;
+}
+
+void setting_purge(const char *ns)
+{
+    nvs_handle_t h;
+    if (nvs_open(ns, NVS_READWRITE_PURGE, &h) != ESP_OK) return;
+    esp_err_t err = nvs_purge_all(h);
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    if (err != ESP_OK) ESP_LOGE(TAG, "Purging %s: %s", ns, esp_err_to_name(err));
 }
 
 int setting_get_int(const char *key, int fallback)

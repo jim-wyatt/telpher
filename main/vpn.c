@@ -10,7 +10,7 @@
  * backwards (that is how the hub spots replayed ones). The RTC takes care.
  *
  * Settings, in NVS namespace "vpn":
- *   priv      our private key, made here and never shown
+ *   priv      our private key, made here and never shown (see vault.c)
  *   addr      our address in the tunnel, e.g. 10.8.0.5
  *   peer      the hub's public key
  *   endpoint  where the hub is, host:port
@@ -37,6 +37,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "lwip/sockets.h"
+#include "vault.h"
 
 static const char *TAG = "vpn";
 
@@ -60,13 +61,14 @@ bool vpn_public_key(char *out, size_t cap)
     unsigned char priv[32], pub[32];
     char b64[KEY_B64];
     size_t n = 0;
-    if (!setting_get("vpn", "priv", b64, sizeof(b64))) {
+    const secret_t have = secret_get("vpn", "priv", b64, sizeof(b64));
+    if (have == SECRET_NONE) {
         esp_fill_random(priv, sizeof(priv)); // the ESP32-P4's hardware noise source is always on
         priv[0] &= 248;                      // the shape every X25519 key has
         priv[31] = (priv[31] & 127) | 64;
         sodium_bin2base64(b64, sizeof(b64), priv, 32, sodium_base64_VARIANT_ORIGINAL);
-        if (!setting_set("vpn", "priv", b64)) return false;
-    } else if (sodium_base642bin(priv, sizeof(priv), b64, strlen(b64), NULL, &n, NULL, sodium_base64_VARIANT_ORIGINAL) != 0 || n != 32) {
+        if (!secret_set("vpn", "priv", b64)) return false;
+    } else if (have != SECRET_OK || sodium_base642bin(priv, sizeof(priv), b64, strlen(b64), NULL, &n, NULL, sodium_base64_VARIANT_ORIGINAL) != 0 || n != 32) {
         return false;
     }
     const bool ok = crypto_scalarmult_curve25519_base(pub, priv) == 0;
@@ -113,15 +115,17 @@ bool vpn_set(const char *address, const char *peer_key, const char *endpoint, co
     return true;
 }
 
-static bool load(void)
+static vpn_state_t load(void) // VPN_WAITING: ready to connect
 {
     char endpoint[80], network[24];
-    if (!setting_get("vpn", "priv", s_priv, sizeof(s_priv)) || !setting_get("vpn", "addr", s_addr, sizeof(s_addr)) ||
+    if (!setting_get("vpn", "addr", s_addr, sizeof(s_addr)) ||
         !setting_get("vpn", "peer", s_peer, sizeof(s_peer)) || !setting_get("vpn", "endpoint", endpoint, sizeof(endpoint)) ||
         !setting_get("vpn", "net", network, sizeof(network)) || !parse_net(network, s_net, s_mask) ||
-        !same_net(s_addr, s_net, s_mask)) return false;
+        !same_net(s_addr, s_net, s_mask)) return VPN_NONE;
     char *colon = strrchr(endpoint, ':');
-    if (!colon) return false;
+    if (!colon) return VPN_NONE;
+    const secret_t key = secret_get("vpn", "priv", s_priv, sizeof(s_priv));
+    if (key != SECRET_OK) return key == SECRET_LOCKED ? VPN_LOCKED : VPN_NONE;
     *colon = '\0';
     strlcpy(s_host, endpoint, sizeof(s_host));
     s_cfg = (wireguard_config_t)ESP_WIREGUARD_CONFIG_DEFAULT();
@@ -132,7 +136,7 @@ static bool load(void)
     s_cfg.endpoint = s_host;
     s_cfg.port = atoi(colon + 1);
     s_cfg.persistent_keepalive = 25; // keeps the way back open through home and hotel routers
-    return true;
+    return VPN_WAITING;
 }
 
 /* ---- These run in the TCP/IP task ------------------------------------------ */
@@ -157,8 +161,8 @@ static void vpn_task(void *arg)
             running = false;
         }
         if (!running) {
-            s_state = load() ? VPN_WAITING : VPN_NONE;
-            if (s_state == VPN_NONE || !wifi || time(NULL) < 1750000000) continue; // without the time there's no point
+            s_state = load();
+            if (s_state != VPN_WAITING || !wifi || time(NULL) < 1750000000) continue; // without the time there's no point
             memset(&s_ctx, 0, sizeof(s_ctx));
             esp_err_t err = esp_netif_tcpip_exec(do_init, NULL);
             for (int i = 0; err == ESP_OK && i < 20; i++) {

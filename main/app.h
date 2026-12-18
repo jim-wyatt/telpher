@@ -8,6 +8,7 @@
  *   board.c      battery, clock, charger, saved settings (NVS)
  *   shell.c      the console: line editor and commands
  *   ssh.c        the SSH client
+ *   vault.c      the private keys, behind a passphrase if you set one
  *   update.c     new versions of this app, over SSH
  */
 #pragma once
@@ -68,6 +69,7 @@ bool setting_get(const char *ns, const char *key, char *out, size_t cap);
 bool setting_set(const char *ns, const char *key, const char *value); // NULL: erase. False: not saved
 int setting_get_int(const char *key, int fallback);
 void setting_set_int(const char *key, int value);
+void setting_purge(const char *ns);        // overwrite what was erased there before: it stays readable otherwise
 void setting_each(const char *ns, void (*fn)(const char *key, const char *value));
 
 /* ---- shell.c ------------------------------------------------------------ */

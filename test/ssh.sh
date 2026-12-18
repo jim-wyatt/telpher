@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Test main/ssh.c on the PC: key login, host key checks, resizing, commands.
-# Needs sshd and libssh's headers. Without installing them system-wide:
+# Needs libsodium (after a build), sshd and libssh's headers. Without installing them system-wide:
 #   apt-get download openssh-server libssh-dev; for d in *.deb; do dpkg -x $d DIR; done
 #   DEBROOT=DIR test/ssh.sh
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; l="$here/.."; root="${DEBROOT:-}"; b="$(mktemp -d)"
+na="$l/managed_components/esphome__libsodium"
 trap 'kill $(cat "$b/pid" 2>/dev/null) 2>/dev/null || true; rm -rf "$b"' EXIT
 gcc -O1 -g -w -I"$l/main" -I"$l/components/libvterm/include" -I"$l/components/libvterm/src" -I"$root/usr/include" \
-    -DQUIET_S=3 "$here/ssh_test.c" "$l"/main/{ssh,term}.c "$l"/components/libvterm/src/*.c -l:libssh.so.4 -lpthread -o "$b/t"
+    -DQUIET_S=3 -I"$na/port_include" -I"$na/port_include/sodium" -I"$na/libsodium/src/libsodium/include" -I"$na/libsodium/src/libsodium/include/sodium" \
+    "$here/ssh_test.c" "$l"/main/{ssh,term,vault}.c "$l"/components/libvterm/src/*.c -l:libssh.so.4 -l:libsodium.so.23 -lpthread -o "$b/t"
 mkdir -m700 "$b/set"; export SETTINGS="$b/set"
 ssh-keygen -q -t ed25519 -N "" -f "$b/host1"; ssh-keygen -q -t ed25519 -N "" -f "$b/host2"
 "$b/t" key | grep -ao 'ssh-ed25519 .* tab5' > "$b/auth"; chmod 600 "$b/auth"

@@ -10,11 +10,13 @@
 | `main/shell.c`, `main/ping.c` | line editor, history, commands |
 | `main/ssh.c` | the SSH client |
 | `main/vpn.c` | the WireGuard tunnel |
+| `main/vault.c` | the SSH and WireGuard private keys, behind a passphrase if there is one |
 | `main/update.c`, `main/manifest.c` | updates: download and trial; signature check |
 | `main/net.c`, `main/wifi_ui.c` | Wi-Fi and network time; the Wi-Fi settings screen |
 | `main/board.c` | battery, clock, settings in flash (NVS) |
 | `main/fonts/` | character bitmaps from DejaVu Sans Mono (`tools/make_term_font.py`) |
 | `components/libvterm/` | the terminal emulator core from Neovim, with some memory bugs fixed |
+| `components/argon2/` | builds the part of libsodium that turns a passphrase into a key |
 | `components/c6_sdio_fix/`, `bootloader_components/` | workarounds for this board, explained in the files |
 
 ## Hardware
@@ -73,6 +75,23 @@ nothing, or the board crashes:
   keeps a pointer where WireGuard keeps its own data, and mistakes one for the
   other ("Load access fault").
 - **A 12 KB stack for the TCP/IP task**, which does the encryption.
+
+## Passphrase
+
+The keys are encrypted (ChaCha20-Poly1305) with a random data key, and that one
+with a key made from the passphrase. Changing the passphrase therefore rewrites
+one setting only, and a power cut can't lose the keys. Argon2id makes the key
+from the passphrase: it has to fill 16 MB of memory twice, which takes the
+Tab5 two seconds and makes every guess expensive for an attacker too.
+
+Deleting a setting normally only marks it as deleted, and it stays readable in
+the flash. Settings are therefore opened with `NVS_READWRITE_PURGE`, which
+overwrites old values, and `passphrase set` also overwrites what was left behind
+before.
+
+This is not the ESP32's own flash encryption, which can't be undone and would
+make installing over USB difficult. So it doesn't stop somebody from installing
+other software on the Tab5.
 
 ## Further reading
 

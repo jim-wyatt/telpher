@@ -4,8 +4,9 @@ Console, SSH client and WireGuard for the M5Stack Tab5 (ESP32-P4, ESP-IDF v6.1.1
 `README.md` is for users, `docs/how-it-works.md` says which file does what.
 
 - Build: `. ~/esp/esp-idf/export.sh && idf.py build`.
-- Before every commit: `test/run.sh`, `test/run.sh fuzz`, `test/update.sh`;
-  after changes to `main/ssh.c` or `main/term.c` also `test/ssh.sh`.
+- Before every commit: `test/run.sh`, `test/run.sh fuzz`, `test/update.sh`,
+  `test/vault.sh`; after changes to `main/ssh.c`, `main/vault.c` or `main/term.c`
+  also `test/ssh.sh`.
 - On the board: `test/deck.py 'info\r'` types over USB and prints the screen.
   Arguments like `@2` wait. It must be at its console, not in a session.
 - Install: `idf.py flash` over USB, or `tools/publish.py "what is new"` and then

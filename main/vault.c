@@ -1,0 +1,272 @@
+/*
+ * Keeps this board's private keys encrypted in flash, so that somebody who
+ * finds or takes the Tab5 can't read them out with a USB cable.
+ *
+ *   passphrase --Argon2id--> key --opens--> data key --opens--> the two secrets
+ *
+ * The data key is random and never changes while there is a passphrase. A new
+ * passphrase therefore replaces one setting only, and there is no moment at
+ * which a power cut could lose the keys.
+ *
+ * Settings, in NVS namespace "vault":
+ *   lock       the data key, encrypted, and how to get from the passphrase to it.
+ *              If it exists, there is a passphrase.
+ *   ssh.key, vpn.priv   the secrets, encrypted
+ * Without a passphrase they are where they always were: ssh/key and vpn/priv.
+ *
+ * Both tasks that need a secret (shell, vpn) come through here: s_mutex.
+ */
+#include "vault.h"
+
+#include <pthread.h>
+#include <sodium.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "app.h"
+
+// What one guess costs. An attacker has faster computers, but not so much
+// faster memory: the more of it a guess has to fill, the better. This takes the
+// Tab5 2.2 seconds (8 MB and 3 passes: 1.6).
+#define LOCK_MEM_MB 16
+#define LOCK_PASSES 2
+
+#define NONCE crypto_aead_chacha20poly1305_ietf_NPUBBYTES
+#define TAG   crypto_aead_chacha20poly1305_ietf_ABYTES
+#define KEY   crypto_aead_chacha20poly1305_ietf_KEYBYTES
+#define SECRET_MAX 700 // the longest is the SSH key, about 400
+
+static const struct { const char *ns, *key; } SECRETS[] = {{"ssh", "key"}, {"vpn", "priv"}};
+#define N_SECRETS (sizeof(SECRETS) / sizeof(SECRETS[0]))
+
+typedef struct {
+    uint8_t version, passes, mem_mb, zero;
+    uint8_t salt[crypto_pwhash_argon2id_SALTBYTES];
+    uint8_t sealed[NONCE + KEY + TAG];
+} lock_t;
+#define LOCK_HEADER offsetof(lock_t, sealed)
+
+static pthread_mutex_t s_mutex = PTHREAD_MUTEX_INITIALIZER;
+static bool s_open;
+static uint8_t s_data_key[KEY];
+
+/* ---- Encryption ---------------------------------------------------------------- */
+// `about` says what it is: a sealed text only opens as what it was made for.
+static void seal(const uint8_t key[KEY], const void *about, size_t about_len, const void *in, size_t n, uint8_t *out)
+{
+    randombytes_buf(out, NONCE);
+    crypto_aead_chacha20poly1305_ietf_encrypt(out + NONCE, NULL, in, n, about, about_len, NULL, out, key);
+}
+
+static bool unseal(const uint8_t key[KEY], const void *about, size_t about_len, const uint8_t *in, size_t n, void *out)
+{
+    return n >= NONCE + TAG &&
+           crypto_aead_chacha20poly1305_ietf_decrypt(out, NULL, NULL, in + NONCE, n - NONCE, about, about_len, in, key) == 0;
+}
+
+static bool stretch(const char *passphrase, const lock_t *l, uint8_t key[KEY])
+{
+    return crypto_pwhash_argon2id(key, KEY, passphrase, strlen(passphrase), l->salt, l->passes, (size_t)l->mem_mb << 20,
+                                  crypto_pwhash_argon2id_ALG_ARGON2ID13) == 0; // fails without enough memory
+}
+
+/* ---- What is stored -------------------------------------------------------------- */
+static bool read_lock(lock_t *l)
+{
+    char b64[sodium_base64_ENCODED_LEN(sizeof(lock_t), sodium_base64_VARIANT_ORIGINAL)];
+    size_t n = 0;
+    return setting_get("vault", "lock", b64, sizeof(b64)) &&
+           sodium_base642bin((uint8_t *)l, sizeof(*l), b64, strlen(b64), NULL, &n, NULL, sodium_base64_VARIANT_ORIGINAL) == 0 &&
+           n == sizeof(*l) && l->version == 1 && l->passes >= 1 && l->passes <= 10 && l->mem_mb >= 1 && l->mem_mb <= 16;
+}
+
+static bool locked_away(void) // is there a passphrase? Also if what is stored is damaged
+{
+    char b64[sodium_base64_ENCODED_LEN(sizeof(lock_t), sodium_base64_VARIANT_ORIGINAL)];
+    return setting_get("vault", "lock", b64, sizeof(b64));
+}
+
+static void name_of(const char *ns, const char *key, char out[16]) { snprintf(out, 16, "%s.%s", ns, key); }
+
+static bool store(const uint8_t data_key[KEY], const char *ns, const char *key, const char *value)
+{
+    static uint8_t raw[NONCE + SECRET_MAX + TAG];
+    static char b64[sodium_base64_ENCODED_LEN(sizeof(raw), sodium_base64_VARIANT_ORIGINAL)];
+    char name[16];
+    const size_t n = strlen(value);
+    if (n > SECRET_MAX) return false;
+    name_of(ns, key, name);
+    seal(data_key, name, strlen(name), value, n, raw);
+    sodium_bin2base64(b64, sizeof(b64), raw, NONCE + n + TAG, sodium_base64_VARIANT_ORIGINAL);
+    return setting_set("vault", name, b64);
+}
+
+static secret_t fetch(const uint8_t data_key[KEY], const char *ns, const char *key, char *out, size_t cap)
+{
+    static uint8_t raw[NONCE + SECRET_MAX + TAG];
+    static char b64[sodium_base64_ENCODED_LEN(sizeof(raw), sodium_base64_VARIANT_ORIGINAL)];
+    char name[16];
+    size_t n = 0;
+    out[0] = '\0';
+    name_of(ns, key, name);
+    if (!setting_get("vault", name, b64, sizeof(b64))) return SECRET_NONE;
+    if (sodium_base642bin(raw, sizeof(raw), b64, strlen(b64), NULL, &n, NULL, sodium_base64_VARIANT_ORIGINAL) != 0 ||
+        n < NONCE + TAG || n - NONCE - TAG >= cap || !unseal(data_key, name, strlen(name), raw, n, out)) {
+        out[0] = '\0';
+        return SECRET_BAD;
+    }
+    out[n - NONCE - TAG] = '\0';
+    return SECRET_OK;
+}
+
+static bool write_lock(const char *passphrase, const uint8_t data_key[KEY])
+{
+    lock_t l = {.version = 1, .passes = LOCK_PASSES, .mem_mb = LOCK_MEM_MB};
+    uint8_t key[KEY];
+    char b64[sodium_base64_ENCODED_LEN(sizeof(lock_t), sodium_base64_VARIANT_ORIGINAL)];
+    randombytes_buf(l.salt, sizeof(l.salt));
+    if (!stretch(passphrase, &l, key)) return false;
+    seal(key, &l, LOCK_HEADER, data_key, KEY, l.sealed);
+    sodium_memzero(key, sizeof(key));
+    sodium_bin2base64(b64, sizeof(b64), (uint8_t *)&l, sizeof(l), sodium_base64_VARIANT_ORIGINAL);
+    return setting_set("vault", "lock", b64);
+}
+
+// Readable copies have no place next to a passphrase. They are there when it
+// has just been set, after a power cut in that moment, or when an older version
+// of this app, which knows nothing of all this, has run and made itself new keys.
+static bool remove_readable(const uint8_t data_key[KEY])
+{
+    static char value[SECRET_MAX + 1], there[SECRET_MAX + 1];
+    bool ok = true;
+    for (size_t i = 0; i < N_SECRETS; i++) {
+        const char *ns = SECRETS[i].ns, *key = SECRETS[i].key;
+        if (!setting_get(ns, key, value, sizeof(value))) continue;
+        // Only delete it once there is an encrypted one that opens.
+        const bool have = fetch(data_key, ns, key, there, sizeof(there)) == SECRET_OK || store(data_key, ns, key, value);
+        ok = have && setting_set(ns, key, NULL) && ok;
+    }
+    for (size_t i = 0; i < N_SECRETS; i++) setting_purge(SECRETS[i].ns);
+    sodium_memzero(value, sizeof(value));
+    sodium_memzero(there, sizeof(there));
+    return ok;
+}
+
+/* ---- Secrets ----------------------------------------------------------------------- */
+secret_t secret_get(const char *ns, const char *key, char *out, size_t cap)
+{
+    pthread_mutex_lock(&s_mutex);
+    out[0] = '\0';
+    const secret_t r = !locked_away() ? setting_get(ns, key, out, cap) ? SECRET_OK : SECRET_NONE
+                       : s_open       ? fetch(s_data_key, ns, key, out, cap)
+                                      : SECRET_LOCKED;
+    pthread_mutex_unlock(&s_mutex);
+    return r;
+}
+
+bool secret_set(const char *ns, const char *key, const char *value)
+{
+    char name[16];
+    name_of(ns, key, name);
+    pthread_mutex_lock(&s_mutex);
+    const bool ok = !locked_away() ? setting_set(ns, key, value)
+                    : !s_open      ? false
+                    : value        ? store(s_data_key, ns, key, value)
+                                   : setting_set("vault", name, NULL);
+    pthread_mutex_unlock(&s_mutex);
+    return ok;
+}
+
+/* ---- The passphrase ------------------------------------------------------------------- */
+vault_state_t vault_state(void)
+{
+    pthread_mutex_lock(&s_mutex);
+    const vault_state_t r = !locked_away() ? VAULT_OFF : s_open ? VAULT_OPEN : VAULT_LOCKED;
+    pthread_mutex_unlock(&s_mutex);
+    return r;
+}
+
+bool vault_unlock(const char *passphrase)
+{
+    lock_t l;
+    uint8_t key[KEY], data_key[KEY];
+    // Not under the mutex: it takes a while, and the vpn task needn't wait.
+    const bool ok = read_lock(&l) && stretch(passphrase, &l, key) && unseal(key, &l, LOCK_HEADER, l.sealed, sizeof(l.sealed), data_key);
+    if (ok) {
+        pthread_mutex_lock(&s_mutex);
+        remove_readable(data_key);
+        memcpy(s_data_key, data_key, KEY);
+        s_open = true;
+        pthread_mutex_unlock(&s_mutex);
+    }
+    sodium_memzero(key, sizeof(key));
+    sodium_memzero(data_key, sizeof(data_key));
+    return ok;
+}
+
+bool vault_protect(const char *passphrase)
+{
+    const size_t len = strlen(passphrase);
+    if (len < PASSPHRASE_MIN || len > PASSPHRASE_MAX) return false;
+    static char value[SECRET_MAX + 1];
+    bool ok = true;
+    pthread_mutex_lock(&s_mutex);
+    if (locked_away()) {
+        ok = s_open && write_lock(passphrase, s_data_key);
+    } else {
+        crypto_aead_chacha20poly1305_ietf_keygen(s_data_key);
+        for (size_t i = 0; ok && i < N_SECRETS; i++) {
+            char name[16];
+            name_of(SECRETS[i].ns, SECRETS[i].key, name);
+            // An encrypted one may be left over from an earlier passphrase: nothing can open it any more.
+            ok = setting_get(SECRETS[i].ns, SECRETS[i].key, value, sizeof(value)) ? store(s_data_key, SECRETS[i].ns, SECRETS[i].key, value)
+                                                                                 : setting_set("vault", name, NULL);
+        }
+        sodium_memzero(value, sizeof(value));
+        // From here on the encrypted ones count. A power cut before this changes nothing.
+        s_open = ok = ok && write_lock(passphrase, s_data_key);
+        if (ok) ok = remove_readable(s_data_key);
+        else sodium_memzero(s_data_key, sizeof(s_data_key));
+    }
+    pthread_mutex_unlock(&s_mutex);
+    return ok;
+}
+
+static bool drop_lock(void)
+{
+    bool ok = setting_set("vault", "lock", NULL); // first: without it the rest is unreadable anyway
+    if (!ok) return false;
+    for (size_t i = 0; i < N_SECRETS; i++) {
+        char name[16];
+        name_of(SECRETS[i].ns, SECRETS[i].key, name);
+        ok = setting_set("vault", name, NULL) && ok;
+    }
+    s_open = false;
+    sodium_memzero(s_data_key, sizeof(s_data_key));
+    return ok;
+}
+
+bool vault_off(void)
+{
+    static char value[SECRET_MAX + 1];
+    pthread_mutex_lock(&s_mutex);
+    bool ok = locked_away() && s_open;
+    for (size_t i = 0; ok && i < N_SECRETS; i++) {
+        const secret_t r = fetch(s_data_key, SECRETS[i].ns, SECRETS[i].key, value, sizeof(value));
+        ok = r == SECRET_NONE || (r == SECRET_OK && setting_set(SECRETS[i].ns, SECRETS[i].key, value));
+    }
+    sodium_memzero(value, sizeof(value));
+    ok = ok && drop_lock();
+    pthread_mutex_unlock(&s_mutex);
+    return ok;
+}
+
+bool vault_forget(void)
+{
+    pthread_mutex_lock(&s_mutex);
+    bool ok = drop_lock();
+    for (size_t i = 0; ok && i < N_SECRETS; i++) ok = setting_set(SECRETS[i].ns, SECRETS[i].key, NULL);
+    pthread_mutex_unlock(&s_mutex);
+    return ok;
+}
