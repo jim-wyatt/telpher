@@ -13,6 +13,7 @@
 | `main/vault.c` | the SSH and WireGuard private keys, behind a passphrase if there is one |
 | `main/update.c`, `main/manifest.c` | updates: download and trial; signature check |
 | `main/net.c`, `main/wifi_ui.c` | Wi-Fi and network time; the Wi-Fi settings screen |
+| `main/clock_rule.c` | which network time the clock may take |
 | `main/board.c` | battery, clock, settings in flash (NVS) |
 | `main/fonts/` | character bitmaps from DejaVu Sans Mono (`tools/make_term_font.py`) |
 | `components/libvterm/` | the terminal emulator core from Neovim, with some memory bugs fixed |
@@ -75,6 +76,21 @@ nothing, or the board crashes:
   keeps a pointer where WireGuard keeps its own data, and mistakes one for the
   other ("Load access fault").
 - **A 12 KB stack for the TCP/IP task**, which does the encryption.
+
+## Time
+
+`net.c` asks pool.ntp.org for the time every hour. NTP is not authenticated,
+and a time in the future would do lasting harm: the hub remembers the newest
+handshake time it has seen and refuses older ones until its tunnel is reset.
+ESP-IDF's SNTP client sets the clock in `sntp_sync_time()`, a weak function
+that `net.c` replaces, so every answer passes `clock_rule.c` first:
+
+- Nothing earlier than the build of the running app. That is its version: the
+  UTC time when the build was configured, or when `tools/publish.py` began.
+- If the clock already had the time (the clock chip kept it, or an earlier
+  answer set it), one day at most. That is measured from the time trusted
+  last plus how long the Tab5 has run since, so that small steps can't add up.
+- Anything further only after you said yes to it in `date`.
 
 ## Passphrase
 

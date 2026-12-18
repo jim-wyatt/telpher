@@ -5,6 +5,7 @@
  *   screen.c     panel, drawing task, status bar
  *   keyboard.c   Tab5 Keyboard (I2C) and typing over USB serial -> key queue
  *   net.c        Wi-Fi through the ESP32-C6, time from the internet
+ *   clock_rule.c which time from the internet the clock may take (also tested on the PC)
  *   wifi_ui.c    Wi-Fi settings screen
  *   board.c      battery, clock, charger, saved settings (NVS)
  *   shell.c      the console: line editor and commands
@@ -20,6 +21,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "clock_rule.h"
 #include "term.h"
 
 /* ---- keyboard.c --------------------------------------------------------- */
@@ -56,6 +58,13 @@ const char *net_problem(void);            // why joining failed, in words
 int net_saved(char out[][33]);            // names of remembered networks, newest first
 bool net_is_saved(const char *ssid);
 void net_forget(const char *ssid);
+// A network time that was not used because it is too far from the clock,
+// moved on to now (seconds since 1970). False: there is none.
+bool net_time_refused(int64_t *net);
+bool net_time_take(void);                 // you said yes: the clock takes it
+// Once each: why the network's time was not used, with that time and the
+// clock's then. CLOCK_TAKE: nothing to tell.
+clock_verdict_t net_time_news(int64_t *net, int64_t *then);
 
 /* ---- wifi_ui.c ---------------------------------------------------------- */
 void wifi_screen(void);                   // full-screen settings; returns when left

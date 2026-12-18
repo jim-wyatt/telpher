@@ -119,6 +119,16 @@ In the `wifi` screen, Enter connects, F forgets a network, H joins a hidden
 one, R scans again and Esc leaves. The Tab5 has a 2.4 GHz radio only: a network
 that is 5 GHz only never shows up.
 
+### The clock
+
+The Tab5 takes the time from the internet and keeps it in its clock chip, which
+has a battery of its own. Nobody vouches for that time, and a hostile Wi-Fi
+could send a wrong one; a time in the future would make the WireGuard hub
+refuse the Tab5 later. So the Tab5 never takes a time from before its app was
+built, and it moves a clock that already has the time by one day at most. If
+the network's time is further off, the console says so once, and `date` shows
+both times and asks whether to take the network's.
+
 ### WireGuard
 
 You need a WireGuard server (a "hub") that you control. `vpn` shows this Tab5's

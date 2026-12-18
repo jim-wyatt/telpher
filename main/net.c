@@ -10,15 +10,21 @@
  */
 #include <stdio.h>
 #include <string.h>
+#include <sys/time.h>
+#include <time.h>
 
 #include "app.h"
 #include "bsp/m5stack_tab5.h"
 #include "c6_sdio_fix.h"
+#include "clock_rule.h"
 #include "esp_event.h"
 #include "esp_hosted.h"
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
+#include "esp_sntp.h"
+#include "esp_app_desc.h"
+#include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
@@ -288,8 +294,111 @@ static bool radio_start(void)
     return esp_wifi_init(&cfg) == ESP_OK && esp_wifi_set_mode(WIFI_MODE_STA) == ESP_OK && esp_wifi_start() == ESP_OK;
 }
 
-static volatile bool s_new_time;
-static void on_time(struct timeval *tv) { s_new_time = true; } // every hour; the clock chip is set by net_task
+/* ---- Network time ---------------------------------------------------------------
+ * NTP is not authenticated, so clock_rule.c decides which time to take.
+ * ESP-IDF's sntp_sync_time() would set the clock to whatever came. It is weak
+ * so that an app can replace it, and this one does: the SNTP client hands
+ * each answer to it (in the TCP/IP task, about once an hour), and only here is
+ * the clock set. A refused time never reaches the clock.
+ */
+static SemaphoreHandle_t s_time_lock;    // for what follows: the TCP/IP task and the console use it
+static volatile bool s_new_time;         // net_task should copy the clock into the clock chip
+static bool s_trusted;                   // we know where the clock should be:
+static int64_t s_offset;                 // that time minus esp_timer, in seconds
+static bool s_refused;                   // a network time too far from it,
+static int64_t s_refused_us, s_refused_at; // and esp_timer when it came, in microseconds
+static int s_news;                       // CLOCK_JUMP or CLOCK_TOO_EARLY, for the console
+static int64_t s_news_net, s_news_clock;
+static bool s_told[CLOCK_TOO_EARLY + 1]; // the console hears of each kind once
+
+static int64_t build_floor(void)
+{
+    const esp_app_desc_t *app = esp_app_get_description();
+    return clock_floor(app->version, app->date);
+}
+
+void sntp_sync_time(struct timeval *tv)
+{
+    const int64_t up = esp_timer_get_time(), was = time(NULL), floor = build_floor();
+    xSemaphoreTake(s_time_lock, portMAX_DELAY);
+    if (!s_trusted && was >= floor) { // nothing was taken yet, so the clock chip had kept the time
+        s_trusted = true;
+        s_offset = was - up / 1000000;
+    }
+    // Compared with the time we trusted last, not with the clock: corrections
+    // of a day each, an hour apart, would otherwise add up.
+    const int64_t expect = up / 1000000 + s_offset;
+    const clock_verdict_t v = clock_judge(tv->tv_sec, expect, s_trusted, floor);
+    if (v == CLOCK_TAKE) {
+        if (!s_trusted) s_offset = tv->tv_sec - up / 1000000;
+        s_trusted = true;
+        s_refused = false;
+    } else if (v == CLOCK_JUMP) {
+        s_refused = true;
+        s_refused_us = (int64_t)tv->tv_sec * 1000000 + tv->tv_usec;
+        s_refused_at = up;
+    }
+    if (v != CLOCK_TAKE && !s_told[v]) {
+        s_told[v] = true;
+        s_news = v;
+        s_news_net = tv->tv_sec;
+        s_news_clock = was;
+    }
+    xSemaphoreGive(s_time_lock);
+    if (v == CLOCK_JUMP) {
+        ESP_LOGW(TAG, "Network time %lld not used: %+lld s from the clock", (long long)tv->tv_sec,
+                 (long long)(tv->tv_sec - expect));
+    } else if (v == CLOCK_TOO_EARLY) {
+        ESP_LOGW(TAG, "Network time %lld not used: before this build", (long long)tv->tv_sec);
+    }
+    if (v != CLOCK_TAKE) return;
+    settimeofday(tv, NULL);
+    sntp_set_sync_status(SNTP_SYNC_STATUS_COMPLETED);
+    s_new_time = true;
+}
+
+bool net_time_refused(int64_t *net)
+{
+    if (!s_time_lock) return false;
+    xSemaphoreTake(s_time_lock, portMAX_DELAY);
+    const bool had = s_refused;
+    if (had) *net = (s_refused_us + esp_timer_get_time() - s_refused_at) / 1000000; // it ran on since
+    xSemaphoreGive(s_time_lock);
+    return had;
+}
+
+bool net_time_take(void)
+{
+    if (!s_time_lock) return false;
+    struct timeval tv;
+    xSemaphoreTake(s_time_lock, portMAX_DELAY);
+    const bool had = s_refused;
+    if (had) {
+        const int64_t up = esp_timer_get_time(), t = s_refused_us + up - s_refused_at;
+        tv = (struct timeval){.tv_sec = t / 1000000, .tv_usec = t % 1000000};
+        s_trusted = true;
+        s_offset = tv.tv_sec - up / 1000000;
+        s_refused = false;
+    }
+    xSemaphoreGive(s_time_lock);
+    if (!had) return false;
+    settimeofday(&tv, NULL);
+    s_new_time = true;
+    ESP_LOGI(TAG, "Network time %lld taken, as you said", (long long)tv.tv_sec);
+    return true;
+}
+
+clock_verdict_t net_time_news(int64_t *net, int64_t *then)
+{
+    if (!s_time_lock) return CLOCK_TAKE;
+    xSemaphoreTake(s_time_lock, portMAX_DELAY);
+    const clock_verdict_t v = s_news;
+    *net = s_news_net;
+    *then = s_news_clock;
+    s_news = CLOCK_TAKE;
+    xSemaphoreGive(s_time_lock);
+    return v;
+}
 
 static void net_task(void *arg)
 {
@@ -324,7 +433,6 @@ static void net_task(void *arg)
         }
         if (s_state == NET_UP && !have_time) {
             esp_sntp_config_t cfg = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
-            cfg.sync_cb = on_time;
             have_time = esp_netif_sntp_init(&cfg) == ESP_OK; // it keeps asking in the background
         }
         if (s_new_time) {
@@ -338,6 +446,7 @@ void net_start(void)
 {
     s_events = xEventGroupCreate();
     s_radio = xSemaphoreCreateMutex();
+    s_time_lock = xSemaphoreCreateMutex();
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     esp_netif_create_default_wifi_sta();

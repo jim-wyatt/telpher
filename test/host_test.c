@@ -20,6 +20,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "clock_rule.h"
 #include "keymap.h"
 #include "render.h"
 
@@ -99,9 +100,85 @@ static void utf8_unit(void)
     UTF8("control characters", "a\n\x1b\x7f\xc2\x85", "61 FFFD FFFD FFFD FFFD ");
 }
 
+/* ---- Which network time the clock takes (clock_rule.c) ---------------------- */
+#define JUDGE(what, net, now, known, floor, want) do { assert(clock_judge(net, now, known, floor) == want); \
+        printf("ok   rule %s\n", what); } while (0)
+#define FLOOR(what, version, date, want) do { assert(clock_floor(version, date) == (want)); \
+        printf("ok   floor %s\n", what); } while (0)
+#define SPAN(seconds, want) do { char t[40]; clock_span(seconds, t, sizeof(t)); \
+        if (strcmp(t, want)) { printf("FAIL span %lld: \"%s\", not \"%s\"\n", (long long)(seconds), t, want); exit(1); } \
+        printf("ok   span %s\n", want); } while (0)
+
+static void clock_unit(void)
+{
+    const int64_t F = 1800000000, D = CLOCK_STEP_MAX, MAX = INT64_MAX, MIN = INT64_MIN;
+    JUDGE("same time", F + 100, F + 100, true, F, CLOCK_TAKE);
+    JUDGE("exactly a day later", F + 5 + D, F + 5, true, F, CLOCK_TAKE);
+    JUDGE("a day and a second later", F + 6 + D, F + 5, true, F, CLOCK_JUMP);
+    JUDGE("exactly a day earlier", F + 5, F + 5 + D, true, F, CLOCK_TAKE);
+    JUDGE("a day and a second earlier", F + 4, F + 5 + D, true, F, CLOCK_JUMP);
+    JUDGE("the floor itself", F, F + 10, true, F, CLOCK_TAKE);
+    JUDGE("a second before the floor", F - 1, F, true, F, CLOCK_TOO_EARLY);
+    JUDGE("before the floor, clock unknown", F - 1, 0, false, F, CLOCK_TOO_EARLY);
+    JUDGE("clock unknown: the floor", F, 0, false, F, CLOCK_TAKE);
+    JUDGE("clock unknown: a century later", F + 100 * 365 * D, 0, false, F, CLOCK_TAKE);
+    JUDGE("clock before the floor counts as unknown", F + 10 * D, F - 1, true, F, CLOCK_TAKE);
+    JUDGE("negative clock counts as unknown", F + 10 * D, -1, true, F, CLOCK_TAKE);
+    JUDGE("clock far ahead: going back is a jump", F, F + 10 * D, true, F, CLOCK_JUMP);
+    JUDGE("largest NTP time (2106)", UINT32_MAX, F, true, F, CLOCK_JUMP);
+    JUDGE("network at INT64_MAX", MAX, F, true, F, CLOCK_JUMP);
+    JUDGE("network at INT64_MAX, clock unknown", MAX, 0, false, F, CLOCK_TAKE);
+    JUDGE("network at INT64_MIN", MIN, F, true, F, CLOCK_TOO_EARLY);
+    JUDGE("negative network time", -1, F, true, F, CLOCK_TOO_EARLY);
+    JUDGE("clock at INT64_MAX", F, MAX, true, F, CLOCK_JUMP);
+    JUDGE("clock at INT64_MAX, network a day before", MAX - D, MAX, true, F, CLOCK_TAKE);
+    JUDGE("INT64_MIN to INT64_MAX", MAX, MIN, true, MIN, CLOCK_JUMP);
+    JUDGE("INT64_MAX to INT64_MIN", MIN, MAX, true, MIN, CLOCK_JUMP);
+    JUDGE("a day from INT64_MIN", MIN + D, MIN, true, MIN, CLOCK_TAKE);
+    JUDGE("negative times a day apart", -5 - D, -5, true, MIN, CLOCK_TAKE);
+    JUDGE("negative times further apart", -6 - D, -5, true, MIN, CLOCK_JUMP);
+
+    struct tm tm = {.tm_year = 127, .tm_mon = 2, .tm_mday = 1, .tm_hour = 12, .tm_min = 34, .tm_sec = 56};
+    const int64_t v = timegm(&tm), day = 86400, mar1 = v - 12 * 3600 - 34 * 60 - 56;
+    FLOOR("from the version", "20270301.123456", "Jan  1 2030", v);
+    FLOOR("from the version, constant", "20270301.123456", NULL, 1803904496);
+    FLOOR("leap day", "20280229.000000", NULL, 1835395200);
+    FLOOR("version before the minimum", "20250101.000000", NULL, CLOCK_FLOOR_MIN);
+    FLOOR("no version, no date", NULL, NULL, CLOCK_FLOOR_MIN);
+    FLOOR("version of another form: the date, a day less", "1.2.3", "Mar  1 2027", mar1 - day);
+    FLOOR("date with a two-digit day", "", "Mar 11 2027", mar1 + 9 * day);
+    FLOOR("29 February in no leap year", "20270229.000000", "Mar  1 2027", mar1 - day);
+    FLOOR("month 13", "20271301.000000", NULL, CLOCK_FLOOR_MIN);
+    FLOOR("hour 24", "20270301.240000", NULL, CLOCK_FLOOR_MIN);
+    FLOOR("second 60", "20270301.235960", NULL, CLOCK_FLOOR_MIN);
+    FLOOR("not digits", "2027030x.000000", NULL, CLOCK_FLOOR_MIN);
+    FLOOR("too long", "20270301.1234567", NULL, CLOCK_FLOOR_MIN);
+    FLOOR("no dot", "20270301 123456", NULL, CLOCK_FLOOR_MIN);
+    FLOOR("before 1970", "19691231.235959", NULL, CLOCK_FLOOR_MIN);
+    FLOOR("unknown month", NULL, "Foo  1 2027", CLOCK_FLOOR_MIN);
+    FLOOR("month name across two", NULL, "anF  1 2027", CLOCK_FLOOR_MIN);
+    FLOOR("day 32", NULL, "Mar 32 2027", CLOCK_FLOOR_MIN);
+    FLOOR("date before the minimum", NULL, "Jan  1 2025", CLOCK_FLOOR_MIN);
+
+    SPAN(0, "0 seconds");
+    SPAN(1, "1 second");
+    SPAN(-1, "1 second");
+    SPAN(119, "119 seconds");
+    SPAN(120, "2 minutes");
+    SPAN(D + 1, "24 hours");
+    SPAN(-(D + 1), "24 hours");
+    SPAN(2 * D - 1, "47 hours");
+    SPAN(2 * D, "2 days");
+    SPAN(3 * D + 5, "3 days");
+    SPAN(800 * D, "2 years");
+    SPAN(MAX, "292471208677 years");
+    SPAN(MIN, "292471208677 years");
+}
+
 static int unit(void)
 {
     utf8_unit();
+    clock_unit();
     key_event_t e;
     term_init(24, 80);
     tap(2, 1, 0); EXPECT("q", "q");

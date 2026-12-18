@@ -102,6 +102,37 @@ static void redraw(const char *prompt, const char *line, int len, int pos, bool 
     *drawn_row = want / cols;
 }
 
+/* ---- The network's time ------------------------------------------------- */
+static void when(int64_t t, char *out, size_t cap)
+{
+    const time_t tt = t;
+    struct tm tm;
+    localtime_r(&tt, &tm);
+    strftime(out, cap, "%A %d %B %Y, %H:%M:%S %Z", &tm);
+}
+
+// Why the clock did not take the network's time, once, above the prompt.
+static bool time_news(int *drawn_row)
+{
+    int64_t net, then; // what the network said, and the clock then
+    const clock_verdict_t v = net_time_news(&net, &then);
+    if (v == CLOCK_TAKE) return false;
+    char text[64];
+    if (*drawn_row > 0) con_printf("\x1b[%dA", *drawn_row);
+    con_printf("\r\x1b[J");
+    *drawn_row = 0;
+    if (v == CLOCK_JUMP) {
+        clock_span(net - then, text, sizeof(text));
+        con_printf("The network's time is %s %s than this Tab5's clock, so it was not used. "
+                   "See: " C_HI "date" C_0 "\n", text, net > then ? "later" : "earlier");
+    } else {
+        when(net, text, sizeof(text));
+        con_printf("The network's time, %s, is earlier than this version of the app, "
+                   "so it was not used.\n", text);
+    }
+    return true;
+}
+
 static bool read_line(const char *prompt, char *line, size_t cap, bool mask, bool history)
 {
     int len = 0, pos = 0, hist = s_history_count, drawn = 0;
@@ -112,7 +143,10 @@ static bool read_line(const char *prompt, char *line, size_t cap, bool mask, boo
     redraw(prompt, line, len, pos, mask, &drawn);
     while (!done) {
         key_event_t k;
-        if (!keys_get(&k, 1000)) continue;
+        if (!keys_get(&k, 1000)) {
+            if (history && time_news(&drawn)) redraw(prompt, line, len, pos, mask, &drawn);
+            continue;
+        }
         const bool ctrl = k.mods & MOD_CTRL;
         const uint32_t c = k.cp | (ctrl && k.cp >= 'A' && k.cp <= 'Z' ? 32 : 0);
         if (k.code == KEY_CHAR && ctrl) {
@@ -530,12 +564,21 @@ static void cmd_info(int argc, char **argv)
 
 static void cmd_date(int argc, char **argv)
 {
-    char text[64];
-    time_t now = time(NULL);
-    struct tm tm;
-    localtime_r(&now, &tm);
-    strftime(text, sizeof(text), "%A %d %B %Y, %H:%M:%S %Z", &tm);
+    char text[64], span[32], a[8];
+    const time_t now = time(NULL);
+    when(now, text, sizeof(text));
     con_printf("%s\n", text);
+    int64_t net;
+    if (!argv || !net_time_refused(&net)) return; // tz shows the time only
+    when(net, text, sizeof(text));
+    clock_span(net - now, span, sizeof(span));
+    con_printf("The network says %s: %s %s.\n", text, span, net > now ? "later" : "earlier");
+    if (con_ask("Set the clock to the network's time? (yes/no) ", a, sizeof(a), false) &&
+        (a[0] | 32) == 'y' && net_time_take()) {
+        con_printf("The clock is set.\n");
+    } else {
+        con_printf("Nothing has changed.\n");
+    }
 }
 
 static void cmd_tz(int argc, char **argv)
