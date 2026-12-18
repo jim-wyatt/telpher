@@ -1,15 +1,22 @@
 #!/usr/bin/env bash
-# Test main/ssh.c on the PC: key login, host key checks, resizing, commands.
+# Test main/ssh.c on the PC: key, password and keyboard-interactive login (also with hostile
+# prompts, from test/ssh_server.c), host key checks, resizing, commands.
 # Needs libsodium (after a build), sshd and libssh's headers. Without installing them system-wide:
 #   apt-get download openssh-server libssh-dev; for d in *.deb; do dpkg -x $d DIR; done
 #   DEBROOT=DIR test/ssh.sh
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; l="$here/.."; root="${DEBROOT:-}"; b="$(mktemp -d)"
 na="$l/managed_components/esphome__libsodium"
-trap 'kill $(cat "$b/pid" 2>/dev/null) 2>/dev/null || true; rm -rf "$b"' EXIT
+trap 'kill $(cat "$b/pid" "$b/spid" 2>/dev/null) 2>/dev/null || true; rm -rf "$b"' EXIT
 gcc -O1 -g -w -I"$l/main" -I"$l/components/libvterm/include" -I"$l/components/libvterm/src" -I"$root/usr/include" \
     -DQUIET_S=3 -I"$na/port_include" -I"$na/port_include/sodium" -I"$na/libsodium/src/libsodium/include" -I"$na/libsodium/src/libsodium/include/sodium" \
     "$here/ssh_test.c" "$l"/main/{ssh,term,vault}.c "$l"/components/libvterm/src/*.c -l:libssh.so.4 -l:libsodium.so.23 -lpthread -o "$b/t"
+# The same client and our own server again, with the sanitizers: for what servers send us
+gcc -O1 -g -w -fsanitize=address,undefined -fno-sanitize-recover=undefined -I"$l/main" -I"$l/components/libvterm/include" -I"$l/components/libvterm/src" -I"$root/usr/include" \
+    -DQUIET_S=3 -I"$na/port_include" -I"$na/port_include/sodium" -I"$na/libsodium/src/libsodium/include" -I"$na/libsodium/src/libsodium/include/sodium" \
+    "$here/ssh_test.c" "$l"/main/{ssh,term,vault}.c "$l"/components/libvterm/src/*.c -l:libssh.so.4 -l:libsodium.so.23 -lpthread -o "$b/ta" &
+gcc -O1 -g -Wall -Wno-deprecated-declarations -fsanitize=address,undefined -I"$root/usr/include" "$here/ssh_server.c" -l:libssh.so.4 -o "$b/srv" &
+wait %1 %2
 mkdir -m700 "$b/set"; export SETTINGS="$b/set"
 ssh-keygen -q -t ed25519 -N "" -f "$b/host1"; ssh-keygen -q -t ed25519 -N "" -f "$b/host2"
 "$b/t" key | grep -ao 'ssh-ed25519 .* tab5' > "$b/auth"; chmod 600 "$b/auth"
@@ -31,8 +38,8 @@ C
     "$root/usr/sbin/sshd" -f "$b/conf" -E "$b/log"; sleep 0.5
 }
 run() { timeout 30 "$b/t" run "$USER" "${PORT:-2299}" "$@" 2>&1 | sed 's/\x1b\[[0-9;]*m//g'; }
-check() { if grep -aq -- "$2" <<<"$3"; then echo "ok   $1"; else echo "FAIL $1"; echo "$3"; tail -5 "$b/log"; exit 1; fi; }
-never() { if grep -aqF -- "$1" <<<"$2"; then echo "FAIL this must not happen: $1"; echo "$2"; exit 1; fi; }
+check() { if grep -aq -- "$2" <<<"$3"; then echo "ok   $1"; else echo "FAIL $1"; echo "$3" | grep -av "^\[20" | head -60; tail -5 "$b/log"; exit 1; fi; }
+never() { if grep -aqF -- "$1" <<<"$2"; then echo "FAIL this must not happen: $1"; echo "$2" | grep -av "^\[20" | head -40; exit 1; fi; }
 server "$b/host1"
 o=$(run "no" "" "echo hi");                       check "unknown server: asks, 'no' stops" "result 2" "$o"; never "|hi" "$o"
 o=$(run "yes" "" 'echo "$TERM $(stty size)"');    check "key login, terminal type and size" "|xterm-256color 29 106" "$o"
@@ -80,4 +87,48 @@ c.sendall(struct.pack(">IB", len(p) + pad + 1, pad) + p + bytes(pad)); c.recv(40
 P
 sleep 0.5; o=$(timeout 30 "$b/t" run "$USER" "${PORT:-2299}" "" "" "" 2>&1)
 check "a stranger's message is shown" "trust me" "$o"; never $'\x1b[?1049h' "$o"; echo "ok   without its escape codes"
-wait; echo "all passed"
+wait $!
+# Password and keyboard-interactive: OpenSSH can't check a password without root, and its prompts
+# are fixed, so our own server (test/ssh_server.c) takes the other side. It accepts "correct-horse-test".
+P2=$((${PORT:-2299} + 1)); pw="correct-horse-test"
+srv() { # mode
+    kill "$(cat "$b/spid" 2>/dev/null)" 2>/dev/null || true
+    "$b/srv" "$P2" "$b/host1" "$1" "$b/auth" 2>"$b/slog" & echo $! >"$b/spid"
+    for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$P2) 2>/dev/null && return; sleep 0.1; done
+}
+runs() { SSHLOG=1 timeout 40 "${BIN:-$b/ta}" run "$USER" "$P2" "$@" 2>&1 | sed 's/\x1b\[[0-9;]*m//g'; }
+clean() { never "ERROR: AddressSanitizer" "$1"; never "runtime error" "$1"; never "CONTROL IN PROMPT" "$1"
+          never "$pw" "$1"; never "wrong-guess" "$1"; never "$pw" "$(cat "$b/slog")"; }
+for mode in password kbd; do
+    srv $mode; n="$mode login"
+    o=$(runs "yes|$pw" "" "echo hi");             check "$n: right password" "|greeting from the test server" "$o"; clean "$o"
+    check "$n: the password is asked hidden" "password: (hidden)\|Password: (hidden)" "$o"
+    o=$(runs "yes|wrong-guess" "" "echo hi");     check "$n: wrong password is refused" "Not logged in" "$o"; never "|greeting" "$o"; clean "$o"
+    check "$n: ... and says so" "Permission denied" "$o"
+    o=$(runs "yes|wrong-guess|wrong-guess|wrong-guess|wrong-guess|wrong-guess" "" "echo hi")
+    check "$n: gives up after three wrong ones" "asked 3\]" "$o"; clean "$o"
+    o=$(runs "yes|wrong-guess|$pw" "" "echo hi"); check "$n: wrong, then right" "|greeting from the test server" "$o"; clean "$o"
+    o=$(runs "yes" "" "echo hi");                 check "$n: Ctrl+C at the prompt" "(no answer)" "$o"; check "$n: ... ends the login" "Not logged in" "$o"; never "|greeting" "$o"
+done
+srv keypass
+o=$(runs "yes|$pw" "" "echo hi");                 check "key, then password" "|greeting from the test server" "$o"; clean "$o"
+check "key, then password: asked only for the password" "asked 2\]" "$o"
+o=$(runs "yes|wrong-guess" "" "echo hi");         check "key, then a wrong password" "Not logged in" "$o"; never "|greeting" "$o"; clean "$o"
+o=$(runs "yes" "" "echo hi");                     check "key, then Ctrl+C at the password" "(no answer)" "$o"; never "|greeting" "$o"
+# Hostile prompts: nothing in them may act on our screen, however many or long. The sanitizers watch for overflows.
+for mode in hostile long empty forever; do
+    srv $mode
+    o=$(runs "*yes" "" "echo hi");                check "$mode prompts: login ends" "Not logged in" "$o"; clean "$o"
+    check "$mode prompts: the screen still shows the end" "|Not logged in" "$o"; never "|greeting" "$o"
+    if [ $mode = hostile ]; then # what is shown instead of the codes: if one had worked, its text would be gone
+        check "hostile prompts: clear screen shown as text" '^|?\[2J?\[Hcleared:' "$o"
+        check "hostile prompts: clipboard write (OSC 52) shown as text" '^|?\]52;c;aGlqYWNrZWQ=?gone:' "$o"
+        check "hostile prompts: C1 controls as UTF-8 are not acted on" '^|c1 utf8 2J 52;c;aGk= q:' "$o"
+        check "hostile prompts: C1 controls as raw bytes are not acted on" '^|c1 raw .*2J .*52;c;aGk=.* .*q.*:' "$o"
+        never "instruction" "$o"; never "line two" "$o"
+    fi
+done
+n=$(sed -n 's/.*asked \([0-9]*\)\].*/\1/p' <<<"$o") # $o: still the last one, "forever"
+if [ "${n:-999}" -lt 100 ]; then echo "ok   a server that asks again and again: stopped after $n questions"; else echo "FAIL asks $n times"; exit 1; fi
+kill "$(cat "$b/spid")"
+echo "all passed"

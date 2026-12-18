@@ -3,7 +3,9 @@
  * (started by test/ssh.sh on 127.0.0.1), with stand-ins for the rest.
  *   ssh_test key                           print the public key line
  *   ssh_test fetch USER PORT MAX - CMD     ssh_fetch(): checksum of what came; stop after MAX bytes
- *   ssh_test run USER PORT ANSWERS KEYS CMD   ANSWERS: for questions, '|' between
+ *   ssh_test run USER PORT ANSWERS KEYS CMD   ANSWERS: for questions, '|' between;
+ *                                             a leading '*': that one answer to any number of questions
+ * Environment: SSHLOG=1 lets libssh log everything it does (to stderr).
  */
 #include <stdarg.h>
 #include <stdio.h>
@@ -11,6 +13,8 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+
+#include <libssh/libssh.h>
 
 #include "app.h"
 
@@ -35,14 +39,43 @@ bool setting_set(const char *ns, const char *key, const char *v)
     FILE *f = fopen(p, "w"); fputs(v, f); fclose(f); return true;
 }
 void setting_purge(const char *ns) {}
-void con_printf(const char *fmt, ...) { va_list a; va_start(a, fmt); vprintf(fmt, a); va_end(a); fflush(stdout); }
+// What the real console does with text: it goes into the terminal, which is what the screen dump shows.
+static void to_screen(const char *s)
+{
+    for (const char *p = s; *p; p++) {
+        if (*p == '\n') term_write("\r", 1);
+        term_write(p, 1);
+    }
+}
+void con_printf(const char *fmt, ...)
+{
+    char buf[4096];
+    va_list a; va_start(a, fmt); vsnprintf(buf, sizeof(buf), fmt, a); va_end(a);
+    fputs(buf, stdout); fflush(stdout);
+    to_screen(buf);
+}
+// Anything in a prompt that would start an escape sequence or move the cursor. C1 controls
+// (raw or as UTF-8) are not counted: the terminal runs in UTF-8 mode, where it ignores them;
+// the screen dump of the test shows that it really does.
+static bool has_control(const char *s)
+{
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++)
+        if (*p < 0x20 || *p == 0x7f) return true;
+    return false;
+}
+static int s_asked;
 bool con_ask(const char *prompt, char *out, size_t cap, bool mask)
 {
-    size_t n = strcspn(s_answers, "|");
-    if (!*s_answers) { printf("%s(no answer)\n", prompt); return false; }
-    snprintf(out, cap, "%.*s", (int)n, s_answers);
-    s_answers += n + (s_answers[n] == '|');
+    const bool always = *s_answers == '*';
+    const size_t n = strcspn(s_answers + always, "|");
+    s_asked++;
+    if (has_control(prompt)) printf("[CONTROL IN PROMPT]\n");
+    if (!*s_answers) { printf("%s(no answer)\n", prompt); to_screen(prompt); to_screen("^C\n"); return false; }
+    snprintf(out, cap, "%.*s", (int)n, s_answers + always);
+    if (!always) s_answers += n + (s_answers[n] == '|');
     printf("%s%s\n", prompt, mask ? "(hidden)" : out);
+    to_screen(prompt);
+    to_screen("\n");
     return true;
 }
 void status_left(const char *t) { printf("[status: %s]\n", t); }
@@ -90,10 +123,11 @@ int main(int argc, char **argv)
         printf("[fetch %d, %zu bytes, sum %08x]\n", ok, s_got, s_sum);
         return 0;
     }
+    if (getenv("SSHLOG")) ssh_set_log_level(SSH_LOG_TRACE);
     s_answers = argv[4];
     s_keys = argv[5];
     const int r = ssh_run(&t, argv[6][0] ? argv[6] : NULL);
-    printf("[result %d]\n", r);
+    printf("[result %d, asked %d]\n", r, s_asked);
     term_dump_text(put, NULL);
     return 0;
 }

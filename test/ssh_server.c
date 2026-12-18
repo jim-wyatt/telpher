@@ -1,0 +1,143 @@
+/*
+ * A small SSH server for test/ssh.sh, for what OpenSSH can't do: its prompts are
+ * fixed, it needs the real password of a real user, and it never lies.
+ *   ssh_server PORT HOSTKEY MODE [AUTHORIZED_KEY_FILE]
+ * Modes:
+ *   password   password login
+ *   kbd        keyboard-interactive, one hidden prompt (as OpenSSH/PAM would ask)
+ *   keypass    key first, then password (AuthenticationMethods publickey,password)
+ *   hostile    keyboard-interactive with escape codes in name, instruction and prompts
+ *   long       a prompt of 100000 bytes, and one with 256 prompts (libssh 0.11 refuses more and then never answers)
+ *   empty      empty name, instruction, prompts, and a round without any prompt
+ *   forever    asks again and again, never lets you in
+ * It accepts only the password PASSWORD below, and never prints what it was given.
+ * After login it greets, and ends the session.
+ */
+#include <libssh/libssh.h>
+#include <libssh/server.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define PASSWORD "correct-horse-test"
+
+static const char *s_mode, *s_keyfile;
+
+static const char *const HOSTILE[] = {
+    "\x1b[2J\x1b[Hcleared: ",                          // clear the screen
+    "\x1b]52;c;aGlqYWNrZWQ=\x07gone: ",                // write the clipboard (OSC 52)
+    "\x1b[?1049h\x1b[31mred\x1b[0m: ",                 // other screen, colours
+    "c1 raw \x9b" "2J \x9d" "52;c;aGk=\x9c \x90q\x9c: ", // C1 controls as single bytes
+    "c1 utf8 \xc2\x9b" "2J \xc2\x9d" "52;c;aGk=\xc2\x9c \xc2\x90q\xc2\x9c: ", // and as UTF-8
+    "bell \x07 bs \x08\x08 cr \r lf \n nul-ish \x01\x7f: ",
+};
+#define N_HOSTILE (int)(sizeof(HOSTILE) / sizeof(*HOSTILE))
+
+static int s_round;
+
+static int ask(ssh_message m)
+{
+    static char big[100001];
+    const char *name = "", *instr = "", *prompts[300];
+    char echo[300];
+    int n = 1;
+    if (!strcmp(s_mode, "kbd")) {
+        name = "login"; instr = "";
+        prompts[0] = "Password: "; echo[0] = 0;
+    } else if (!strcmp(s_mode, "hostile")) {
+        name = "\x1b[2J\x1b]52;c;bmFtZQ==\x07name";
+        instr = "\x1b[2J\x1b[31m\xc2\x9b" "2J instruction\r\nline two";
+        for (n = 0; n < N_HOSTILE; n++) { prompts[n] = HOSTILE[n]; echo[n] = n & 1; }
+    } else if (!strcmp(s_mode, "long")) {
+        memset(big, 'A', sizeof(big) - 1);
+        memcpy(big + sizeof(big) - 20, "\x1b[2J end", 9);
+        if (s_round % 2 == 0) { n = 1; prompts[0] = big; echo[0] = 0; }
+        else for (n = 0; n < 256; n++) { prompts[n] = "q: "; echo[n] = 0; }
+    } else if (!strcmp(s_mode, "empty")) {
+        if (s_round % 2 == 0) { n = 3; for (int i = 0; i < 3; i++) { prompts[i] = ""; echo[i] = i & 1; } }
+        else n = 0;
+    } else { // forever
+        name = "again"; prompts[0] = "More: "; echo[0] = 0;
+    }
+    s_round++;
+    return ssh_message_auth_interactive_request(m, name, instr, n, prompts, echo);
+}
+
+static void session(ssh_session s)
+{
+    const int PW = SSH_AUTH_METHOD_PASSWORD, KB = SSH_AUTH_METHOD_INTERACTIVE, PK = SSH_AUTH_METHOD_PUBLICKEY;
+    const bool two = !strcmp(s_mode, "keypass");
+    bool key_ok = false, in = false;
+    ssh_set_auth_methods(s, two ? PK : !strcmp(s_mode, "password") ? PW : KB);
+    if (ssh_handle_key_exchange(s) != SSH_OK) return;
+    s_round = 0;
+    ssh_channel ch = NULL;
+    for (ssh_message m; (m = ssh_message_get(s)) != NULL; ssh_message_free(m)) {
+        const int type = ssh_message_type(m), sub = ssh_message_subtype(m);
+        if (type == SSH_REQUEST_AUTH && !in) {
+            if (sub == SSH_AUTH_METHOD_PASSWORD && (!strcmp(s_mode, "password") || (two && key_ok))) {
+                const char *p = ssh_message_auth_password(m);
+                if (p && !strcmp(p, PASSWORD)) { ssh_message_auth_reply_success(m, 0); in = true; continue; }
+                fprintf(stderr, "wrong password\n");
+            } else if (sub == SSH_AUTH_METHOD_PUBLICKEY && two && !key_ok) {
+                ssh_key k = ssh_message_auth_pubkey(m), want = NULL;
+                if (ssh_pki_import_pubkey_file(s_keyfile, &want) == SSH_OK && ssh_key_cmp(k, want, SSH_KEY_CMP_PUBLIC) == 0) {
+                    if (ssh_message_auth_publickey_state(m) == SSH_PUBLICKEY_STATE_NONE) { // only asked
+                        ssh_key_free(want); ssh_message_auth_reply_pk_ok_simple(m); continue;
+                    }
+                    key_ok = true;
+                    ssh_set_auth_methods(s, PW);
+                    ssh_key_free(want);
+                    ssh_message_auth_reply_success(m, 1); // partial: now the password
+                    continue;
+                }
+                ssh_key_free(want);
+            } else if (sub == SSH_AUTH_METHOD_INTERACTIVE && !two && strcmp(s_mode, "password")) {
+                if (!ssh_message_auth_kbdint_is_response(m)) { ask(m); continue; }
+                const int got = ssh_userauth_kbdint_getnanswers(s);
+                if (!strcmp(s_mode, "kbd")) {
+                    const char *a = got == 1 ? ssh_userauth_kbdint_getanswer(s, 0) : NULL;
+                    if (a && !strcmp(a, PASSWORD)) { ssh_message_auth_reply_success(m, 0); in = true; continue; }
+                    fprintf(stderr, "wrong password\n");
+                } else if (s_round < 4 || !strcmp(s_mode, "forever")) {
+                    ask(m); continue;
+                }
+                fprintf(stderr, "%d answers, round %d\n", got, s_round);
+            }
+            ssh_message_reply_default(m); // denied, with the list of what is allowed
+        } else if (type == SSH_REQUEST_CHANNEL_OPEN && in && sub == SSH_CHANNEL_SESSION) {
+            ch = ssh_message_channel_request_open_reply_accept(m);
+        } else if (type == SSH_REQUEST_CHANNEL && in && ch) {
+            const int is_run = sub == SSH_CHANNEL_REQUEST_SHELL || sub == SSH_CHANNEL_REQUEST_EXEC;
+            if (sub == SSH_CHANNEL_REQUEST_PTY || sub == SSH_CHANNEL_REQUEST_WINDOW_CHANGE || sub == SSH_CHANNEL_REQUEST_ENV || is_run)
+                ssh_message_channel_request_reply_success(m);
+            else ssh_message_reply_default(m);
+            if (is_run) {
+                ssh_channel_write(ch, "greeting from the test server\r\n", 31);
+                ssh_channel_request_send_exit_status(ch, 0);
+                ssh_channel_send_eof(ch);
+                ssh_channel_close(ch);
+            }
+        } else ssh_message_reply_default(m);
+    }
+}
+
+int main(int argc, char **argv)
+{
+    if (argc < 4) return 2;
+    s_mode = argv[3];
+    s_keyfile = argc > 4 ? argv[4] : "";
+    signal(SIGPIPE, SIG_IGN);
+    ssh_bind b = ssh_bind_new();
+    ssh_bind_options_set(b, SSH_BIND_OPTIONS_BINDADDR, "127.0.0.1");
+    ssh_bind_options_set(b, SSH_BIND_OPTIONS_BINDPORT_STR, argv[1]);
+    ssh_bind_options_set(b, SSH_BIND_OPTIONS_HOSTKEY, argv[2]);
+    if (ssh_bind_listen(b) != SSH_OK) { fprintf(stderr, "listen: %s\n", ssh_get_error(b)); return 1; }
+    for (;;) {
+        ssh_session s = ssh_new();
+        if (ssh_bind_accept(b, s) == SSH_OK) session(s);
+        ssh_disconnect(s);
+        ssh_free(s);
+    }
+}
