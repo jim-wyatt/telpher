@@ -119,8 +119,8 @@ int main(int argc, char **argv)
     strcpy(t.host, "127.0.0.1");
     if (!strcmp(argv[1], "fetch")) {
         s_max = atol(argv[4]);
-        const bool ok = ssh_fetch(&t, argv[6], take, NULL) == SSH_ENDED;
-        printf("[fetch %d, %zu bytes, sum %08x]\n", ok, s_got, s_sum);
+        const ssh_result_t r = ssh_fetch(&t, argv[6], take, NULL);
+        printf("[fetch %d, %zu bytes, sum %08x]\n[result %d]\n", r == SSH_ENDED, s_got, s_sum, r);
         return 0;
     }
     if (getenv("SSHLOG")) ssh_set_log_level(SSH_LOG_TRACE);

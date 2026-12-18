@@ -49,10 +49,34 @@ the account the Tab5 logs in to.
   the manifest has an Ed25519 signature and the image's SHA-256, and the Tab5
   installs nothing that isn't signed with your key or isn't newer than what it
   runs.
-- **On trial.** The bootloader starts a new version once. It is kept after the
-  Wi-Fi, and the tunnel if you use one, have worked for ten seconds, or when you
-  type `update keep`. With a passphrase, that is after you have typed it. If it crashes before that, the next start is the old
-  version again.
+- **On trial.** The bootloader starts a new version once. It is kept when you
+  type `update keep`, or by itself once both of these are true:
+  - Wi-Fi, and the tunnel if you use one, have worked for ten seconds. With a
+    passphrase, that is after you have typed it.
+  - It has tried out the way the next update will come: logged in to the
+    update server with the Tab5's key and fetched the signed manifest, as
+    `update` does. Which version the manifest offers doesn't matter.
+
+  If it crashes before that, the next start is the old version again; if one
+  attempt of the check hangs for three minutes, it restarts into the old one.
+
+  The check runs at the console before anything else, also before `auto`
+  connects. You see `Version ... is on trial: can it still fetch updates from
+  hub?`, the usual `Connecting to ...` lines, and then one of:
+  - `It can.` The version is kept.
+  - `It can't. Going back to the version before, restarting...` The server
+    answered three times in about half a minute, and each time something on
+    the Tab5's side failed: the key exchange, the signature of its key, the
+    connection, or what came was not the signed manifest. The Tab5 restarts
+    into the old version, which installs this one again only if you ask it to.
+  - `Could not try it out.` Nobody answered at the server's address, the
+    network went away, the server's identity is unknown or has changed, it
+    wants a password or other answer (the check never asks anything), or the
+    files aren't there. Then ten good seconds are enough, as before.
+
+  While Wi-Fi or the tunnel are not up yet, the check waits for them for up to
+  a minute and a half after the start; any key skips that, and the check runs
+  before the next prompt instead.
 - **Back.** `update back` returns to the version before this one.
 - **USB.** The bootloader and the flash layout can only be changed over USB,
   which also remains the way out if everything else fails.

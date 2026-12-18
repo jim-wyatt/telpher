@@ -68,13 +68,19 @@ s = 0
 for c in open(sys.argv[1], "rb").read(): s = (s * 31 + c) & 0xffffffff
 print(f"{s:08x}")' "$b/blob")
 o=$(fetch 9999999 "cat $b/blob");                 check "fetch: 3 MB of data arrive unchanged" "fetch 1, 3000000 bytes, sum $sum" "$o"
-o=$(fetch 9999999 "cat $b/nothing");              check "fetch: a command that fails" "fetch 0, 0 bytes" "$o"
+o=$(fetch 9999999 "cat $b/nothing");              check "fetch: a command that fails" "fetch 0, 0 bytes" "$o"; check "  says that the command failed" "result 3" "$o"
 o=$(fetch 9999999 "cat $b/blob; exit 3");         check "fetch: fails after sending everything" "fetch 0, 3000000" "$o"
 o=$(fetch 100000 "cat $b/blob");                  check "fetch: stops when told to" "fetch 0, 1" "$o"
+mv "$b/auth" "$b/auth.ok"; : > "$b/auth"          # the server doesn't know our key, and takes no passwords
+o=$(run "" "" "echo hi");                         check "key not accepted: refused, not worth retrying" "result 2" "$o"; never "|hi" "$o"
+mv "$b/auth.ok" "$b/auth"
 server "$b/host2"
 o=$(run "yes" "" "echo hi");                      check "changed host key: refused" "KEY HAS CHANGED" "$o"; never "|hi" "$o"
 kill "$(cat "$b/pid")"; sleep 0.3
-o=$(run "" "" "echo hi");                         check "no server: says so, worth retrying" "result 1" "$o"
+o=$(run "" "" "echo hi");                         check "no server: says so, worth retrying" "result 4" "$o"
+python3 -c 'import socket, sys
+s = socket.create_server(("127.0.0.1", int(sys.argv[1]))); s.accept()[0].close()' "${PORT:-2299}" &
+sleep 0.5; o=$(run "" "" "echo hi");              check "closed before the greeting: as if no server" "result 4" "$o"; wait
 # Someone on the way to the server, who sends escape codes instead of a greeting
 python3 - "${PORT:-2299}" <<'P' &
 import socket, struct, sys

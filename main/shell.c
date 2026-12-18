@@ -205,9 +205,13 @@ static bool read_line(const char *prompt, char *line, size_t cap, bool mask, boo
     return ok;
 }
 
+static bool s_no_questions;
+
+void con_questions(bool on) { s_no_questions = !on; }
+
 bool con_ask(const char *prompt, char *out, size_t cap, bool mask)
 {
-    return read_line(prompt, out, cap, mask, false);
+    return !s_no_questions && read_line(prompt, out, cap, mask, false);
 }
 
 /* ---- The passphrase ------------------------------------------------------ */
@@ -360,6 +364,7 @@ static bool need_network(const ssh_target_t *t)
 }
 
 bool shell_target(const char *arg, ssh_target_t *t) { return parse_target(arg, t) && need_network(t); }
+bool shell_parse_target(const char *arg, ssh_target_t *t) { return parse_target(arg, t); }
 
 static void cmd_ssh(int argc, char **argv)
 {
@@ -397,6 +402,7 @@ static void auto_session(void)
                 if (net_info().state != NET_UP) return;
             }
         }
+        update_trial_check(); // before the session, which may last for hours
         const ssh_result_t r = ssh_run(&t, NULL);
         board_log_stacks("after ssh");
         if (r == SSH_ENDED || r == SSH_REFUSED) return;
@@ -672,6 +678,7 @@ void shell_task(void *arg)
     if (unlock()) auto_session();
     for (;;) {
         status_left("");
+        update_trial_check();
         if (!read_line("\x1b[1;38;2;255;112;67mtab5" C_0 " > ", line, sizeof(line), false, true)) continue;
         char *argv[8], *save = NULL;
         int argc = 0;

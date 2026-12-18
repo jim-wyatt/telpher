@@ -199,11 +199,12 @@ static int ask_interactive(ssh_session s)
 }
 
 // Some servers want two proofs: then the first one gives SSH_AUTH_PARTIAL, and
-// the list of what they accept next has changed.
-static bool login(ssh_session s, const ssh_target_t *t)
+// the list of what they accept next has changed. *why is set when it fails.
+static bool login(ssh_session s, const ssh_target_t *t, ssh_result_t *why)
 {
     int rc = ssh_userauth_none(s, NULL); // also tells us which methods the server accepts
     bool key_tried = false;
+    *why = SSH_REFUSED;
     for (int wrong = 0, steps = 0; wrong < 3 && steps < 12; steps++) {
         if (rc == SSH_AUTH_SUCCESS) return true;
         if (rc == SSH_AUTH_ERROR) return false;
@@ -212,7 +213,16 @@ static bool login(ssh_session s, const ssh_target_t *t)
             key_tried = true;
             ssh_key key = load_key(false);
             if (key) {
-                rc = ssh_userauth_publickey(s, NULL, key);
+                // Ask first whether it would take this key. If it would and then
+                // refuses the signature, the fault is ours, not the server's:
+                // the trial of a new version (update.c) must see the difference.
+                rc = ssh_userauth_try_publickey(s, NULL, key);
+                if (rc == SSH_AUTH_SUCCESS && (rc = ssh_userauth_publickey(s, NULL, key)) == SSH_AUTH_DENIED) {
+                    con_printf(C_ERR "The server takes this Tab5's key, but not its signature." C_0 "\n");
+                    *why = SSH_LOST;
+                    ssh_key_free(key);
+                    return false;
+                }
                 ssh_key_free(key);
             } else if (vault_state() == VAULT_LOCKED) {
                 con_printf(C_DIM "This Tab5's key is locked, see: passphrase" C_0 "\n");
@@ -346,10 +356,11 @@ static ssh_session log_in_to(const ssh_target_t *t, ssh_result_t *why)
 {
     *why = SSH_REFUSED;
     if (!library_ready()) return NULL;
-    *why = SSH_LOST;
+    *why = SSH_UNREACHABLE;
     con_printf(C_DIM "Connecting to %s port %d..." C_0 "\n", t->host, t->port);
     socket_t fd = open_connection(t->host, t->port, 10);
     if (fd < 0) return NULL;
+    *why = SSH_LOST;
     ssh_session s = ssh_new();
     if (!s) { close(fd); return NULL; }
     const long timeout_s = 15;
@@ -363,10 +374,14 @@ static ssh_session log_in_to(const ssh_target_t *t, ssh_result_t *why)
 
     if (ssh_connect(s) != SSH_OK) {
         con_printf(C_ERR "%s" C_0 "\n", harmless(ssh_get_error(s)));
+        // Closed before it even said it speaks SSH: as if nobody were there
+        // (a server that is full, or a firewall). After that, it is the key
+        // exchange that failed.
+        if (!ssh_get_serverbanner(s)) *why = SSH_UNREACHABLE;
     } else if (!check_host(s, t)) {
         *why = SSH_REFUSED;
-    } else if (!login(s, t)) {
-        *why = ssh_is_connected(s) ? SSH_REFUSED : SSH_LOST;
+    } else if (!login(s, t, why)) {
+        if (!ssh_is_connected(s)) *why = SSH_LOST;
         con_printf(C_ERR "Not logged in." C_0 "\n");
     } else {
         const long answer_s = ANSWER_S;
@@ -438,7 +453,7 @@ ssh_result_t ssh_fetch(const ssh_target_t *t, const char *command, bool (*take)(
     ssh_result_t why;
     ssh_session s = log_in_to(t, &why);
     if (!s) return why;
-    bool ok = false;
+    why = SSH_LOST; // until the command has ended, or we stop it
     ssh_channel ch = ssh_channel_new(s);
     // No terminal: it would change line endings, and an image has those too.
     if (ch && ssh_channel_open_session(ch) == SSH_OK && ssh_channel_request_exec(ch, command) == SSH_OK) {
@@ -447,17 +462,26 @@ ssh_result_t ssh_fetch(const ssh_target_t *t, const char *command, bool (*take)(
             if (n == SSH_ERROR) break;
             if (n > 0) {
                 quiet = 0;
-                if (!take(ctx, buf, n)) break;
+                if (!take(ctx, buf, n)) { why = SSH_FAILED; break; }
+            } else if (ssh_channel_read_nonblocking(ch, buf, sizeof(buf), 1) > 0) {
+                // Error messages: not for us, the exit status says enough. Read
+                // anyway, or libssh never reports the end.
+                quiet = 0;
             } else if (ssh_channel_is_eof(ch)) {
-                ok = how_it_ended(ch) == 0;
+                why = how_it_ended(ch) == 0 ? SSH_ENDED : SSH_FAILED;
                 break;
             } else {
                 quiet++;
             }
             key_event_t k;
-            if (keys_get(&k, 0) && (k.code == KEY_DISCONNECT || (k.code == KEY_CHAR && (k.mods & MOD_CTRL) && (k.cp | 32) == 'c'))) break;
+            if (keys_get(&k, 0) && (k.code == KEY_DISCONNECT || (k.code == KEY_CHAR && (k.mods & MOD_CTRL) && (k.cp | 32) == 'c'))) {
+                why = SSH_FAILED;
+                break;
+            }
         }
     }
+    const char *error = ssh_get_error(s);
+    if (why == SSH_LOST) con_printf(C_ERR "%s" C_0 "\n", harmless(error && *error ? error : "The server stopped answering."));
     hang_up(s, ch);
-    return ok ? SSH_ENDED : SSH_FAILED;
+    return why;
 }

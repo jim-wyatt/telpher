@@ -6,7 +6,8 @@
  *
  *   fetch the manifest over SSH -> check its signature -> newer than us? ask
  *   -> fetch the image, straight into the other place -> check its hash
- *   -> restart into it "on trial" -> tunnel up? keep it : next restart goes back
+ *   -> restart into it "on trial" -> can it still fetch the manifest, and is
+ *   the tunnel up? keep it : next restart goes back
  *
  * Who is trusted: only the key that signs updates, which stays on the computer
  * that builds them. The server merely stores two files. If someone took it
@@ -48,6 +49,12 @@ static const bool HAVE_KEY = false;
 static const char *TAG = "update";
 static volatile bool s_trial;
 
+// What the check of the update path found (update_trial_check)
+typedef enum { UNPROVED, PROVED, CANT_PROVE, DISPROVED } proof_t;
+static volatile proof_t s_proof;
+static volatile uint32_t s_check_began_s; // of the attempt now running; 0: none
+#define CHECK_LIMIT_S 180                 // one attempt takes a minute at worst: longer means it hangs
+
 const char *update_version(void) { return esp_app_get_description()->version; }
 bool update_on_trial(void) { return s_trial; }
 
@@ -60,14 +67,32 @@ static bool keep(void)
     return err == ESP_OK;
 }
 
-// What must work is what the next update needs: the console, Wi-Fi, the tunnel
-// and our keys, so it waits for the passphrase. If those broke, only a USB
-// cable would help. Ten good seconds in a row will do.
+static uint32_t uptime_s(void) { return esp_timer_get_time() / 1000000 + 1; } // never 0
+
+// Back to the version before, for good: the bootloader won't start this one again.
+static void go_back(const char *why)
+{
+    ESP_LOGE(TAG, "Version %s goes back: %s", update_version(), why);
+    s_proof = DISPROVED;
+    s_check_began_s = 0;
+    vTaskDelay(pdMS_TO_TICKS(500)); // time to read why
+    esp_ota_mark_app_invalid_rollback_and_reboot(); // returns only if it can't: then the next restart goes back
+    ESP_LOGE(TAG, "Could not go back");
+}
+
+// What must work is what the next update needs: the console, Wi-Fi, the tunnel,
+// our keys (so it waits for the passphrase), and SSH to the update host, which
+// update_trial_check() tries out. If those broke, only a USB cable would help.
+// Ten good seconds in a row, and that check, will do. A crash in between
+// restarts the Tab5, and the bootloader then starts the old version; a check
+// that hangs is ended here the same way.
 static void trial_task(void *arg)
 {
-    for (int good = 0; s_trial && good < 10; vTaskDelay(pdMS_TO_TICKS(1000))) {
+    for (int good = 0; s_trial && (good < 10 || s_proof == UNPROVED || s_proof == DISPROVED); vTaskDelay(pdMS_TO_TICKS(1000))) {
         const vpn_state_t vpn = vpn_state();
         good = shell_running() && vault_state() != VAULT_LOCKED && net_info().state == NET_UP && (vpn == VPN_UP || vpn == VPN_NONE) ? good + 1 : 0;
+        const uint32_t began = s_check_began_s;
+        if (began && uptime_s() - began > CHECK_LIMIT_S) go_back("the check of the update path hangs");
     }
     if (s_trial) keep();
     vTaskDelete(NULL);
@@ -100,6 +125,20 @@ static bool take_manifest(void *ctx, const void *data, size_t n)
     f->len += n;
     return true;
 }
+
+// The next way only if the command there failed: the server is fine, it just
+// doesn't know this way.
+static ssh_result_t fetch_manifest(const ssh_target_t *t, small_file_t *f, int *way)
+{
+    ssh_result_t r = SSH_FAILED;
+    for (*way = -1; r == SSH_FAILED && *way < 1;) {
+        f->len = 0;
+        r = ssh_fetch(t, WAYS[++*way].manifest, take_manifest, f);
+    }
+    return r;
+}
+
+static bool update_host(char *out, size_t cap) { return setting_get("cyberdeck", "update", out, cap) || setting_get("cyberdeck", "auto", out, cap); }
 
 typedef struct {
     esp_ota_handle_t ota;
@@ -169,6 +208,95 @@ static bool install(const ssh_target_t *t, const manifest_t *m, const char *comm
     return false;
 }
 
+/* ---- Can this version still fetch updates? ----------------------------------- */
+// A new version on trial tries out the way the next update will come: log in
+// to the update host with our key and fetch the signed manifest, as `update`
+// does. Which version it offers doesn't matter, only that it is genuine.
+// This runs in the shell task between commands: there the key exchange has
+// the 40 KB of stack it needs, and nothing else uses ssh.c or the console.
+//
+// Only a server that answered and then failed us counts against this version,
+// and only if that happens every time. What may be the network's or the
+// server's doing leaves the old rule, ten good seconds: no answer at all, Wi-Fi
+// gone, a host key that has changed, a password nobody is there to type.
+typedef enum { WORKS, BROKEN, UNSURE, NO_PROOF } attempt_t;
+
+static small_file_t s_file; // the manifest, also for `update`
+
+static bool route_up(const ssh_target_t *t) { return net_info().state == NET_UP && (!vpn_covers(t->host) || vpn_state() == VPN_UP); }
+
+// Also the tunnel, if there is one: a name may only be found through it.
+static bool all_up(void)
+{
+    const vpn_state_t vpn = vpn_state();
+    return net_info().state == NET_UP && (vpn == VPN_UP || vpn == VPN_NONE);
+}
+
+static attempt_t attempt(const ssh_target_t *t)
+{
+    manifest_t m;
+    int way;
+    if (!route_up(t)) return UNSURE;
+    s_check_began_s = uptime_s();
+    const ssh_result_t r = fetch_manifest(t, &s_file, &way);
+    s_check_began_s = 0;
+    const bool genuine = r == SSH_ENDED && manifest_read(s_file.text, s_file.len, UPDATE_KEY, &m);
+    ESP_LOGI(TAG, "Trial: fetching the manifest: %d%s", r, r != SSH_ENDED ? "" : genuine ? ", genuine" : ", not genuine");
+    if (r == SSH_ENDED && !genuine) con_printf(C_ERR "What came is not the signed update information." C_0 "\n");
+    if (r == SSH_ENDED) return genuine ? WORKS : BROKEN;
+    if (r == SSH_LOST) return route_up(t) ? BROKEN : UNSURE;
+    return r == SSH_UNREACHABLE ? UNSURE : NO_PROOF; // refused: it would ask, or doesn't know us. failed: no files there
+}
+
+void update_trial_check(void)
+{
+    static bool waited;
+    char from[110];
+    ssh_target_t t;
+    if (!s_trial || s_proof != UNPROVED || vault_state() == VAULT_LOCKED) return; // it needs our key
+    con_questions(false);
+    const bool known = HAVE_KEY && update_host(from, sizeof(from)) && shell_parse_target(from, &t);
+    con_questions(true);
+    if (!known) {
+        ESP_LOGI(TAG, "Trial: no update host to try");
+        s_proof = CANT_PROVE;
+        return;
+    }
+    if (!waited && !all_up()) { // once, at the start, while Wi-Fi and the tunnel come up
+        key_event_t k;
+        con_printf(C_DIM "Waiting for the network, to try out this new version. Any key: later." C_0 "\n");
+        while (!all_up() && uptime_s() < 90 && !keys_get(&k, 250)) {}
+    }
+    waited = true;
+    if (!route_up(&t)) return; // again before the next prompt
+    con_printf("Version %s is on trial: can it still fetch updates from %s?\n", update_version(), from);
+    con_questions(false); // nobody may be watching
+    attempt_t a = UNSURE;
+    int tries = 0, broken = 0;
+    for (; tries < 3 && (a == UNSURE || a == BROKEN); tries++) {
+        if (tries) {
+            con_printf(C_DIM "Trying again in %d s." C_0 "\n", tries * 10);
+            vTaskDelay(pdMS_TO_TICKS(tries * 10000)); // a network that comes and goes gets a chance
+        }
+        a = attempt(&t);
+        broken += a == BROKEN;
+    }
+    con_questions(true);
+    if (a == WORKS) {
+        ESP_LOGI(TAG, "Trial: the update path works");
+        con_printf(C_OK "It can." C_0 "\n");
+        s_proof = PROVED;
+    } else if (broken == tries) {
+        con_printf(C_ERR "It can't." C_0 " Going back to the version before, restarting...\n");
+        go_back("it can't fetch updates");
+        con_printf(C_ERR "That failed." C_0 " The next restart goes back.\n");
+    } else {
+        ESP_LOGW(TAG, "Trial: could not try out the update path");
+        con_printf("Could not try it out. It stays once Wi-Fi and the tunnel have worked for ten seconds.\n");
+        s_proof = CANT_PROVE;
+    }
+}
+
 /* ---- The command ------------------------------------------------------------- */
 static void restart(void)
 {
@@ -213,7 +341,8 @@ void cmd_update(int argc, char **argv)
     }
     con_printf("This is version %s%s.\n", update_version(), s_trial ? ", on trial" : "");
     if (s_trial) {
-        con_printf("It is kept once the passphrase (if you set one), Wi-Fi and the tunnel work, or with " C_HI "update keep" C_0 ".\n");
+        con_printf("It is kept once the passphrase (if you set one), Wi-Fi and the tunnel work and it has\n"
+                   "fetched the update information again, or with " C_HI "update keep" C_0 ".\n");
         return;
     }
     if (!HAVE_KEY) {
@@ -221,25 +350,19 @@ void cmd_update(int argc, char **argv)
         return;
     }
     ssh_target_t t;
-    if (!setting_get("cyberdeck", "update", from, sizeof(from)) && !setting_get("cyberdeck", "auto", from, sizeof(from))) {
+    if (!update_host(from, sizeof(from))) {
         con_printf("Where do updates come from? " C_HI "update from NAME" C_0 " (a saved host)\n");
         return;
     }
     if (!shell_target(from, &t)) return;
 
-    static small_file_t file;
     manifest_t m;
-    ssh_result_t r = SSH_FAILED;
-    int way = -1;
-    while (r == SSH_FAILED && way < 1) {
-        file.len = 0;
-        r = ssh_fetch(&t, WAYS[++way].manifest, take_manifest, &file);
-    }
-    if (r != SSH_ENDED) {
+    int way;
+    if (fetch_manifest(&t, &s_file, &way) != SSH_ENDED) {
         con_printf("No update information from %s.\n", from);
         return;
     }
-    if (!manifest_read(file.text, file.len, UPDATE_KEY, &m)) {
+    if (!manifest_read(s_file.text, s_file.len, UPDATE_KEY, &m)) {
         con_printf(C_ERR "The update is not signed with the right key." C_0 " Not installing it.\n");
         return;
     }

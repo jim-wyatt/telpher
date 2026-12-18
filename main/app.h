@@ -90,8 +90,10 @@ void setting_each(const char *ns, void (*fn)(const char *key, const char *value)
 void shell_task(void *arg);
 bool shell_running(void);                 // the console has started
 void con_printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
-// Ask for a line. mask: show nothing while typing. false: Ctrl+C / Ctrl+D.
+// Ask for a line. mask: show nothing while typing. false: Ctrl+C / Ctrl+D,
+// or questions are off.
 bool con_ask(const char *prompt, char *out, size_t cap, bool mask);
+void con_questions(bool on);              // off: con_ask() says no at once, for checks that nobody watches
 
 /* ---- ssh.c -------------------------------------------------------------- */
 typedef struct {
@@ -100,15 +102,16 @@ typedef struct {
 } ssh_target_t;
 // Connect, log in and run until the session ends. command NULL: login shell.
 typedef enum {
-    SSH_ENDED,   // finished, or you left
-    SSH_LOST,    // no connection (any more): try again later
-    SSH_REFUSED, // trying again makes no sense
-    SSH_FAILED,  // what ran there broke off or ended with an error, e.g. tmux when its server was restarted
+    SSH_ENDED,       // finished, or you left
+    SSH_LOST,        // an SSH server answered, then it broke off or failed: try again later
+    SSH_REFUSED,     // trying again makes no sense
+    SSH_FAILED,      // what ran there broke off or ended with an error, e.g. tmux when its server was restarted
+    SSH_UNREACHABLE, // no SSH server answered at all (name, network, firewall): try again later
 } ssh_result_t;
 ssh_result_t ssh_run(const ssh_target_t *t, const char *command);
 // Run a command there without a terminal and hand over what it prints, piece by
 // piece. SSH_ENDED: all of it; SSH_FAILED: the command failed, take() said no
-// or Ctrl+C was pressed.
+// or Ctrl+C was pressed; SSH_LOST: the connection broke off or fell silent.
 ssh_result_t ssh_fetch(const ssh_target_t *t, const char *command, bool (*take)(void *ctx, const void *data, size_t n), void *ctx);
 void ssh_show_key(void);                  // this board's public key
 void ssh_new_key(void);
@@ -116,6 +119,7 @@ void ssh_forget_host(const char *host, int port);
 
 // "[user@]host[:port]" or a saved name, and its network is up. Explains if not.
 bool shell_target(const char *arg, ssh_target_t *t);
+bool shell_parse_target(const char *arg, ssh_target_t *t); // the same without the network
 
 #define C_DIM "\x1b[2m"
 #define C_ERR "\x1b[91m"
