@@ -99,6 +99,10 @@ it prints to `~/.ssh/authorized_keys` on the server.
 | `clear`, `restart` | empty the screen; start again |
 | `keys`, `help` | special keys, all commands |
 
+### The bottom row
+
+Left: where you are (`tab5`, or `ssh user@name` with the name you typed). Middle: Shift, Ctrl, Alt, Sym, or how far you have scrolled back. Right: `VPN` (green when the tunnel is up), the signal bars and name of the Wi-Fi, the battery (`+` while charging, red below 15%), and the time with its zone (`UTC` until you set one with `tz`; `--:--` until the network has told the time). `locked` means the keys wait for your passphrase, and `trial` that a new version has not yet proved itself. When the row is full, names are shortened with `…` and the zone and marks go first.
+
 ### Special keys
 
 | Keys | |

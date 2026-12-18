@@ -6,6 +6,7 @@
 | `main/render.c` | one character cell → frame-buffer pixels |
 | `main/keymap.c` | key positions → characters and special keys |
 | `main/screen.c` | panel, 60 Hz drawing task, status bar |
+| `main/statusbar.c` | what goes where in the bottom row, and what is dropped or shortened when it is full (tested on the PC) |
 | `main/keyboard.c` | the I2C keyboard (can be plugged in at any time) and typing over USB |
 | `main/shell.c`, `main/ping.c` | line editor, history, commands |
 | `main/ssh.c` | the SSH client |

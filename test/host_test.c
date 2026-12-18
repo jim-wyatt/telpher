@@ -23,6 +23,7 @@
 #include "clock_rule.h"
 #include "keymap.h"
 #include "render.h"
+#include "statusbar.h"
 
 static uint32_t now_ms(void)
 {
@@ -175,10 +176,101 @@ static void clock_unit(void)
     SPAN(MIN, "292471208677 years");
 }
 
+/* ---- Status bar ------------------------------------------------------------ */
+// Draw the pieces into a row of code points; fail if two overlap or one leaves the row.
+static int status_row(const status_in_t *in, int cols, uint32_t *row, char *line)
+{
+    status_piece_t p[STATUS_MAX_PIECES];
+    const int n = status_layout(in, cols, p);
+    for (int c = 0; c < cols; c++) row[c] = 0;
+    for (int i = 0; i < n; i++) {
+        const char *s = p[i].text;
+        int col = p[i].col;
+        assert(col >= 0);
+        while (*s) {
+            assert(col < cols);
+            assert(!row[col]);
+            row[col++] = render_utf8(&s);
+        }
+    }
+    assert(!row[0] && !row[cols - 1]); // a blank at both ends
+    char *o = line;
+    for (int c = 0; c < cols; c++) {
+        uint32_t cp = row[c] ? row[c] : ' ';
+        if (cp < 0x80) *o++ = cp;
+        else if (cp < 0x800) { *o++ = 0xc0 | cp >> 6; *o++ = 0x80 | (cp & 63); }
+        else { *o++ = 0xe0 | cp >> 12; *o++ = 0x80 | ((cp >> 6) & 63); *o++ = 0x80 | (cp & 63); }
+    }
+    *o = 0;
+    return n;
+}
+
+static bool font_has(const font_t *f, uint32_t cp)
+{
+    for (int i = 0; i < f->nreg; i++) if ((f->cps[2 * i] | f->cps[2 * i + 1] << 8) == (int)cp) return true;
+    return false;
+}
+
+static void statusbar_unit(void)
+{
+    static const int COLS[] = {128, 106, 80};
+    static const char *const FONTS[] = {"10x20", "12x24", "16x32"};
+    const status_in_t calm = {.left = "ssh tab5@hub", .mods = "", .mods_short = "", .clock = "14:05", .zone = "UTC", .wifi = "home-net",
+                              .wifi_up = true, .bars = 3, .battery = 87, .vpn = 2};
+    status_in_t busy = calm;
+    busy.left = "ssh administrator@a-very-long-saved-host-name.example.org:2222";
+    busy.wifi = "A very long Wi-Fi network name of 32 ch";
+    busy.mods = " CAPS Shift Ctrl Alt Sym";
+    busy.mods_short = " ⇪ ⌃ ⌥ Sym";
+    busy.charging = true;
+    busy.locked = busy.trial = true;
+    status_in_t back = busy;
+    back.mods = " ↑ 1000 lines back";
+    back.mods_short = " ↑1000";
+    status_in_t odd = busy; // names with broken UTF-8 and wide, accented letters
+    odd.wifi = "Caf\xc3\xa9 \xe2\x82 \xff\xfe net\xc3";
+    status_in_t none = {.left = "tab5", .mods = "", .mods_short = "", .clock = "--:--", .zone = "", .wifi = "no Wi-Fi", .battery = -1};
+    const status_in_t *cases[] = {&calm, &busy, &back, &odd, &none};
+    static const char *const NAMES[] = {"calm", "busy", "scrolled back", "broken UTF-8", "nothing known"};
+    uint32_t row[128];
+    char line[600];
+    for (int w = 0; w < 3; w++) {
+        for (int k = 0; k < 5; k++) {
+            status_row(cases[k], COLS[w], row, line);
+            printf("ok   status bar %3d cols, %-13s |%s|\n", COLS[w], NAMES[k], line);
+        }
+    }
+    // What must always survive, even when the row is full
+    uint32_t r[80];
+    status_row(&busy, 80, r, line);
+    assert(strstr(line, "14:05") && strstr(line, "VPN") && strstr(line, "+87%") && strstr(line, "locked") && strstr(line, "⌃"));
+    status_row(&calm, 80, r, line);
+    assert(strstr(line, "14:05 UTC") && strstr(line, "ssh tab5@hub") && strstr(line, "home-net")); // an ordinary row fits at 80
+    status_row(&calm, 128, r, line);
+    assert(strstr(line, "ssh tab5@hub") && strstr(line, "home-net") && strstr(line, "14:05 UTC")); // nothing shortened when there is room
+    assert(status_bars(-40) == 4 && status_bars(-60) == 3 && status_bars(-70) == 2 && status_bars(-90) == 1);
+    // Every character we use is in all three fonts
+    static const char *const USED = "0123456789:+%-.@ ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_/~…▂▄▆█↑⇧⇪⌃⌥";
+    for (int f = 0; f < 3; f++) {
+        char path[400];
+        snprintf(path, sizeof(path), "%.*s/../main/fonts/term%s.bin", (int)(strrchr(__FILE__, '/') - __FILE__), __FILE__, FONTS[f]);
+        FILE *fp = fopen(path, "rb");
+        assert(fp);
+        static uint8_t data[300000];
+        assert(fread(data, 1, sizeof(data), fp) > 100);
+        fclose(fp);
+        font_t ft;
+        assert(font_open(&ft, data));
+        for (const char *p = USED; *p;) { const uint32_t cp = render_utf8(&p); assert(cp == ' ' || font_has(&ft, cp)); }
+        printf("ok   status bar characters are all in the %s font\n", FONTS[f]);
+    }
+}
+
 static int unit(void)
 {
     utf8_unit();
     clock_unit();
+    statusbar_unit();
     key_event_t e;
     term_init(24, 80);
     tap(2, 1, 0); EXPECT("q", "q");

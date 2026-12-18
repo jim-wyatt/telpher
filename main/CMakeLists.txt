@@ -1,5 +1,5 @@
 idf_component_register(
-    SRCS "vault.c" "main.c" "term.c" "render.c" "keymap.c" "clock_rule.c"        # portable core (see test/)
+    SRCS "main.c" "term.c" "render.c" "keymap.c" "clock_rule.c" "statusbar.c"        # portable core (see test/)
          "screen.c" "keyboard.c" "board.c" "net.c" "vpn.c" "wifi_ui.c" "shell.c" "ssh.c" "ping.c"
          "update.c" "manifest.c" "vault.c"
     PRIV_REQUIRES libvterm rx8130 ina226 c6_sdio_fix esphome__libsodium argon2

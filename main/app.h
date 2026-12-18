@@ -99,6 +99,7 @@ void con_questions(bool on);              // off: con_ask() says no at once, for
 typedef struct {
     char user[33], host[65];
     int port;
+    char label[106]; // user@name as the user typed it (a saved host's name, not its address); "": user@host
 } ssh_target_t;
 // Connect, log in and run until the session ends. command NULL: login shell.
 typedef enum {

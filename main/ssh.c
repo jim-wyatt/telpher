@@ -425,8 +425,9 @@ ssh_result_t ssh_run(const ssh_target_t *t, const char *command)
     if (!started) {
         con_printf(C_ERR "%s" C_0 "\n", harmless(ssh_get_error(s)));
     } else {
-        char label[110];
-        snprintf(label, sizeof(label), "ssh %s@%s", t->user, t->host);
+        char label[112];
+        if (t->label[0]) snprintf(label, sizeof(label), "ssh %s", t->label); // as the user typed it
+        else snprintf(label, sizeof(label), "ssh %s@%s", t->user, t->host);
         status_left(label);
         term_discard_output();
         const int status = pump(s, ch);

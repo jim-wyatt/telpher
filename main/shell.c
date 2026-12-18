@@ -320,8 +320,11 @@ static bool safe_name(const char *s) // host and user names: nothing a shell cou
 // "[user@]host[:port]" or the name of a saved host
 static bool parse_target(const char *arg, ssh_target_t *t)
 {
-    char saved[110];
-    if (!strchr(arg, '@') && strlen(arg) <= 15 && setting_get("hosts", arg, saved, sizeof(saved))) arg = saved;
+    char saved[110], typed[16] = "";
+    if (!strchr(arg, '@') && strlen(arg) <= 15 && setting_get("hosts", arg, saved, sizeof(saved))) {
+        strlcpy(typed, arg, sizeof(typed)); // the status bar shows this name, not its address
+        arg = saved;
+    }
     memset(t, 0, sizeof(*t));
     t->port = 22;
     const char *at = strchr(arg, '@');
@@ -338,6 +341,9 @@ static bool parse_target(const char *arg, ssh_target_t *t)
         con_printf("That doesn't look like user@host or user@host:port\n");
         return false;
     }
+    // What the status bar shows: user@ and the name typed (or the host as typed)
+    if (typed[0]) snprintf(t->label, sizeof(t->label), "%s@%s", t->user, typed);
+    else snprintf(t->label, sizeof(t->label), "%s@%s%s", t->user, t->host, t->port != 22 ? strrchr(arg, ':') : "");
     return true;
 }
 

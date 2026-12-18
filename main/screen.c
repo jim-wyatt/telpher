@@ -29,6 +29,9 @@
 #include "hal/mipi_dsi_brg_ll.h"
 #include "keymap.h"
 #include "render.h"
+#include "statusbar.h"
+#include "update.h"
+#include "vault.h"
 #include "vpn.h"
 
 static const char *TAG = "screen";
@@ -47,7 +50,7 @@ static bool s_flip;
 static volatile bool s_redraw_all;
 static cell_t *s_next, *s_shown;      // wanted / on the glass, rows + 1 for the status bar
 static SemaphoreHandle_t s_lock;      // font and flip changes vs. the drawing task
-static char s_left[110];
+static char s_left[112];
 static int s_dirty_lo, s_dirty_hi;    // frame-buffer lines touched in this round
 
 #define CURSOR_SHIFT 4                // the cursor shape is kept in the cell's attr
@@ -77,13 +80,6 @@ static void put_text(cell_t *row, int col, const char *s, uint32_t color)
     }
 }
 
-static int text_width(const char *s)
-{
-    int n = 0;
-    while (*s) { render_utf8(&s); n++; } // as many as put_text draws
-    return n;
-}
-
 static void build_status(cell_t *row)
 {
     static battery_t bat;
@@ -96,34 +92,54 @@ static void build_status(cell_t *row)
     }
     for (int c = 0; c < s_cols; c++) row[c] = (cell_t){.cp = ' ', .fg = 0, .bg = rgb565(0x1c2833)};
 
-    char t[64];
-    put_text(row, 1, s_left[0] ? s_left : "tab5", 0xff7043);
-
     // Middle: what the keyboard is doing
+    char mods[48], mods_short[24];
     const shift_state_t sh = keymap_shift();
-    const uint8_t mods = keymap_mods();
+    const uint8_t m = keymap_mods();
     const int back = term_scroll_offset();
-    snprintf(t, sizeof(t), "%s%s%s%s", sh == SHIFT_LOCK ? " CAPS" : sh != SHIFT_OFF ? " Shift" : "",
-             mods & MOD_CTRL ? " Ctrl" : "", mods & MOD_ALT ? " Alt" : "", keymap_sym() ? " Sym" : "");
-    if (back) snprintf(t, sizeof(t), " ↑ %d lines back", back);
-    put_text(row, s_cols / 2 - text_width(t) / 2, t, 0xf2c45a);
+    snprintf(mods, sizeof(mods), "%s%s%s%s", sh == SHIFT_LOCK ? " CAPS" : sh != SHIFT_OFF ? " Shift" : "",
+             m & MOD_CTRL ? " Ctrl" : "", m & MOD_ALT ? " Alt" : "", keymap_sym() ? " Sym" : "");
+    // The same as the symbols on keyboards, for a narrow screen
+    snprintf(mods_short, sizeof(mods_short), "%s%s%s%s", sh == SHIFT_LOCK ? " ⇪" : sh != SHIFT_OFF ? " ⇧" : "",
+             m & MOD_CTRL ? " ⌃" : "", m & MOD_ALT ? " ⌥" : "", keymap_sym() ? " Sym" : "");
+    if (back) {
+        snprintf(mods, sizeof(mods), " ↑ %d lines back", back);
+        snprintf(mods_short, sizeof(mods_short), " ↑%d", back);
+    }
 
-    // Right, from the edge inwards: clock, battery, Wi-Fi
+    // Time: before the first network time the clock says 1970 or so
     time_t now = time(NULL);
     struct tm tm;
     localtime_r(&now, &tm);
-    int col = s_cols - 6;
-    snprintf(t, sizeof(t), "%02d:%02d", tm.tm_hour, tm.tm_min);
-    put_text(row, col, t, 0xffffff);
-    if (bat.valid) {
-        snprintf(t, sizeof(t), "%s%d%%", bat.charging ? "+" : "", bat.percent);
-        col -= text_width(t) + 2;
-        put_text(row, col, t, bat.charging ? 0x6fd88b : bat.percent < 15 ? 0xff6b6b : 0xc9d1d9);
+    char clock[8] = "--:--", zone[8] = "";
+    if (now >= 1767225600) { // 2026-01-01: later than this firmware
+        snprintf(clock, sizeof(clock), "%02d:%02d", tm.tm_hour, tm.tm_min);
+        strftime(zone, sizeof(zone), "%Z", &tm); // "UTC" when no time zone was set with `tz`
     }
-    const char *w = net.state == NET_UP ? net.ssid : net.state == NET_STARTING || net.state == NET_JOINING ? "Wi-Fi..." : "no Wi-Fi";
-    col -= text_width(w) + 2;
-    put_text(row, col, w, net.state == NET_UP ? 0x5ea8ff : 0x9aa5b1);
-    if (vpn_state() != VPN_NONE) put_text(row, col - 5, "VPN", vpn_state() == VPN_UP ? 0x6fd88b : 0x9aa5b1);
+    const bool up = net.state == NET_UP;
+    const vpn_state_t v = vpn_state();
+    const status_in_t in = {
+        .left = s_left[0] ? s_left : "tab5",
+        .mods = mods,
+        .mods_short = mods_short,
+        .clock = clock,
+        .zone = zone,
+        .wifi = up ? net.ssid : net.state == NET_STARTING || net.state == NET_JOINING ? "Wi-Fi..." : "no Wi-Fi",
+        .wifi_up = up,
+        .bars = up ? status_bars(net.rssi) : 0,
+        .battery = bat.valid ? bat.percent : -1,
+        .charging = bat.charging,
+        .vpn = v == VPN_NONE ? 0 : v == VPN_UP ? 2 : v == VPN_FAILED ? 3 : 1,
+        .locked = vault_state() == VAULT_LOCKED,
+        .trial = update_on_trial(),
+    };
+    static status_piece_t pieces[STATUS_MAX_PIECES];
+    static const uint32_t COLORS[] = {
+        [SC_LABEL] = 0xff7043, [SC_MODS] = 0xf2c45a, [SC_CLOCK] = 0xffffff, [SC_TEXT] = 0xc9d1d9, [SC_DIM] = 0x9aa5b1,
+        [SC_WIFI] = 0x5ea8ff, [SC_OK] = 0x6fd88b, [SC_WARN] = 0xf2c45a, [SC_BAD] = 0xff6b6b,
+    };
+    const int n = status_layout(&in, s_cols, pieces);
+    for (int i = 0; i < n; i++) put_text(row, pieces[i].col, pieces[i].text, COLORS[pieces[i].color]);
 }
 
 /* ---- Drawing task ----------------------------------------------------------- */

@@ -1,0 +1,133 @@
+#include "statusbar.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "render.h"
+
+enum { ZONE, CLOCK, BATTERY, WIFI, BAR, VPN, TRIAL, LOCKED, N }; // the right side, from the edge inwards
+
+typedef struct {
+    status_color_t color;
+    char text[112];
+} item_t;
+
+static int width(const char *s)
+{
+    int n = 0;
+    while (*s) { render_utf8(&s); n++; }
+    return n;
+}
+
+// Cut to at most n columns, the last one an ellipsis, at a character boundary.
+static void shorten(char *s, int n)
+{
+    if (width(s) <= n) return;
+    const char *p = s;
+    for (int i = 0; i < n - 1; i++) render_utf8(&p);
+    strcpy(s + (p - s), "…");
+}
+
+// Blanks between two shown neighbours: the zone hugs the time, the bar the name.
+static int gap(int outer, int inner) { return (outer == ZONE && inner == CLOCK) || (outer == WIFI && inner == BAR) ? 1 : 2; }
+
+int status_bars(int rssi) { return rssi >= -55 ? 4 : rssi >= -65 ? 3 : rssi >= -75 ? 2 : 1; }
+
+int status_layout(const status_in_t *in, int cols, status_piece_t *out)
+{
+    // Right side, from the edge inwards. Each item may be dropped (shown = false)
+    // or shortened when the row is too full.
+    item_t it[N] = {{0}};
+    bool shown[N] = {false};
+    snprintf(it[CLOCK].text, sizeof(it[CLOCK].text), "%s", in->clock);
+    it[CLOCK].color = in->zone[0] ? SC_CLOCK : SC_DIM;
+    shown[CLOCK] = true;
+    if (in->zone[0]) { snprintf(it[ZONE].text, sizeof(it[ZONE].text), "%s", in->zone); it[ZONE].color = SC_DIM; shown[ZONE] = true; }
+    if (in->battery >= 0) {
+        snprintf(it[BATTERY].text, sizeof(it[BATTERY].text), "%s%d%%", in->charging ? "+" : "", in->battery);
+        it[BATTERY].color = in->charging ? SC_OK : in->battery < 15 ? SC_BAD : SC_TEXT;
+        shown[BATTERY] = true;
+    }
+    if (in->bars > 0) {
+        static const char *const B[] = {"", "▂", "▄", "▆", "█"};
+        snprintf(it[BAR].text, sizeof(it[BAR].text), "%s", B[in->bars > 4 ? 4 : in->bars]);
+        it[BAR].color = in->bars == 1 ? SC_WARN : SC_WIFI;
+        shown[BAR] = true;
+    }
+    snprintf(it[WIFI].text, sizeof(it[WIFI].text), "%s", in->wifi);
+    it[WIFI].color = in->wifi_up ? SC_WIFI : SC_DIM;
+    shown[WIFI] = in->wifi[0];
+    if (in->vpn) {
+        snprintf(it[VPN].text, sizeof(it[VPN].text), "VPN");
+        it[VPN].color = in->vpn == 2 ? SC_OK : in->vpn == 3 ? SC_BAD : SC_DIM;
+        shown[VPN] = true;
+    }
+    if (in->locked) { snprintf(it[LOCKED].text, sizeof(it[LOCKED].text), "locked"); it[LOCKED].color = SC_WARN; shown[LOCKED] = true; }
+    if (in->trial) { snprintf(it[TRIAL].text, sizeof(it[TRIAL].text), "trial"); it[TRIAL].color = SC_WARN; shown[TRIAL] = true; }
+
+    char left[112], mods[48];
+    snprintf(left, sizeof(left), "%s", in->left);
+    snprintf(mods, sizeof(mods), "%s", in->mods);
+
+    for (int step = 0;; step++) {
+        int right = 0, prev = -1;
+        for (int i = 0; i < N; i++) {
+            if (!shown[i]) continue;
+            right += width(it[i].text) + (prev >= 0 ? gap(prev, i) : 0);
+            prev = i;
+        }
+        const int mid = mods[0] ? width(mods) + 3 : 0; // two blanks each side (one is in the text)
+        const int need = 1 + width(left) + 2 + mid + right + 1;
+        if (need <= cols || step > 8) {
+            if (need > cols) { // last resort: only the label gives way
+                const int room = cols - (need - width(left));
+                shorten(left, room > 1 ? room : 1);
+            }
+            break;
+        }
+        // What goes first: the least useful, then names, then marks that have a short form
+        switch (step) {
+        case 0: shorten(it[WIFI].text, 12); break;
+        case 1: shorten(left, 24); break;
+        case 2: if (in->mods_short[0]) snprintf(mods, sizeof(mods), "%s", in->mods_short); break;
+        case 3: shorten(it[WIFI].text, 6); shorten(left, 16); break;
+        case 4: shown[WIFI] = false; break;      // the bars stay
+        case 5: shorten(left, 10); break;
+        case 6: shown[ZONE] = false; break;
+        case 7: shown[LOCKED] = shown[TRIAL] = false; break;
+        case 8: mods[0] = 0; break;
+        }
+    }
+
+    int n = 0, col = cols - 1;
+    for (int i = 0; i < N; i++) { // place from the edge
+        if (!shown[i]) continue;
+        col -= width(it[i].text);
+        out[n].col = col;
+        out[n].color = it[i].color;
+        snprintf(out[n].text, sizeof(out[n].text), "%s", it[i].text);
+        n++;
+        // the gap to the next item inwards
+        int next = i + 1;
+        while (next < N && !shown[next]) next++;
+        if (next < N) col -= gap(i, next);
+    }
+    const int right_start = col;
+
+    out[n].col = 1;
+    out[n].color = SC_LABEL;
+    snprintf(out[n].text, sizeof(out[n].text), "%s", left);
+    const int left_end = 1 + width(left);
+    n++;
+    if (mods[0]) {
+        const int w = width(mods);
+        int c = cols / 2 - w / 2;
+        if (c < left_end + 1) c = left_end + 1;
+        if (c + w > right_start - 2) c = right_start - 2 - w; // apart from the yellow marks on the right
+        out[n].col = c;
+        out[n].color = SC_MODS;
+        snprintf(out[n].text, sizeof(out[n].text), "%s", mods);
+        n++;
+    }
+    return n;
+}
