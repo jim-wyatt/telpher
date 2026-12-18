@@ -13,3 +13,4 @@ main/update_key.h
 *.swp
 *~
 .vscode/
+/_site/

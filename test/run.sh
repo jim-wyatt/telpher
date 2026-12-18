@@ -5,6 +5,10 @@
 #   test/run.sh fuzz [SECONDS [SEED]]            hostile terminal output, with memory checks
 #   test/run.sh shot OUT.png CMD...              a command as the Tab5 would show it
 #     (FONT=10x20|12x24|16x32, SECS=seconds to run, KEYS=text to type)
+#   test/run.sh cast OUT.json CMD...             the same as a recording, to play back on a web page
+#     (also FPS=1..60, default 15. Here {500} in KEYS waits 500 ms, for example
+#     KEYS=$'ihello{800}\e:q!\r'; a literal {3} is written {{0}3}.
+#     The format is described in host_test.c)
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; l="$here/.."; jobs=()
 # A folder per run, so that two runs at the same time don't overwrite each other's programs.
@@ -24,6 +28,9 @@ elif [[ "${1:-}" == shot ]]; then
     out="$2"; shift 2; f="${FONT:-12x24}"; w="${f%x*}"; h="${f#*x}"
     "$b/host_test" run "$b/out.ppm" "$((720 / h - 1))x$((1280 / w))" "$l/main/fonts/term$f.bin" "${SECS:-3}" "${KEYS:-}" "$@"
     uv run -q --with pillow python3 -c "import sys;from PIL import Image;Image.open(sys.argv[1]).save(sys.argv[2])" "$b/out.ppm" "$out"
+elif [[ "${1:-}" == cast ]]; then
+    out="$2"; shift 2; f="${FONT:-12x24}"; w="${f%x*}"; h="${f#*x}"
+    "$b/host_test" cast "$out" "$((720 / h - 1))x$((1280 / w))" "$l/main/fonts/term$f.bin" "${SECS:-3}" "${KEYS:-}" "${FPS:-15}" "$@"
 else
     "$b/host_test" unit
 fi

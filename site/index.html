@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'">
+<meta name="theme-color" content="#1c2833">
+<title>{{name}}: {{tagline}}</title>
+<meta name="description" content="{{tagline}}">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script src="player.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<!-- The Tab5's status bar is its last row, so this bar sits at the bottom. -->
+<header class="bar">
+<a class="bar-name" href="#main">{{name}}</a>
+<nav aria-label="Page">
+<a href="#what">What it does</a>
+<a href="#need">What you need</a>
+<a href="#install">Install</a>
+<a href="#first-steps">First steps</a>
+<a href="#under-the-hood">Under the hood</a>
+<a href="#lost">If you lose it</a>
+</nav>
+</header>
+<main id="main">
+
+<section id="hero" aria-labelledby="hero-title">
+<div class="pitch">
+<p class="prompt-line"><span class="ps1" aria-hidden="true"><b>tab5</b> &gt; </span>{{name}}</p>
+<h1 id="hero-title">A terminal that fits in a coat pocket.</h1>
+<p>{{name}} turns the M5Stack Tab5 and its keyboard into a console and SSH client. Its terminal is good enough for vim, tmux, htop and Claude Code, running on a computer you reach over Wi-Fi, if you like through a built-in WireGuard tunnel.</p>
+<p class="actions">
+<a class="key go" href="#install">Install</a>
+<!-- if repo_url --><a class="key" href="{{repo_url}}">Source</a><!-- end -->
+</p>
+<p class="small">Source only: you build it with ESP-IDF. Tested on one Tab5. Not connected with M5Stack, Espressif or Anthropic.</p>
+</div>
+
+<figure class="device">
+<div class="tablet">
+<!-- The player replaces what is in here. The picture leaves the last row
+     empty, where the Tab5 draws its status bar; the small SVG fills it in. -->
+<div id="player">
+<img src="assets/screen.png" width="1280" height="720" alt="vim with coloured source code, as the Tab5 shows it">
+<svg class="status" viewBox="0 0 1280 24" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+<rect width="1280" height="24"/>
+<text class="left" x="12" y="18">ssh me@192.168.1.20</text>
+<text class="vpn" x="1140" y="18">VPN</text>
+<text class="clock" x="1200" y="18">12:00</text>
+</svg>
+</div>
+</div>
+<!-- The real layout, from main/keymap.c. "lit" marks a pressed key. -->
+<svg id="keyboard" viewBox="-14 -14 890 272" aria-hidden="true" focusable="false">
+<g transform="translate(0 0)">
+<g class="cap mod lit" data-key="Esc"><rect x="0" width="56" height="44" rx="6"/><text x="28" y="29">Esc</text></g>
+<g class="cap" data-key="1"><rect x="62" width="56" height="44" rx="6"/><text x="90" y="29">1</text></g>
+<g class="cap" data-key="2"><rect x="124" width="56" height="44" rx="6"/><text x="152" y="29">2</text></g>
+<g class="cap" data-key="3"><rect x="186" width="56" height="44" rx="6"/><text x="214" y="29">3</text></g>
+<g class="cap" data-key="4"><rect x="248" width="56" height="44" rx="6"/><text x="276" y="29">4</text></g>
+<g class="cap" data-key="5"><rect x="310" width="56" height="44" rx="6"/><text x="338" y="29">5</text></g>
+<g class="cap" data-key="6"><rect x="372" width="56" height="44" rx="6"/><text x="400" y="29">6</text></g>
+<g class="cap" data-key="7"><rect x="434" width="56" height="44" rx="6"/><text x="462" y="29">7</text></g>
+<g class="cap" data-key="8"><rect x="496" width="56" height="44" rx="6"/><text x="524" y="29">8</text></g>
+<g class="cap" data-key="9"><rect x="558" width="56" height="44" rx="6"/><text x="586" y="29">9</text></g>
+<g class="cap" data-key="0"><rect x="620" width="56" height="44" rx="6"/><text x="648" y="29">0</text></g>
+<g class="cap" data-key="-"><rect x="682" width="56" height="44" rx="6"/><text x="710" y="29">-</text></g>
+<g class="cap" data-key="+"><rect x="744" width="56" height="44" rx="6"/><text x="772" y="29">+</text></g>
+<g class="cap mod" data-key="Del"><rect x="806" width="56" height="44" rx="6"/><text x="834" y="29">Del</text></g>
+</g>
+<g transform="translate(0 50)">
+<g class="cap" data-key="`"><rect x="0" width="56" height="44" rx="6"/><text x="28" y="29">`</text><text class="sym" x="48" y="14">~</text></g>
+<g class="cap" data-key="!"><rect x="62" width="56" height="44" rx="6"/><text x="90" y="29">!</text><text class="sym" x="110" y="14">?</text></g>
+<g class="cap" data-key="@"><rect x="124" width="56" height="44" rx="6"/><text x="152" y="29">@</text></g>
+<g class="cap" data-key="#"><rect x="186" width="56" height="44" rx="6"/><text x="214" y="29">#</text></g>
+<g class="cap" data-key="$"><rect x="248" width="56" height="44" rx="6"/><text x="276" y="29">$</text></g>
+<g class="cap" data-key="%"><rect x="310" width="56" height="44" rx="6"/><text x="338" y="29">%</text></g>
+<g class="cap" data-key="^"><rect x="372" width="56" height="44" rx="6"/><text x="400" y="29">^</text></g>
+<g class="cap" data-key="&amp;"><rect x="434" width="56" height="44" rx="6"/><text x="462" y="29">&amp;</text></g>
+<g class="cap" data-key="*"><rect x="496" width="56" height="44" rx="6"/><text x="524" y="29">*</text><text class="sym" x="544" y="14">/</text></g>
+<g class="cap" data-key="("><rect x="558" width="56" height="44" rx="6"/><text x="586" y="29">(</text><text class="sym" x="606" y="14">&lt;</text></g>
+<g class="cap" data-key=")"><rect x="620" width="56" height="44" rx="6"/><text x="648" y="29">)</text><text class="sym" x="668" y="14">&gt;</text></g>
+<g class="cap" data-key="["><rect x="682" width="56" height="44" rx="6"/><text x="710" y="29">[</text><text class="sym" x="730" y="14">{</text></g>
+<g class="cap" data-key="]"><rect x="744" width="56" height="44" rx="6"/><text x="772" y="29">]</text><text class="sym" x="792" y="14">}</text></g>
+<g class="cap" data-key="\"><rect x="806" width="56" height="44" rx="6"/><text x="834" y="29">\</text><text class="sym" x="854" y="14">|</text></g>
+</g>
+<g transform="translate(0 100)">
+<g class="cap mod" data-key="Tab"><rect x="0" width="56" height="44" rx="6"/><text x="28" y="29">Tab</text></g>
+<g class="cap lit" data-key="q"><rect x="62" width="56" height="44" rx="6"/><text x="90" y="29">q</text></g>
+<g class="cap" data-key="w"><rect x="124" width="56" height="44" rx="6"/><text x="152" y="29">w</text></g>
+<g class="cap" data-key="e"><rect x="186" width="56" height="44" rx="6"/><text x="214" y="29">e</text></g>
+<g class="cap" data-key="r"><rect x="248" width="56" height="44" rx="6"/><text x="276" y="29">r</text></g>
+<g class="cap" data-key="t"><rect x="310" width="56" height="44" rx="6"/><text x="338" y="29">t</text></g>
+<g class="cap" data-key="y"><rect x="372" width="56" height="44" rx="6"/><text x="400" y="29">y</text></g>
+<g class="cap" data-key="u"><rect x="434" width="56" height="44" rx="6"/><text x="462" y="29">u</text></g>
+<g class="cap" data-key="i"><rect x="496" width="56" height="44" rx="6"/><text x="524" y="29">i</text></g>
+<g class="cap" data-key="o"><rect x="558" width="56" height="44" rx="6"/><text x="586" y="29">o</text></g>
+<g class="cap" data-key="p"><rect x="620" width="56" height="44" rx="6"/><text x="648" y="29">p</text></g>
+<g class="cap lit" data-key=";"><rect x="682" width="56" height="44" rx="6"/><text x="710" y="29">;</text><text class="sym" x="730" y="14">:</text></g>
+<g class="cap" data-key="&#x27;"><rect x="744" width="56" height="44" rx="6"/><text x="772" y="29">'</text><text class="sym" x="792" y="14">"</text></g>
+<g class="cap mod" data-key="Bksp"><rect x="806" width="56" height="44" rx="6"/><text x="834" y="29">Bksp</text></g>
+</g>
+<g transform="translate(0 150)">
+<g class="cap mod lit" data-key="Sym"><rect x="0" width="56" height="44" rx="6"/><text x="28" y="29">Sym</text></g>
+<g class="cap mod" data-key="Aa"><rect x="62" width="56" height="44" rx="6"/><text x="90" y="29">Aa</text></g>
+<g class="cap" data-key="a"><rect x="124" width="56" height="44" rx="6"/><text x="152" y="29">a</text></g>
+<g class="cap" data-key="s"><rect x="186" width="56" height="44" rx="6"/><text x="214" y="29">s</text></g>
+<g class="cap" data-key="d"><rect x="248" width="56" height="44" rx="6"/><text x="276" y="29">d</text></g>
+<g class="cap" data-key="f"><rect x="310" width="56" height="44" rx="6"/><text x="338" y="29">f</text></g>
+<g class="cap" data-key="g"><rect x="372" width="56" height="44" rx="6"/><text x="400" y="29">g</text></g>
+<g class="cap" data-key="h"><rect x="434" width="56" height="44" rx="6"/><text x="462" y="29">h</text></g>
+<g class="cap" data-key="j"><rect x="496" width="56" height="44" rx="6"/><text x="524" y="29">j</text></g>
+<g class="cap" data-key="k"><rect x="558" width="56" height="44" rx="6"/><text x="586" y="29">k</text></g>
+<g class="cap" data-key="l"><rect x="620" width="56" height="44" rx="6"/><text x="648" y="29">l</text></g>
+<g class="cap" data-key="Up"><rect x="682" width="56" height="44" rx="6"/><text x="710" y="29">↑</text></g>
+<g class="cap" data-key="_"><rect x="744" width="56" height="44" rx="6"/><text x="772" y="29">_</text><text class="sym" x="792" y="14">=</text></g>
+<g class="cap mod lit" data-key="Enter"><rect x="806" width="56" height="44" rx="6"/><text x="834" y="29">Enter</text></g>
+</g>
+<g transform="translate(0 200)">
+<g class="cap mod" data-key="Ctrl"><rect x="0" width="56" height="44" rx="6"/><text x="28" y="29">Ctrl</text></g>
+<g class="cap mod" data-key="Alt"><rect x="62" width="56" height="44" rx="6"/><text x="90" y="29">Alt</text></g>
+<g class="cap" data-key="z"><rect x="124" width="56" height="44" rx="6"/><text x="152" y="29">z</text></g>
+<g class="cap" data-key="x"><rect x="186" width="56" height="44" rx="6"/><text x="214" y="29">x</text></g>
+<g class="cap" data-key="c"><rect x="248" width="56" height="44" rx="6"/><text x="276" y="29">c</text></g>
+<g class="cap" data-key="v"><rect x="310" width="56" height="44" rx="6"/><text x="338" y="29">v</text></g>
+<g class="cap" data-key="b"><rect x="372" width="56" height="44" rx="6"/><text x="400" y="29">b</text></g>
+<g class="cap" data-key="n"><rect x="434" width="56" height="44" rx="6"/><text x="462" y="29">n</text></g>
+<g class="cap" data-key="m"><rect x="496" width="56" height="44" rx="6"/><text x="524" y="29">m</text></g>
+<g class="cap" data-key="."><rect x="558" width="56" height="44" rx="6"/><text x="586" y="29">.</text><text class="sym" x="606" y="14">,</text></g>
+<g class="cap" data-key="Left"><rect x="620" width="56" height="44" rx="6"/><text x="648" y="29">←</text></g>
+<g class="cap" data-key="Down"><rect x="682" width="56" height="44" rx="6"/><text x="710" y="29">↓</text></g>
+<g class="cap" data-key="Right"><rect x="744" width="56" height="44" rx="6"/><text x="772" y="29">→</text></g>
+<g class="cap mod" data-key="Space"><rect x="806" width="56" height="44" rx="6"/><text x="834" y="29">Space</text></g>
+</g>
+</svg>
+<!-- Shown by the player once it runs, as is #player-words below: without it
+     these would do nothing. -->
+<div id="player-keys" role="group" aria-label="Demo" hidden>
+<button type="button" class="key" data-scene="vim" aria-pressed="true">vim</button>
+<button type="button" class="key" data-scene="tmux" aria-pressed="false">tmux</button>
+<button type="button" class="key" data-font="-1" aria-label="font - (smaller)">font -</button>
+<button type="button" class="key" data-font="1" aria-label="font + (larger)">font +</button>
+<button type="button" class="key" id="player-pause" aria-pressed="false">pause</button>
+</div>
+<figcaption>A drawing of the Tab5, with vim as the firmware shows it. The lit keys are the way out of vim.</figcaption>
+</figure>
+
+<details id="player-words" hidden>
+<summary>The demo in words</summary>
+<dl>
+<dt>vim</dt>
+<dd>
+<!-- demo: vim -->
+</dd>
+<dt>tmux</dt>
+<dd>
+<!-- demo: tmux -->
+</dd>
+</dl>
+</details>
+</section>
+
+<section id="what" aria-labelledby="what-title">
+<h2 id="what-title"><span class="ps1" aria-hidden="true"><b>tab5</b> &gt; </span>What it does</h2>
+<div class="out">
+<!-- readme: @intro-list -->
+</div>
+</section>
+
+<section id="need" aria-labelledby="need-title">
+<h2 id="need-title"><span class="ps1" aria-hidden="true"><b>tab5</b> &gt; </span>What you need, and the limits</h2>
+<div class="out">
+<!-- readme: What you need -->
+</div>
+</section>
+
+<section id="install" aria-labelledby="install-title">
+<h2 id="install-title"><span class="ps1" aria-hidden="true"><b>tab5</b> &gt; </span>Install</h2>
+<div class="out">
+<!-- readme: Install -->
+</div>
+</section>
+
+<section id="first-steps" aria-labelledby="first-steps-title">
+<h2 id="first-steps-title"><span class="ps1" aria-hidden="true"><b>tab5</b> &gt; </span>First steps</h2>
+<div class="out">
+<!-- readme: First steps -->
+</div>
+</section>
+
+<section id="under-the-hood" aria-labelledby="under-the-hood-title">
+<h2 id="under-the-hood-title"><span class="ps1" aria-hidden="true"><b>tab5</b> &gt; </span>Under the hood</h2>
+<div class="out">
+<article>
+<h3>Drawing sideways</h3>
+<p>The keyboard turns the portrait panel on its side, so every glyph is stored and drawn by column, and only the cells that changed are redrawn. <a href="repo:docs/how-it-works.md">How it works</a></p>
+</article>
+<article>
+<h3>SSH and the tunnel</h3>
+<p>The server's key is saved after you say yes, and a changed key is refused. WireGuard reaches a computer at home from any network. <a href="repo:docs/how-it-works.md">How it works</a></p>
+</article>
+<article>
+<h3>Signed updates</h3>
+<p>A new version is installed only if it is signed with your own key, and a version that doesn't work is undone by itself. <a href="repo:docs/updates.md">Updates over the network</a></p>
+</article>
+</div>
+</section>
+
+<section id="lost" aria-labelledby="lost-title">
+<h2 id="lost-title"><span class="ps1" aria-hidden="true"><b>tab5</b> &gt; </span>If you lose the Tab5</h2>
+<div class="out">
+<!-- readme: If you lose the Tab5 -->
+</div>
+</section>
+
+</main>
+<footer>
+<p>Licence: <a href="LICENSE.txt">MIT</a>, with some parts under other licences: see the <a href="THIRD_PARTY_NOTICES.txt">notices</a>.</p>
+<p>Not connected with M5Stack, Espressif or Anthropic.</p>
+<p>This page has no trackers and makes no outside requests.</p>
+<p class="prompt-line" aria-hidden="true"><span class="ps1"><b>tab5</b> &gt; </span><span class="cursor"></span></p>
+</footer>
+</body>
+</html>

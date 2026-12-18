@@ -26,3 +26,11 @@ jobs:
       - name: Update signatures and passphrase
         shell: bash
         run: apt-get update && apt-get install -y --no-install-recommends libsodium23 openssl && test/update.sh && test/vault.sh
+  site:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv run site/build.py
+      - run: python3 site/check.py
