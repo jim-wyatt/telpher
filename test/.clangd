@@ -4,4 +4,11 @@ CompileFlags:
   CompilationDatabase: None
   Compiler: gcc
   Remove: [-march=*, -mabi=*]
-  Add: [-I../main, -I../components/libvterm/include]
+  Add:
+    - -I../main
+    - -I../components/libvterm/include
+    # libsodium, for update_test.c (downloaded by the first build)
+    - -I../managed_components/esphome__libsodium/port_include
+    - -I../managed_components/esphome__libsodium/port_include/sodium
+    - -I../managed_components/esphome__libsodium/libsodium/src/libsodium/include
+    - -I../managed_components/esphome__libsodium/libsodium/src/libsodium/include/sodium
