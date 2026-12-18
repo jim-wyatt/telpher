@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["markdown-it-py==4.0.0"]
+# dependencies = ["markdown-it-py==4.4.0"]
 # ///
 """Builds the site into _site/: site/index.html with parts of README.md put in.
 
