@@ -10,12 +10,13 @@ Wi-Fi link to the ESP32-C6.
 
 | File | Job |
 |---|---|
-| `main/term.c` | the terminal: libvterm, 1000 lines of history, key encoding |
+| `main/term.c` | the terminal: libvterm, 1000 lines of history, key encoding, the "needs you" mark (OSC 9 / 777) |
 | `main/render.c` | one character cell → frame-buffer pixels |
 | `main/keymap.c` | key positions → characters and special keys |
 | `main/screen.c` | panel, 60 Hz drawing task, status bar |
 | `main/statusbar.c` | what goes where in the bottom row, and what is dropped or shortened when it is full (tested on the PC) |
 | `main/keyboard.c` | the I2C keyboard (can be plugged in at any time) and typing over USB |
+| `main/touch.c`, `main/gesture.c` | the touch panel: drag to scroll the history, tap to go back; what a touch means (tested on the PC) |
 | `main/shell.c`, `main/ping.c` | line editor, history, commands |
 | `main/ssh.c` | the SSH client |
 | `main/vpn.c` | the WireGuard tunnel |
@@ -80,6 +81,7 @@ Words you will meet, and where the code explains them:
 |---|---|
 | Tab5 Keyboard | STM32F030 on its own I2C bus: SDA GPIO0, SCL GPIO1, address 0x6D; interrupt GPIO50 (low = events waiting) |
 | Display | 720 × 1280 MIPI-DSI panel used in landscape; frame buffer in PSRAM |
+| Touch | on the internal I2C bus: ST7123 or ST712x (address 0x55) on newer boards, GT911 (0x14) on the first; polled through the BSP's `bsp_touch_new()` and `esp_lcd_touch` |
 | ESP32-C6 | Wi-Fi over SDIO (ESP-Hosted) |
 | INA226, RX8130CE | battery level (`components/ina226`); clock (`components/rx8130`) |
 
@@ -103,6 +105,23 @@ PSRAM, where the display hardware reads them.
 Writing to flash, as an update does, stops all code that runs from flash for a
 moment. The display's interrupt must go on regardless, or the panel flashes
 cyan: `CONFIG_LCD_DSI_ISR_CACHE_SAFE`.
+
+## Touch
+
+`touch.c` reads the panel 50 times a second while a finger is on it and 20 times when not, in a
+task of its own (3 KB of stack), so a slow or stuck touch controller holds up nothing else.
+`gesture.c` turns the readings into whole lines: the panel's portrait coordinates go through
+the same mapping as `render.c` (also flipped), and every character height the finger travels is
+one line. Touch never sends anything to a session and is not counted by `keys_idle_ms()`, so it
+can't keep the Tab5 from locking itself.
+
+## "Needs you": OSC 9 and OSC 777
+
+Other terminals turn `ESC ] 9 ; text ESC \` (and OSC 777) into a desktop notification. `term.c`
+takes them as a signal only: libvterm hands the text over in pieces, and the handler looks at
+nothing but the number and whether the sequence has ended. The text is never stored, shown or
+answered. A request puts the mark on at most once a second (a flood from a server changes
+nothing more), and any key that goes to the session, or its end (`term_reset()`), takes it off.
 
 ## SSH
 

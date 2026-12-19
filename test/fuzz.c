@@ -130,7 +130,7 @@ static int control_string(char *b) // DCS, OSC, APC, PM and SOS: short or long, 
 {
     static const char *START[] = {"\x1bP", "\x1bP$q", "\x1bP$qm", "\x1bP$q q", "\x1bP$qr", "\x1bP+q", "\x1b]", "\x1b]0;", "\x1b]2;",
                                   "\x1b]8;;", "\x1b]8;id=1;", "\x1b]52;c;", "\x1b]52;", "\x1b]52;c;?", "\x1b]4;1;", "\x1b]10;?",
-                                  "\x1b_", "\x1b^", "\x1bX"};
+                                  "\x1b]9;", "\x1b]777;notify;", "\x1b_", "\x1b^", "\x1bX"};
     static const char *END[] = {"\x07", "\x1b\\", "\x9c", "\xc2\x9c", "\x18", "\x1a", "\x1b", ""}; // BEL, ST, C1 ST, CAN, SUB, ESC, none
     int n = sprintf(b, "%s", START[rnd(sizeof(START) / sizeof(*START))]);
     for (int k = rnd(6) ? rnd(60) : rnd(9000); k; k--) {

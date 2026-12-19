@@ -10,7 +10,8 @@
 #include <stdbool.h>
 
 // Roles, not colours: screen.c picks the actual colour for each.
-typedef enum { SC_LABEL, SC_MODS, SC_CLOCK, SC_TEXT, SC_DIM, SC_WIFI, SC_OK, SC_WARN, SC_BAD } status_color_t;
+// SC_CALL is the one with a background of its own: the "needs you" mark.
+typedef enum { SC_LABEL, SC_MODS, SC_CLOCK, SC_TEXT, SC_DIM, SC_WIFI, SC_OK, SC_WARN, SC_BAD, SC_CALL } status_color_t;
 
 // Everything the bottom row may show. screen.c fills it in about 60 times a second.
 typedef struct {
@@ -26,6 +27,7 @@ typedef struct {
     bool charging;
     int vpn;                // 0 none, 1 down, 2 up, 3 failed
     bool locked, trial;     // keys wait for the passphrase; a new version is on trial
+    bool wanted;            // a program on the server asked for you (term_attention() in term.h)
 } status_in_t;
 
 // One piece of text to draw at a column of the bottom row.
@@ -35,6 +37,8 @@ typedef struct {
     char text[112];         // UTF-8, from outside: draw it with a decoder that copes
 } status_piece_t;
 
+// The "needs you" mark, as status_layout() gives it (SC_CALL). Also on the lock screen.
+#define STATUS_WANTED " ✻ "
 #define STATUS_MAX_PIECES 14
 // Lay out the bottom row for a screen cols characters wide: fills out[] (room
 // for STATUS_MAX_PIECES) and returns the number of pieces. Pieces never overlap
