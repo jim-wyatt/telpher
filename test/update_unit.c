@@ -294,7 +294,12 @@ ssh_result_t ssh_fetch(const ssh_target_t *t, const char *command,
 }
 
 /* ---- Restarts ---------------------------------------------------------------- */
-static jmp_buf *s_jump;     // where a restart of the Tab5 goes: the test that caused it
+// Where a restart of the Tab5 goes: the innermost step of the test that caused it.
+// A stack of static places, not pointers to local ones: each step pushes one and
+// pops it on every way out.
+static jmp_buf s_jumps[8];
+static int s_depth;
+#define RESTARTED() longjmp(s_jumps[s_depth - 1], 1)
 static char s_events[1024]; // the OTA calls and restarts, in order: "begin write end ..."
 static int s_restarts, s_backs;
 
@@ -310,7 +315,7 @@ static void on_restart(void)
 {
     event("restart");
     s_restarts++;
-    longjmp(*s_jump, 1);
+    RESTARTED();
 }
 
 /* ---- The OTA slots ---------------------------------------------------------------- */
@@ -437,7 +442,7 @@ esp_err_t esp_ota_mark_app_invalid_rollback_and_reboot(void)
     event("back");
     s_backs++;
     if (s_back_err) return s_back_err;
-    longjmp(*s_jump, 1); // the bootloader starts the version before
+    RESTARTED(); // the bootloader starts the version before
 }
 bool esp_ota_check_rollback_is_possible(void)
 {
@@ -459,28 +464,24 @@ static bool update(const char *args)
     snprintf(line, sizeof(line), "update %s", args);
     for (char *p = strtok(line, " "); p && argc < 8; p = strtok(NULL, " "))
         argv[argc++] = p;
-    jmp_buf here, *before = s_jump;
-    s_jump = &here;
-    if (setjmp(here) == 0) {
+    if (setjmp(s_jumps[s_depth++]) == 0) {
         cmd_update(argc, argv);
-        s_jump = before;
+        s_depth--;
         return false;
     }
-    s_jump = before;
+    s_depth--;
     return true;
 }
 
 // The shell, free between commands, calls update_trial_check(). True: restarted.
 static bool trial_check(void)
 {
-    jmp_buf here, *before = s_jump;
-    s_jump = &here;
-    if (setjmp(here) == 0) {
+    if (setjmp(s_jumps[s_depth++]) == 0) {
         update_trial_check();
-        s_jump = before;
+        s_depth--;
         return false;
     }
-    s_jump = before;
+    s_depth--;
     return true;
 }
 
@@ -506,12 +507,10 @@ static void on_task_end(void)
 
 static int run_task(int seconds)
 {
-    jmp_buf back, *before = s_jump;
     volatile int end = TASK_WENT_BACK;
     if (!stub_task_fn) return 0;
-    s_jump = &back;
     s_task_until_us = stub_now_us + seconds * 1000000LL;
-    if (setjmp(back) == 0) {
+    if (setjmp(s_jumps[s_depth++]) == 0) {
         s_in_task = true;
         switch (setjmp(s_task_jump)) {
         case 0:          stub_task_fn(NULL); break; // returns only by a jump
@@ -520,7 +519,7 @@ static int run_task(int seconds)
         }
     }
     s_in_task = false;
-    s_jump = before;
+    s_depth--;
     return end;
 }
 
@@ -1361,7 +1360,7 @@ static void t_tunnel_down(void)
 static int s_hang_s;
 static void hang(void)
 {
-    if (run_task(s_hang_s) == TASK_WENT_BACK) longjmp(*s_jump, 1); // the Tab5 restarts
+    if (run_task(s_hang_s) == TASK_WENT_BACK) RESTARTED(); // the Tab5 restarts
 }
 static void t_check_hangs(void)
 {
