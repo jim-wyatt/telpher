@@ -203,13 +203,16 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      # clang-format 18 is the version of Ubuntu 24.04 (apt: clang-format-18).
-      # Use the same major version on your computer, or the lines it wants to
-      # change may differ from CI's.
-      - name: Install clang-format 18
+      # clang-format 18.1.8 from its wheel, pinned by hash: the version the
+      # pre-commit hook uses. Ubuntu's 18.1.3 lays out some macros differently.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - name: Install clang-format 18.1.8
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang-format-18
+          uv venv "$RUNNER_TEMP/cf"
+          VIRTUAL_ENV="$RUNNER_TEMP/cf" uv pip install --require-hashes -r tools/format-requirements.txt
+          echo "$RUNNER_TEMP/cf/bin" >> "$GITHUB_PATH"
       # Only the lines this pull request changed (.clang-format says nobody
       # reformats a whole file). libvterm is Neovim's, managed_components is downloaded.
       - name: Changed lines follow .clang-format
@@ -219,12 +222,12 @@ jobs:
           mapfile -t files < <(git diff --name-only --diff-filter=ACMR "$BASE" -- '*.c' '*.h' \
             ':!components/libvterm' ':!managed_components')
           if [ "${#files[@]}" -eq 0 ]; then echo "no C files changed"; exit 0; fi
-          out=$(git clang-format-18 --binary clang-format-18 --diff "$BASE" -- "${files[@]}") || true
+          out=$(git-clang-format --binary clang-format --diff "$BASE" -- "${files[@]}") || true
           case "$out" in
             "no modified files to format" | "clang-format did not modify any files") echo "$out"; exit 0 ;;
           esac
           echo "$out"
-          echo "::error::These changed lines are not formatted as .clang-format says. Fix them by hand or with: git clang-format-18 origin/main"
+          echo "::error::These changed lines are not formatted as .clang-format says. Fix them by hand or with: uvx --from clang-format==18.1.8 git-clang-format origin/main"
           exit 1
   # Every commit of a pull request needs a Signed-off-by line of its author
   # (CONTRIBUTING.md). Also not behind `ok` (decisions.md: one required check).

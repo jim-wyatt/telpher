@@ -74,7 +74,8 @@ uvx pre-commit run --all-files  # everything, without committing
 
 CI runs the same kinds of checks, so a pull request that skipped the hooks is
 caught there, only later. CI's `format` job runs clang-format 18 on all the lines
-your pull request changes; the hook brings the same version along, so the two agree.
+your pull request changes; the hook brings the same version along (18.1.8, pinned in
+`tools/format-requirements.txt` for CI), so the two agree.
 `git clang-format --staged` fixes the staged lines for you.
 
 ## Style
