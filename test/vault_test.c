@@ -131,6 +131,11 @@ int main(int argc, char **argv)
     }
     fresh();
     check("no passphrase: as before", vault_state() == VAULT_OFF && both() && flash_has(PEM));
+    // One that can't be read is not "none": the caller would make a new key in its place.
+    check("no passphrase: too long for the caller is damaged, not missing",
+          secret_get("ssh", "key", s_out, 20) == SECRET_BAD && !s_out[0] && flash_has(PEM));
+    check("no passphrase: a missing one is none",
+          secret_get("ssh", "nothing", s_out, sizeof(s_out)) == SECRET_NONE);
     check("too short: refused, nothing changes", !vault_protect("1234567") && vault_state() == VAULT_OFF && both());
     check("set it", vault_protect(PASS) && vault_state() == VAULT_OPEN && both());
     check("no readable key is left", !flash_has(PEM) && !flash_has(WG) && !flash_has("OPENSSH"));
@@ -144,6 +149,13 @@ int main(int argc, char **argv)
     check("a new secret is encrypted too", secret_set("vpn", "priv", "new-secret") && is("vpn", "priv", "new-secret") && !flash_has("new-secret"));
     check("too long for the caller: damaged, not cut off", secret_get("ssh", "key", s_out, 20) == SECRET_BAD && !s_out[0]);
     check("erase one", secret_set("vpn", "priv", NULL) && secret_get("vpn", "priv", s_out, sizeof(s_out)) == SECRET_NONE);
+    {
+        // The encrypted copy too large to read (flash trouble looks the same): damaged.
+        const int i = slot("vault", "ssh.key");
+        if (i >= 0) memset(s_flash[i].value, 'A', sizeof(s_flash[i].value) - 1);
+        check("an encrypted one that can't be read is damaged, not missing",
+              i >= 0 && secret_get("ssh", "key", s_out, sizeof(s_out)) == SECRET_BAD);
+    }
 
     fresh();
     vault_protect(PASS);
