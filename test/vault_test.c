@@ -93,6 +93,22 @@ static char s_out[SECRET_MAX + 1];
 static bool is(const char *ns, const char *key, const char *want) { return secret_get(ns, key, s_out, sizeof(s_out)) == SECRET_OK && !strcmp(s_out, want); }
 static bool both(void) { return is("ssh", "key", PEM) && is("vpn", "priv", WG); }
 static void fresh(void) { memset(s_flash, 0, sizeof(s_flash)); restart(); secret_set("ssh", "key", PEM); secret_set("vpn", "priv", WG); }
+// A stored lock made of these bytes, in flash slot `i`
+static void store_lock(int i, const uint8_t *bytes, size_t n)
+{
+    sodium_bin2base64(s_flash[i].value, sizeof(s_flash[i].value), bytes, n,
+                      sodium_base64_VARIANT_ORIGINAL);
+}
+// A damaged lock: still locked, no key read, and none stored in plain text
+static bool refused_as_damaged(void)
+{
+    return vault_state() == VAULT_LOCKED && vault_damaged() &&
+           secret_get("ssh", "key", s_out, sizeof(s_out)) == SECRET_BAD &&
+           !secret_set("ssh", "key", "plain-text");
+}
+#define VERSION offsetof(lock_t, version)
+#define PASSES  offsetof(lock_t, passes)
+#define MEM_MB  offsetof(lock_t, mem_mb)
 
 // Whatever the moment of the power cut: after a restart both keys are there,
 // and what the passphrase should have protected isn't readable.
@@ -233,14 +249,43 @@ int main(int argc, char **argv)
     size_t raw_n = 0;
     sodium_base642bin(raw, sizeof(raw), good_lock, strlen(good_lock), NULL, &raw_n, NULL, sodium_base64_VARIANT_ORIGINAL);
     ok = raw_n == sizeof(lock_t);
-    for (int field = 0; field < 3; field++) { // version, passes, memory: from another version of the app
+    // Version, passes and memory: each limit from both sides. Inside them the
+    // lock is readable (and won't open, as these fields are sealed in too);
+    // outside, from another version of the app or damaged, it is damaged.
+    static const struct {
+        size_t at;
+        uint8_t value;
+        bool damaged;
+    } fields[] = {
+        {VERSION, 0, true}, {VERSION, 2, true},  {VERSION, 9, true},  {PASSES, 0, true},
+        {PASSES, 1, false}, {PASSES, 10, false}, {PASSES, 11, true},  {PASSES, 99, true},
+        {MEM_MB, 0, true},  {MEM_MB, 1, false},  {MEM_MB, 16, false}, {MEM_MB, 17, true},
+        {MEM_MB, 64, true},
+    };
+    bool limits = ok;
+    for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
         uint8_t cut[sizeof(lock_t)];
         memcpy(cut, raw, sizeof(cut));
-        cut[field == 0 ? 0 : field == 1 ? 1 : 2] = field == 0 ? 9 : field == 1 ? 99 : 64;
-        sodium_bin2base64(s_flash[lk].value, sizeof(s_flash[lk].value), cut, sizeof(cut), sodium_base64_VARIANT_ORIGINAL);
-        ok = ok && vault_state() == VAULT_LOCKED && vault_damaged() && secret_get("ssh", "key", s_out, sizeof(s_out)) == SECRET_BAD && !secret_set("ssh", "key", "plain-text");
+        cut[fields[i].at] = fields[i].value;
+        store_lock(lk, cut, sizeof(cut));
+        if (fields[i].damaged)
+            ok = ok && refused_as_damaged();
+        else
+            limits = limits && vault_state() == VAULT_LOCKED && !vault_damaged() &&
+                     secret_get("ssh", "key", s_out, sizeof(s_out)) == SECRET_LOCKED;
     }
     check("a lock from another version: the same", ok && !flash_has("plain-text"));
+    check("passes 1 to 10 and 1 to 16 MB are a lock that can be read", limits);
+    // One byte short, one byte over, and text that is no base64 at all
+    uint8_t longer[sizeof(lock_t) + 1] = {0};
+    memcpy(longer, raw, sizeof(raw));
+    store_lock(lk, raw, sizeof(raw) - 1);
+    ok = refused_as_damaged();
+    store_lock(lk, longer, sizeof(longer));
+    ok = ok && refused_as_damaged();
+    strcpy(s_flash[lk].value, "not base64!");
+    ok = ok && refused_as_damaged();
+    check("a lock of the wrong length, or no base64: damaged", ok && !flash_has("plain-text"));
     strcpy(s_flash[lk].value, good_lock);
     check("the intact lock is not damaged", !vault_damaged() && vault_unlock(PASS) && both());
     strcpy(s_flash[lk].value, odd);
