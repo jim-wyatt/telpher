@@ -871,18 +871,18 @@ static void t_each(void)
     setting_each("hosts", collect);
     CHECK(!strcmp(s_each, "nas=admin@nas.local:2222|odd=\xc3\xa9|\xff\n\x01|pc=me@pc.local:22|"));
     CHECK(s_each_calls == 3 && s_live_iterators == 0);
-    // Up to 109 characters; a longer value is left out, not cut.
-    char v[120];
-    memset(v, 'a', 109);
-    v[109] = '\0';
+    // Up to 159 characters (a pin of a host name of 64); a longer value is left out, not cut.
+    char v[170];
+    memset(v, 'a', 159);
+    v[159] = '\0';
     CHECK(setting_set("long", "fits", v));
-    memset(v, 'b', 110);
-    v[110] = '\0';
+    memset(v, 'b', 160);
+    v[160] = '\0';
     CHECK(setting_set("long", "too-long", v));
     s_each[0] = '\0';
     s_each_calls = 0;
     setting_each("long", collect);
-    CHECK(s_each_calls == 1 && !strncmp(s_each, "fits=aaaa", 9) && strlen(s_each) == 5 + 109 + 1);
+    CHECK(s_each_calls == 1 && !strncmp(s_each, "fits=aaaa", 9) && strlen(s_each) == 5 + 159 + 1);
     CHECK(!strchr(s_each, 'b'));
     CHECK(s_live_iterators == 0 && open_handles() == 0);
 }
@@ -1035,12 +1035,23 @@ static void t_battery(void)
     ina.volts = 7.2f;
     ina.amps = -0.5f; // the current reads negative while charging
     battery_t b = board_battery();
-    CHECK(b.valid && b.usb && b.charging && b.percent == 50);
+    CHECK(b.valid && b.usb && b.charging &&
+          b.percent == 7); // 7.2 V is the charger's push: about 7.1 V in the cells
     ina.amps = 0.3f;
     b = board_battery();
     CHECK(b.valid && b.usb && !b.charging);
-    ina.amps = -0.01f; // too little to call it charging
+    ina.amps = -0.02f; // too little to call it charging, from off
     CHECK(!board_battery().charging);
+    ina.amps = -0.5f;
+    CHECK(board_battery().charging);
+    ina.amps = -0.02f; // once on, a taper keeps it on
+    CHECK(board_battery().charging);
+    ina.amps = -0.005f;
+    CHECK(!board_battery().charging);
+    ina.volts = 8.35f; // full: the charger has all but stopped
+    ina.amps = -0.03f;
+    CHECK(board_battery().percent == 100);
+    ina.volts = 7.2f;
     ex.usb = false;
     ina.amps = -0.5f;
     b = board_battery();

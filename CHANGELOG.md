@@ -15,13 +15,22 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   for a minute, once. It comes again only after the battery was charged above 10%.
 - Four libFuzzer targets (`test/fuzz.sh`): the vault, the tunnel's settings, and known and pinned server keys,
   as read back from flash, which whoever holds the Tab5 can change; and the clock chip's time.
+- `info` shows the power as a USB power meter does: `7.42 V, 0.52 A in, 3.9 W, 80 %, charging` (`in` while the
+  battery charges, `out` while it gives; `full, on USB` when the charger is done).
 - `info` shows how much of the settings memory is in use (`settings  412 of 630 entries used`), and says
   when it is nearly full: then nothing new can be saved ([what to do](docs/troubleshooting.md#settings-memory-full)).
 
 ### Changed
 
+- The battery percent follows the cells' resting voltage, corrected for the current (a guessed 0.15 ohm inside the
+  pack), instead of a straight line from 6.0 to 8.4 V. On a charger it no longer reads high and stalls: once the
+  charge current has tapered under 50 mA near the top, it says 100%. The `+` comes on at 30 mA into the battery and
+  goes off under 10 mA, so a trickle no longer makes it flicker.
 - The lock screen dims the backlight to a tenth of your brightness (5% at the least). A key lights it for
   10 seconds; unlocking brings your brightness back. Your brightness setting is not changed by this.
+- `host known` lists every server key the Tab5 has saved, known and pinned: the server's address and
+  port, the fingerprint, and `pinned` for a pin. What it reads back from flash is shown without its
+  control characters.
 - `update back` warns when the Tab5 has a WireGuard preshared key and the version before knows none (versions
   before 20261219.154216, 0.2.0 among them): that version starts the tunnel without it, the hub refuses it, and with
   the update server behind the tunnel it can't fetch an update either. `vpn` and the docs say it too.
@@ -97,12 +106,11 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   question in the text, just as a long output ends: the rest of the output is shown and the session ends normally.
 - An SSH session shows the server's error output (stderr) when the server sends it apart from the rest. Unread,
   it kept the session open after the server had ended it.
-
-### Security
-
 - The SSH client offers a fixed list of ciphers (ChaCha20-Poly1305, AES-GCM, AES-CTR) and MACs (HMAC with
   SHA-2) instead of libssh's defaults, so a newer libssh can't widen it; aes192-ctr is no longer offered.
   If libssh refuses one of the lists, the login stops instead of going on with its defaults.
+- `host` shows saved hosts and pins without their control characters: escape codes put into the
+  flash no longer reach the screen.
 
 ## [0.2.0] - 2026-12-19
 

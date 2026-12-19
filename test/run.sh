@@ -14,8 +14,9 @@
 # ping.c, wifi_ui.c, board.c and screen.c, which call ESP-IDF, build with the stand-ins in test/stubs; the
 # test/*_unit.c and shell_test.c fake the rest of the app (net_unit.c also the Wi-Fi chip and
 # the networks around it, keyboard_unit.c the keyboard and the USB cable, board_unit.c the settings
-# store in flash, screen_unit.c the panel). The fuzz build adds
-# -fsanitize=address,undefined (AddressSanitizer, UBSan): the program then stops
+# store in flash, screen_unit.c the panel). seams_test.c is the other way round: the real keyboard.c,
+# shell.c, ssh.c and term.c together, run as tasks by a small scheduler, for bugs where they meet.
+# The fuzz build adds -fsanitize=address,undefined (AddressSanitizer, UBSan): the program then stops
 # at the first bad memory access or undefined behaviour, which on the board
 # could go unnoticed. Four fuzz runs, with seeds SEED to SEED+3, use the CPU's cores.
 set -euo pipefail
@@ -44,7 +45,7 @@ elif [[ "${1:-}" == cast ]]; then
 else
     "$b/host_test" unit
     gcc -funsigned-char -O1 -g -Wall -Wno-unused-parameter -fsanitize=address,undefined -fno-sanitize-recover=all -I"$here/stubs" -I"$l/main" \
-        "$here/shell_test.c" "$here/stubs/stubs.c" "$l"/main/{shell,clock_rule}.c -o "$b/shell_test"
+        "$here/shell_test.c" "$here/stubs/stubs.c" "$l"/main/{shell,clock_rule}.c -lm -o "$b/shell_test"
     "$b/shell_test"
     gcc -funsigned-char -O1 -g -Wall -Wno-unused-parameter -fsanitize=address,undefined -fno-sanitize-recover=all -I"$here/stubs" -I"$l/main" \
         "$here/net_unit.c" "$here/stubs/stubs.c" "$l"/main/{net,clock_rule}.c -o "$b/net_unit"
@@ -56,8 +57,10 @@ else
     "$b/touch_unit"
     "${unit[@]}" "$here/ping_unit.c" "$here/stubs/stubs.c" "$l/main/ping.c" -o "$b/ping_unit"
     "$b/ping_unit"
+    "${unit[@]}" "$here/battery_unit.c" "$l/main/battery_rule.c" -lm -o "$b/battery_unit"
+    "$b/battery_unit"
     "${unit[@]}" -I"$l/components/ina226/include" -I"$l/components/rx8130/include" "$here/board_unit.c" "$here/stubs/stubs.c" \
-        "$l/main/board.c" -lm -o "$b/board_unit"
+        "$l"/main/{board,battery_rule}.c -lm -o "$b/board_unit"
     "$b/board_unit"
     # FONT_DIR: the test builds the fonts in as the firmware does. --wrap=time: the status
     # bar's clock is the test's.
@@ -72,4 +75,11 @@ else
     "${unit[@]}" -I"$l/components/libvterm/include" "$here/wifi_unit.c" "$l"/main/{wifi_ui,statusbar,term,render}.c "$b"/vterm/*.o \
         -lpthread -lm -o "$b/wifi_unit"
     "$b/wifi_unit"
+    # The scheduler sits under the stubs' queues and delays (--wrap), and gives ssh.c the
+    # stubs' clock; term_write is wrapped to keep what the console showed.
+    "${unit[@]}" -I"$l/components/libvterm/include" "$here/seams_test.c" "$here/stubs/stubs.c" \
+        "$l"/main/{keyboard,keymap,usbkeys,shell,clock_rule,ssh,term}.c "$b"/vterm/*.o -lpthread -lm \
+        -Wl,--wrap=xQueueSend,--wrap=xQueueReceive,--wrap=vTaskDelay,--wrap=xTaskCreate,--wrap=clock_gettime,--wrap=term_write \
+        -o "$b/seams_test"
+    "$b/seams_test"
 fi

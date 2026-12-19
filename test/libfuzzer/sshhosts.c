@@ -77,6 +77,15 @@ bool setting_set(const char *ns, const char *key, const char *value)
     snprintf(s_set[i].value, sizeof(s_set[i].value), "%s", value);
     return true;
 }
+// As board.c: every value of NS that fits in 160 bytes, the longer ones skipped.
+void setting_each(const char *ns, void (*fn)(const char *key, const char *value))
+{
+    char value[160];
+    for (int i = 0; i < SLOTS; i++)
+        if (s_set[i].ns[0] && !strcmp(s_set[i].ns, ns) &&
+            setting_get(ns, s_set[i].key, value, sizeof(value)))
+            fn(s_set[i].key, value);
+}
 
 /* ---- The rest of the app, as far as these paths need it ------------------------- */
 static bool s_yes, s_asked;
@@ -296,6 +305,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     }
     if (ssh_pinned(t.host, t.port) != pinned_for_me(value_of("sshpins", slot), mine, pin_t, pin_fp))
         __builtin_trap();
+    // `host known` shows whatever is left, of any form, without reading past it.
+    ssh_list_known();
 out:
     free(host), free(known), free(pin), free(pin_type), free(pin_key);
     return 0;

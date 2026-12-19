@@ -76,7 +76,7 @@ full, ⇪ ⇧ ⌃ ⌥ stand for the first four), or how far you have scrolled ba
 - `trial`: a new version has not yet proved itself; see [updates.md](updates.md#what-keeps-it-safe).
 - `VPN`: green when the WireGuard tunnel is up, red when it doesn't answer, grey otherwise.
 - the Wi-Fi name and signal bars,
-- the battery (`+` while charging, red below 15%). When it reaches 10% without a charger, `battery low` on red
+- the battery (`+` while charging, red below 15%; the percent is an estimate from the voltage and the current, and shows 100% when the charger is done). When it reaches 10% without a charger, `battery low` on red
   stands next to it for a minute, once; it comes again only after the battery was charged above 10%.
   A charger ends it at once,
 - the time and its zone: `--:--` until the network has told the time, and `UTC` until you set a zone with `tz`.
@@ -101,7 +101,8 @@ signal bars in the status bar. If it fails the screen says why: "not found (too 
 "wrong password?", or "its security type isn't supported (WPA2 or WPA3 with a password, or open)".
 The Tab5 has a 2.4 GHz radio only: a network that is 5 GHz only never shows up.
 
-`info` shows the state of everything: the Wi-Fi name, address and signal, battery, version.
+`info` shows the state of everything: the Wi-Fi name, address and signal, battery, version. The power row gives volts, amps and watts
+the way a USB power meter does (`0.52 A in`: into the battery, `out`: out of it), so you can compare the two.
 
 ## 2. The clock
 
@@ -204,6 +205,19 @@ Code that the server restarts. Then a key at the "Connecting" line takes you to 
 `forget-host pc.local` makes the Tab5 forget a server's saved key, for when you reinstalled the server. It also
 takes a saved name: `forget-host pc`.
 
+`host known` lists every server key the Tab5 has saved, from the question at the first connection and from
+`host pin`: one line each, with the server's address and port, the key's fingerprint, and `pinned` for a pin.
+
+```text
+tab5 > host known
+Server keys this Tab5 knows:
+  pc.local:22               SHA256:...
+  nas.example.com:2222      SHA256:...  pinned
+```
+
+A key saved by an older version of Telpher shows `(saved before names were kept)` instead of the address; it gets the
+address at its server's next connection.
+
 ### Pin a server's key
 
 For a server you rely on, you can give the Tab5 its key in advance instead of answering the question at the
@@ -223,8 +237,8 @@ Pinned: pc.local port 22 must show ssh-ed25519 SHA256:...
 Instead of the `AAAA...` part you can also give the fingerprint, `SHA256:...`
 (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` prints it). From then on the Tab5 accepts only that key from
 that server, never asks, and refuses with `NOT THE PINNED KEY - not connecting.` otherwise. It also asks the server
-for that type of key only, so the server can't offer another of its keys instead. `host` lists the pins;
-`forget-host` leaves them alone; `host unpin pc` removes one.
+for that type of key only, so the server can't offer another of its keys instead. `host` and `host known` list
+the pins; `forget-host` leaves them alone; `host unpin pc` removes one.
 
 ## 4. WireGuard
 
@@ -360,6 +374,7 @@ so somebody who finds it with the console open (Ctrl+C at the passphrase questio
 If you press Ctrl+C there, you see `Nothing has changed.`, except for `host pin`, `host unpin`, `key`, `key new`
 and `vpn`: they say `The keys stay locked.` and that `passphrase` asks again. `passphrase set`, `passphrase off` and
 `usb keys on` ask for the passphrase you have now, also when unlocked.
+`host` and `host known` only show what is saved, and don't ask.
 
 `passphrase` says `What is stored about the passphrase is damaged` if the saved lock can't be read. The keys can't be
 opened then, and nothing is stored without a lock in the meantime; `passphrase forget` starts over with new keys.

@@ -168,6 +168,27 @@ for m in hmac-sha1 hmac-sha1-etm@openssh.com umac-128-etm@openssh.com hmac-md5; 
     server "$b/host1" $'Ciphers aes128-ctr\nMACs '"$m"; o=$(run "" "" "echo mac-ok")
     check "server with only $m: refused" "no match for method mac" "$o"; never "|mac-ok" "$o"
 done
+# host known: one line per known key and pin. What is in flash could have been changed by
+# whoever had the Tab5: escape codes, a name too long, no space at all are shown harmlessly.
+mkdir "$b/none"; o=$(SETTINGS="$b/none" "$b/ta" known 2>&1); check "host known: nothing saved yet" "|  none yet" "$o"
+"$b/t" pin 127.0.0.1 "${PORT:-2299}" ssh-ed25519 "$fp" >/dev/null
+o=$("$b/ta" known 2>&1)
+check "host known: a known key, with its host:port" "|  $me  *${saved%% *}$" "$o"
+check "  a pin, marked" "|  $me  *$fp  pinned$" "$o"
+x300=$(printf 'x%.0s' {1..300})
+printf '\033[2J\033]0;owned\007SHA256:evil \033[31m%s' "$x300" > "$b/set/sshhosts.hostile1"
+printf 'SHA256:nospace\033[2J' > "$b/set/sshhosts.hostile2"
+printf 'ssh-ed25519\033[2J' > "$b/set/sshpins.hostile3"
+printf 'ssh-ed25519 SHA256:old' > "$b/set/sshpins.old"
+o=$("$b/ta" known 2>&1)
+check "  escape codes in a name are shown, not done" "|  ?\[31mxxxx" "$o"
+check "  and in a fingerprint" "?\[2J?]0;owned?SHA256:evil$" "$o"
+check "  a value without a space" "|  (saved before names were kept)  SHA256:nospace?\[2J$" "$o"
+check "  a pin without one" "|  (saved before names were kept)  ssh-ed25519?\[2J  pinned$" "$o"
+check "  a pin saved before names were kept" "|  (saved before names were kept)  SHA256:old  pinned$" "$o"
+check "  the screen was not cleared" "|Server keys this Tab5 knows:" "$o"; check "  the others are still there" "|  $me  *$fp  pinned$" "$o"
+for e in $'\e[2J' $'\e]0;' $'\e[31m' $'\a' "${x300:0:200}"; do never "$e" "$o"; done
+rm "$b"/set/sshhosts.hostile* "$b"/set/sshpins.hostile3 "$b/set/sshpins.old"; "$b/t" unpin 127.0.0.1 "${PORT:-2299}"
 kill "$(cat "$b/pid")"; sleep 0.3
 o=$(run "" "" "echo hi");                         check "no server: says so, worth retrying" "result 4" "$o"
 python3 -c 'import socket, sys

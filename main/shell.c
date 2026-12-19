@@ -17,6 +17,7 @@
  * Each command is a cmd_... function, listed in COMMANDS near the end.
  * In docs/how-it-works.md this is "line editor, history, commands".
  */
+#include <math.h>
 #include <ctype.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -742,12 +743,26 @@ static void cmd_auto(int argc, char **argv)
 }
 
 // setting_each() callbacks for `host`. A pin is stored as "type fingerprint
-// host:port" (see ssh.c).
-static void print_host(const char *name, const char *value) { con_printf("  " C_HI "%-16s" C_0 "%s\n", name, value); }
+// host:port" (see ssh.c). Whoever had the Tab5 could have changed the flash:
+// control characters in what is read back become '?', as in ssh.c's harmless().
+static char *harmless(char *s)
+{
+    for (char *c = s; *c; c++)
+        if ((unsigned char)*c < 0x20 || *c == 0x7f) *c = '?';
+    return s;
+}
+static void print_host(const char *name, const char *value)
+{
+    char n[16], v[160];
+    snprintf(n, sizeof(n), "%s", name);
+    snprintf(v, sizeof(v), "%s", value);
+    con_printf("  " C_HI "%-16s" C_0 "%s\n", harmless(n), harmless(v));
+}
 static void print_pin(const char *slot, const char *value)
 {
     char type[32], fp[64], where[100];
-    if (sscanf(value, "%31s %63s %99s", type, fp, where) == 3) con_printf("  %s  %s %s\n", where, type, fp);
+    if (sscanf(value, "%31s %63s %99s", type, fp, where) == 3)
+        con_printf("  %s  %s %s\n", harmless(where), harmless(type), harmless(fp));
 }
 
 // A saved name or host[:port], without asking for a user name: for what concerns the server only
@@ -807,6 +822,8 @@ static void cmd_host(int argc, char **argv)
         con_printf("Saved. Connect with: ssh %s\n", argv[2]);
     } else if (argc == 3 && !strcmp(argv[1], "rm")) {
         if (owner() && !setting_set("hosts", argv[2], NULL)) con_not_saved();
+    } else if (argc == 2 && !strcmp(argv[1], "known")) {
+        ssh_list_known(); // like the list below, without the passphrase: it changes nothing
     } else {
         con_printf("Saved hosts:\n");
         setting_each("hosts", print_host);
@@ -814,6 +831,7 @@ static void cmd_host(int argc, char **argv)
         setting_each("sshpins", print_pin);
         con_printf(C_DIM "  host add NAME user@address[:port]     host rm NAME\n"
                    "  host pin NAME TYPE KEY|SHA256:...      host unpin NAME" C_0 "\n");
+        con_printf(C_DIM "  host known: every saved server key" C_0 "\n");
     }
 }
 
@@ -1014,7 +1032,16 @@ static void cmd_info(int argc, char **argv)
     ROW(3, "screen", "%d x %d characters (%s font)", cols, rows, screen_font_name());
     if (n.state == NET_UP) ROW(4, "wi-fi", "%s, %s, %d dBm", n.ssid, n.ip, n.rssi);
     else ROW(4, "wi-fi", n.state == NET_STARTING || n.state == NET_JOINING ? "connecting..." : "not connected");
-    if (b.valid) ROW(5, "power", "%.2f V, %d %%%s", b.volts, b.percent, b.charging ? ", charging" : b.usb ? ", on USB" : "");
+    // Volts, amps and watts as a USB power meter shows them; the direction is
+    // the battery's: "in" while it charges, "out" while it gives.
+    const char *way = fabsf(b.amps) < 0.005f ? "" : b.amps < 0 ? " in" : " out";
+    const char *state = b.charging                  ? ", charging"
+                        : b.usb && b.percent == 100 ? ", full, on USB"
+                        : b.usb                     ? ", on USB"
+                                                    : "";
+    if (b.valid)
+        ROW(5, "power", "%.2f V, %.2f A%s, %.1f W, %d %%%s", b.volts, fabsf(b.amps), way,
+            fabsf(b.volts * b.amps), b.percent, state);
     else ROW(5, "power", "no battery reading");
     ROW(6, "uptime", "%lu h %lu min, ESP-IDF %s", (unsigned long)up / 3600, (unsigned long)up / 60 % 60, esp_get_idf_version());
     ROW(7, "version", "%s%s", update_version(), update_on_trial() ? ", on trial (see: update)" : "");
@@ -1133,7 +1160,7 @@ static void cmd_help(int argc, char **argv)
 static const command_t COMMANDS[] = {
     {"ssh", "[user@]host[:port] | name", "open a session on another computer", cmd_ssh},
     {"claude", "[user@host [folder]]", "Claude Code, running on another computer", cmd_claude},
-    {"host", "[add | rm | pin | unpin ...]", "saved hosts, pinned server keys", cmd_host},
+    {"host", "[known | add | rm | pin ...]", "saved hosts, known and pinned server keys", cmd_host},
     {"key", "[new]", "this Tab5's public key, to log in without a password", cmd_key},
     {"passphrase", "[set | off | forget]", "protect this Tab5's keys", cmd_passphrase},
     {"lock", "[after MINUTES|off]", "lock now, or after a pause", cmd_lock},

@@ -18,6 +18,7 @@
 #include <time.h>
 
 #include "app.h"
+#include "battery_rule.h"
 #include "bsp/m5stack_tab5.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -147,14 +148,14 @@ bool setting_set_int(const char *key, int value)
     return setting_set(MY_SETTINGS, key, t);
 }
 
-// Values longer than 109 characters are skipped: setting_get() can't read them
-// into this buffer.
+// Values longer than 159 characters are skipped: setting_get() can't read them
+// into this buffer. The longest we save are ssh.c's pins with a host name of 64.
 void setting_each(const char *ns, void (*fn)(const char *, const char *))
 {
     nvs_iterator_t it = NULL;
     for (esp_err_t e = nvs_entry_find(NVS_DEFAULT_PART_NAME, ns, NVS_TYPE_STR, &it); e == ESP_OK; e = nvs_entry_next(&it)) {
         nvs_entry_info_t info;
-        char value[110];
+        char value[160];
         nvs_entry_info(it, &info);
         if (setting_get(ns, info.key, value, sizeof(value))) fn(info.key, value);
     }
@@ -191,9 +192,12 @@ battery_t board_battery(void)
     if (!s_ina || ina226_read_bus_voltage(s_ina, &b.volts) != ESP_OK || ina226_read_current(s_ina, &b.amps) != ESP_OK) return b;
     uint32_t level = 0;
     b.usb = s_exp1 && esp_io_expander_get_level(s_exp1, IO_EXPANDER_PIN_NUM_6, &level) == ESP_OK && level;
-    b.valid = b.volts > 5.0f;              // below that no battery is fitted
-    b.charging = b.usb && b.amps < -0.02f; // charging current reads negative
-    b.percent = (int)fminf(100, fmaxf(0, (b.volts - 6.0f) / (8.4f - 6.0f) * 100)); // two Li-ion cells, a rough guess
+    // what the last reading said: battery_charging() keeps the "+" from flickering
+    static bool s_charging;
+    b.valid = b.volts > BATTERY_NONE_V;
+    // charging current reads negative
+    b.charging = s_charging = battery_charging(s_charging, b.usb, b.amps);
+    b.percent = battery_percent(b.volts, b.amps, b.usb);
     return b;
 }
 

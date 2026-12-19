@@ -27,6 +27,7 @@ Wi-Fi link to the ESP32-C6.
 | `main/update.c`, `main/manifest.c`, `main/trial_rule.h` | updates: download and trial (a new version is kept only once it has worked); signature check; which failures count against a new version (all tested on the PC; `update.c` with stand-ins for ESP-IDF and a fake flash) |
 | `main/net.c`, `main/ssid.h`, `main/wifi_ui.c` | Wi-Fi and network time; which network names are fit to show (fuzzed against Unicode's table); the Wi-Fi settings screen (all tested on the PC) |
 | `main/clock_rule.c` | which network time the clock may take |
+| `main/battery_rule.c` | the battery percent and the `+` from the INA226's volts and amps (tested on the PC): the volts are corrected for the current, then read against the resting voltage of two Li-ion cells; on a charger a tapered current near the top means 100% |
 | `main/board.c` | battery, clock, settings in flash (NVS: ESP-IDF's key-value store in its own flash area); tested on the PC, with a fake NVS that can fail in each of the ways the real one can |
 | `main/fonts/` | character bitmaps from DejaVu Sans Mono (`tools/make_term_font.py`) |
 | `components/libvterm/` | the terminal emulator core from Neovim, with some memory bugs fixed |
@@ -141,7 +142,9 @@ shells and vim ring it while you type, and that is no request.
   key type is offered to the server, any other key is refused, and
   `forget-host` doesn't change that; `host unpin` does. Both are saved under a
   short hash of host:port, with host:port in the value, and an entry is used,
-  replaced or removed only for the host:port it names.
+  replaced or removed only for the host:port it names. `host known` lists
+  both groups, each value shown like text from a server (`harmless()`), since
+  whoever had the Tab5 could have changed the flash.
 - **Login.** This board's Ed25519 key first (made the first time you type
   `key`), then a password, or keyboard-interactive if the server offers that instead.
 - **Stack.** The key exchange includes a post-quantum part (ML-KEM) that needs

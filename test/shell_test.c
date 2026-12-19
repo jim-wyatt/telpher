@@ -286,7 +286,7 @@ bool setting_clear(const char *ns)
 void setting_each(const char *ns, void (*fn)(const char *key, const char *value))
 {
     for (int i = 0; i < s_nset; i++)
-        if (!strcmp(s_set[i].ns, ns) && strlen(s_set[i].value) < 110)
+        if (!strcmp(s_set[i].ns, ns) && strlen(s_set[i].value) < 160)
             fn(s_set[i].key, s_set[i].value);
 }
 
@@ -403,7 +403,7 @@ void wifi_screen(void)
 }
 
 /* ---- ssh.c -------------------------------------------------------------------- */
-static int s_runs, s_shown_keys, s_new_keys, s_forgets;
+static int s_runs, s_shown_keys, s_new_keys, s_forgets, s_known_lists;
 static ssh_target_t s_ran;        // the last target of ssh_run()
 static char s_command[1024];      // and its command; "(none)": a login shell
 static ssh_result_t s_results[8]; // what each ssh_run() returns in turn, then SSH_ENDED
@@ -462,6 +462,11 @@ ssh_removal_t ssh_unpin_host(const char *host, int port)
 bool ssh_pinned(const char *host, int port)
 {
     return s_pinned;
+}
+void ssh_list_known(void)
+{
+    s_known_lists++;
+    con_printf("(the known keys)\n");
 }
 
 /* ---- vault.c: one passphrase, PASS ---------------------------------------------- */
@@ -632,7 +637,7 @@ static void reset(void)
     s_vpn_restarts = s_vpn_sets = s_psk_sets = 0;
     s_vpn_psk = SECRET_NONE;
     s_psk_given[0] = '\0';
-    s_runs = s_shown_keys = s_new_keys = s_forgets = 0;
+    s_runs = s_shown_keys = s_new_keys = s_forgets = s_known_lists = 0;
     memset(s_results, 0, sizeof(s_results));
     memset(&s_ran, 0, sizeof(s_ran));
     s_command[0] = s_forgot[0] = s_unpinned[0] = '\0';
@@ -759,11 +764,12 @@ static void test_start(void)
 {
     reset();
     s_settings_lost = true;
-    s_battery = (battery_t){.valid = true, .volts = 7.6f, .percent = 80, .charging = true};
+    s_battery =
+        (battery_t){.valid = true, .volts = 7.6f, .amps = -0.52f, .percent = 80, .charging = true};
     shell("");
     CHECK("start: greets with the board's details",
           saw("M5Stack Tab5, keyboard attached") && saw("ESP32-P4 rev 1.0, 2 cores, 360 MHz") &&
-              saw("7.60 V, 80 %, charging") && saw("20261219.120000"));
+              saw("7.60 V, 0.52 A in, 4.0 W, 80 %, charging") && saw("20261219.120000"));
     CHECK("start: says when all settings were lost", saw("All settings were lost"));
     CHECK("start: the lock task gets 16 KB",
           stub_task_fn && !strcmp(stub_task_name, "lock") && stub_task_stack == 16384);
@@ -822,14 +828,23 @@ static void test_start(void)
           saw("is damaged") && !saw("Passphrase:"));
 
     reset();
-    s_battery = (battery_t){.valid = true, .volts = 7.0f, .percent = 20, .usb = true};
+    s_battery = (battery_t){.valid = true, .volts = 7.0f, .amps = 0.3f, .percent = 20, .usb = true};
     s_net.state = NET_JOINING;
     s_keyboard = false;
     s_trial = true;
     shell("info" ENTER);
-    CHECK("info: on USB, joining, on trial, no keyboard", saw(", on USB") && saw("connecting...") &&
-                                                              saw("on trial") &&
-                                                              saw("keyboard not attached"));
+    CHECK("info: on USB, joining, on trial, no keyboard",
+          saw("7.00 V, 0.30 A out, 2.1 W, 20 %, on USB") && saw("connecting...") &&
+              saw("on trial") && saw("keyboard not attached"));
+    reset();
+    s_battery =
+        (battery_t){.valid = true, .volts = 8.4f, .amps = -0.01f, .percent = 100, .usb = true};
+    shell("info" ENTER);
+    CHECK("info: full on USB", saw("8.40 V, 0.01 A in, 0.1 W, 100 %, full, on USB"));
+    reset();
+    s_battery = (battery_t){.valid = true, .volts = 8.4f, .percent = 100, .usb = true};
+    shell("info" ENTER);
+    CHECK("info: no current, no direction", saw("8.40 V, 0.00 A, 0.0 W, 100 %, full, on USB"));
     reset();
     s_net.state = NET_IDLE;
     shell("info" ENTER);
@@ -1433,15 +1448,33 @@ static void test_host(void)
     setting_set("hosts", "pc", "u@pc.local");
     setting_set("sshpins", "p1", "ssh-ed25519 SHA256:abc pc.local:22");
     setting_set("sshpins", "p2", "broken");
-    setting_set("hosts", "long", rep('x', 110));
+    setting_set("hosts", "long", rep('x', 160));
     shell("host" ENTER);
     CHECK("host lists saved hosts and pins",
           saw("pc") && saw("u@pc.local") && saw("pc.local:22  ssh-ed25519 SHA256:abc") &&
-              !saw("broken") && !saw(rep('x', 110)) && saw("host add NAME"));
+              !saw("broken") && !saw(rep('x', 160)) && saw("host add NAME") && saw("host known") &&
+              s_known_lists == 0);
+    // Whoever had the Tab5 could have put escape codes into the flash: shown, not done
+    setting_set("hosts", "evil\x1b[2J", "u@\x1b]0;owned\x07pc.local");
+    setting_set("sshpins", "p3", "ssh-ed25519\x1b[31m SHA256:\x1b[2Jx \x1b[1mpc.local:22");
+    shell("host" ENTER);
+    CHECK("host: escape codes in saved values are shown harmlessly",
+          saw("evil?[2J") && saw("u@?]0;owned?pc.local") &&
+              saw("?[1mpc.local:22  ssh-ed25519?[31m SHA256:?[2Jx") && !saw("\x1b[2J") &&
+              !saw("\x1b]0;") && !saw("\x07") && !saw("\x1b[31m") && !saw("\x1b[1m"));
+    setting_set("hosts", "evil\x1b[2J", NULL);
+    setting_set("sshpins", "p3", NULL);
     shell("host add" ENTER "host add pc" ENTER "host pin pc t" ENTER "host unpin" ENTER
-          "host frob a b" ENTER);
+          "host frob a b" ENTER "host known x" ENTER);
     CHECK("host: wrong arguments show the list",
-          count("Saved hosts:") == 5 && !pinned() && !unpinned());
+          count("Saved hosts:") == 6 && !pinned() && !unpinned() && s_known_lists == 0);
+    // Shown like `host` itself, without the passphrase: it changes nothing
+    s_vault = VAULT_LOCKED;
+    shell(CTRL_C "host known" ENTER); // Ctrl+C: the question at the start
+    CHECK("host known: lists the known keys, locked too",
+          s_known_lists == 1 && saw("(the known keys)") && !saw("Saved hosts:") && saw("^C") &&
+              !then_saw("^C", "Passphrase:") && s_vault == VAULT_LOCKED);
+    s_vault = VAULT_OFF;
 
     shell("host add new u@pc.local:2222" ENTER);
     CHECK("host add",
