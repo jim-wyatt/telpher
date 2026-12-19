@@ -1,0 +1,196 @@
+name: Supply chain
+# What the firmware is made of, and what the repository holds:
+#   hooks  the pre-commit checks over all files, and a secret scan of the whole history
+#   sbom   the bill of materials of a build, its licences, known vulnerabilities (NVD)
+#          and the esp_hosted guard; on a weekly schedule and when the components change
+#   fuzz   hostile terminal output for 10 minutes, once a week (ci.yml fuzzes
+#          every pull request for 20 s)
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '17 3 * * 1' # Monday: new CVEs of the week, the long fuzz run
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: supply-chain-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  # Decides whether the sbom job runs on a push or pull request: it builds the
+  # whole firmware, which is only worth it when the components may have changed.
+  scope:
+    name: what changed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      deps: ${{ steps.diff.outputs.deps }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # a push may carry several commits
+      - name: Components, manifests or SBOM entries changed?
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        shell: bash
+        run: |
+          case "$EVENT" in
+          pull_request) range=(HEAD^1 HEAD) ;; # the test merge commit against its base
+          push) range=("$BEFORE" HEAD) ;;
+          *) range=() ;;
+          esac
+          # A new branch or a forced push has no usable "before": check everything.
+          if [[ ${#range[@]} -gt 0 ]] && files=$(git diff --name-only "${range[@]}" 2>/dev/null); then
+            printf '%s\n' "$files"
+            if grep -q -E '^(dependencies\.lock|sdkconfig\.defaults|(.*/)?(idf_component\.yml|sbom\.yml|CMakeLists\.txt)|tools/(sbom/|sbom\.sh|check_deps\.py)|\.github/workflows/supply-chain\.yml)' <<<"$files"; then
+              deps=true
+            else
+              deps=false
+            fi
+          else
+            deps=true
+          fi
+          echo "deps=$deps" | tee -a "$GITHUB_OUTPUT"
+
+  hooks:
+    name: hooks and secrets
+    if: github.event_name != 'schedule' # pinned hooks don't change by themselves
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # gitleaks reads every commit
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false # nothing to gain for one uvx call
+      # The hook environments (gitleaks and actionlint are built with Go) take
+      # minutes to make; the key changes with every new hook revision.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml') }}
+      # unit-tests and site-check are ci.yml's jobs "unit" and "site" already.
+      # private-words passes: its list lives on the owner's computer only.
+      - name: pre-commit, all files
+        env:
+          SKIP: unit-tests,site-check
+        run: uvx pre-commit@4.7.0 run --all-files --show-diff-on-failure
+      # The hook runs gitleaks with --redact: a found secret must not end up in
+      # the log as well. --verbose shows how many commits it read.
+      - name: gitleaks, whole history
+        run: uvx pre-commit@4.7.0 run --hook-stage manual gitleaks-history --verbose
+
+  sbom:
+    name: SBOM, licences, vulnerabilities
+    needs: scope
+    if: needs.scope.outputs.deps == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    container: espressif/idf:v6.1.1@sha256:2b4f966c37eaedc19542b0637a5f850b2eff9478d8e858192aa0073d92c2dc91
+    permissions:
+      contents: read
+    env:
+      # As in ci.yml's firmware job: ccache can't see that main/update_key.h appeared.
+      IDF_CCACHE_ENABLE: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: esp_hosted stays at 3.1 (it must fit the ESP32-C6's firmware)
+        run: python3 tools/check_deps.py hosted dependencies.lock
+      # The same build as ci.yml's firmware job, without an update key: the
+      # SBOM needs the build's list of linked components, not its image.
+      - name: Build without an update key
+        shell: bash
+        run: . "$IDF_PATH/export.sh" && idf.py build
+      - name: Component versions are unchanged
+        shell: bash
+        run: git diff --exit-code -- dependencies.lock
+      - name: SBOM
+        shell: bash
+        run: |
+          . "$IDF_PATH/export.sh" >/dev/null
+          tools/sbom.sh
+          esp-idf-sbom --no-color create --rem-unused -o build/cyberdeck.spdx build/project_description.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-spdx
+          path: build/cyberdeck.spdx
+          if-no-files-found: error
+      - name: Licences on the allow-list
+        run: python3 tools/check_deps.py licenses build/cyberdeck.spdx
+      # A known vulnerability (exit code 1) always fails. When NVD can't be
+      # asked (outage, rate limit, time limit), the result is unknown, not
+      # clean: a pull request gets a warning, as its author can't fix NVD, but
+      # the weekly run fails, so that a missed check is noticed and not taken
+      # for a clean one. --extended-scan also searches the CVE texts for the
+      # cve-keywords of our sbom.yml files (libsodium, WireGuard, LVGL have no
+      # CPE); those hits are "MAYBE", shown in the summary, and don't fail.
+      # It finds only CVEs that NVD has not analysed yet: one NVD "deferred"
+      # is never reported (both of wireguard-lwip's CVEs of 2026 are deferred).
+      - name: Known vulnerabilities (NVD)
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+        # No NVD API key: without one the check takes about 7 minutes, which is
+        # fine for a weekly run, and no secret is needed.
+        run: |
+          . "$IDF_PATH/export.sh" >/dev/null
+          rc=0
+          timeout 20m esp-idf-sbom --no-color --no-progress check --extended-scan \
+            --format markdown -o build/vulnerabilities.md build/cyberdeck.spdx || rc=$?
+          if [[ -f build/vulnerabilities.md ]]; then
+            cat build/vulnerabilities.md
+            cat build/vulnerabilities.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          case "$rc" in
+          0) ;;
+          1) echo "::error::esp-idf-sbom check found a known vulnerability (see the summary)"; exit 1 ;;
+          *)
+            msg="esp-idf-sbom check did not finish (exit code $rc): NVD unreachable or too slow; the result is unknown"
+            if [[ "$EVENT" == pull_request || "$EVENT" == push ]]; then
+              echo "::warning::$msg"
+            else
+              echo "::error::$msg"; exit 1
+            fi ;;
+          esac
+
+  fuzz:
+    name: fuzz
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: How long
+        id: time
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          seconds=600
+          [ "$EVENT" = workflow_dispatch ] && seconds=120 # a quick try by hand
+          echo "seconds=$seconds" | tee -a "$GITHUB_OUTPUT"
+      # The seed is printed so that a failure can be repeated: test/run.sh fuzz <seconds> <seed>
+      - name: Terminal (test/run.sh fuzz)
+        env:
+          FUZZ_SECONDS: ${{ steps.time.outputs.seconds }}
+        run: |
+          seed=$GITHUB_RUN_ID
+          echo "fuzz seed: $seed"
+          test/run.sh fuzz "$FUZZ_SECONDS" "$seed"
+      # libFuzzer targets (plan item P7) go here, one step each or a matrix over
+      # the targets, with the same time from steps.time; the weekly run keeps
+      # its corpus with actions/cache (key per target and run, restore by prefix).
