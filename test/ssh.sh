@@ -79,6 +79,22 @@ o=$(run "" "" "echo hi");                         check "key not accepted: refus
 mv "$b/auth.ok" "$b/auth"
 server "$b/host2"
 o=$(run "yes" "" "echo hi");                      check "changed host key: refused" "KEY HAS CHANGED" "$o"; never "|hi" "$o"
+# A pinned key: no question, nothing else accepted, and only its type offered (no falling back to another key)
+pt=$("$b/t" pin 127.0.0.1 "${PORT:-2299}" ssh-ed25519 "$(cut -d' ' -f2 "$b/host1.pub")")
+check "pin: saved" "Pinned: 127.0.0.1" "$pt"
+o=$(run "" "" "echo pinned-ok");                  check "pinned: another key is refused" "NOT THE PINNED KEY" "$o"; never "|pinned-ok" "$o"; never "Trust it" "$o"
+server "$b/host1"
+o=$(run "" "" "echo pinned-ok");                  check "pinned: the right key connects without a question" "|pinned-ok" "$o"; never "Trust it" "$o"
+ssh-keygen -q -t ecdsa -N "" -f "$b/host3"; server "$b/host3"
+o=$(run "yes" "" "echo hi");                      check "pinned Ed25519, server offers only ECDSA: refused" "result" "$o"; never "|hi" "$o"; never "Trust it" "$o"
+server "$b/host1"
+fp=$(ssh-keygen -l -E sha256 -f "$b/host1.pub" | cut -d' ' -f2)
+pt=$("$b/t" pin 127.0.0.1 "${PORT:-2299}" ssh-ed25519 "$fp");  check "pin by fingerprint" "$fp" "$pt"
+o=$(run "" "" "echo pinned-ok");                  check "pinned by fingerprint: connects" "|pinned-ok" "$o"
+pt=$("$b/t" pin 127.0.0.1 "${PORT:-2299}" ssh-ed25519 "SHA256:short" || true); check "pin: a bad fingerprint is refused" "is not a ssh-ed25519 key" "$pt"
+pt=$("$b/t" pin 127.0.0.1 "${PORT:-2299}" ssh-dss "$fp" || true); check "pin: an unknown type is refused" "Unknown key type" "$pt"
+"$b/t" unpin 127.0.0.1 "${PORT:-2299}"; server "$b/host2"
+o=$(run "yes" "" "echo hi");                      check "unpinned: the saved key counts again" "KEY HAS CHANGED" "$o"
 kill "$(cat "$b/pid")"; sleep 0.3
 o=$(run "" "" "echo hi");                         check "no server: says so, worth retrying" "result 4" "$o"
 python3 -c 'import socket, sys

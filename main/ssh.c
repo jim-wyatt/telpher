@@ -7,7 +7,9 @@
  * Identity: the first time you connect to a host, you are shown its key
  * fingerprint and asked; the answer is saved in NVS. If the key is ever
  * different, the connection is refused (someone may be in the middle), until
- * `forget-host` removes the saved one.
+ * `forget-host` removes the saved one. A pinned server (`host pin`) is never
+ * asked about: only the pinned key of the pinned type is accepted, and only
+ * that type is offered, so the server can't fall back to another of its keys.
  *
  * Login: first this board's own key (Ed25519, made on first use and kept in
  * NVS, see vault.c; `key` prints the public half for ~/.ssh/authorized_keys), then a
@@ -15,6 +17,7 @@
  *
  * Only libssh, app.h and vault.h are used, so test/ can also run this file on the PC.
  */
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <libssh/libssh.h>
@@ -137,6 +140,72 @@ void ssh_forget_host(const char *host, int port)
     setting_set("sshhosts", slot, NULL);
 }
 
+/* ---- Pinned keys --------------------------------------------------------- */
+// Saved as "TYPE SHA256:... host:port" under the same slot as the known key; the
+// address is only there so that `host` can show it.
+static bool pin_get(const char *host, int port, char type[32], char fp[64])
+{
+    char slot[16], v[160];
+    host_slot(host, port, slot);
+    return setting_get("sshpins", slot, v, sizeof(v)) && sscanf(v, "%31s %63s", type, fp) == 2;
+}
+
+bool ssh_pinned(const char *host, int port)
+{
+    char type[32], fp[64];
+    return pin_get(host, port, type, fp);
+}
+
+// KEY: the base64 part of a public key line, or its SHA256 fingerprint.
+bool ssh_pin_host(const char *host, int port, const char *type, const char *key)
+{
+    const enum ssh_keytypes_e kt = ssh_key_type_from_name(type);
+    char fp[64] = "", slot[16], v[160];
+    if (kt != SSH_KEYTYPE_ED25519 && kt != SSH_KEYTYPE_ECDSA_P256 && kt != SSH_KEYTYPE_ECDSA_P384 &&
+        kt != SSH_KEYTYPE_ECDSA_P521 && kt != SSH_KEYTYPE_RSA) {
+        con_printf("Unknown key type. Use the first word of the key, like ssh-ed25519.\n");
+        return false;
+    }
+    if (!strncmp(key, "SHA256:", 7)) {
+        const size_t n = strlen(key);
+        bool good = n == 50;
+        for (size_t i = 7; good && i < n; i++) good = isalnum((unsigned char)key[i]) || key[i] == '+' || key[i] == '/';
+        if (good) snprintf(fp, sizeof(fp), "%s", key);
+    } else {
+        ssh_key k = NULL;
+        unsigned char *hash = NULL;
+        size_t len = 0;
+        if (ssh_pki_import_pubkey_base64(key, kt, &k) == SSH_OK &&
+            ssh_get_publickey_hash(k, SSH_PUBLICKEY_HASH_SHA256, &hash, &len) == SSH_OK) {
+            char *f = ssh_get_fingerprint_hash(SSH_PUBLICKEY_HASH_SHA256, hash, len);
+            if (f) snprintf(fp, sizeof(fp), "%s", f);
+            ssh_string_free_char(f);
+            ssh_clean_pubkey_hash(&hash);
+        }
+        ssh_key_free(k);
+    }
+    if (!fp[0]) {
+        con_printf("That is not a %s key or a SHA256:... fingerprint.\n", type);
+        return false;
+    }
+    host_slot(host, port, slot);
+    snprintf(v, sizeof(v), "%s %s %s:%d", ssh_key_type_to_char(kt), fp, host, port);
+    if (!setting_set("sshpins", slot, v)) {
+        con_printf(C_ERR "Could not save that." C_0 "\n");
+        return false;
+    }
+    con_printf("Pinned: %s port %d must show %s %s\n", host, port, ssh_key_type_to_char(kt), fp);
+    return true;
+}
+
+bool ssh_unpin_host(const char *host, int port)
+{
+    char slot[16];
+    if (!ssh_pinned(host, port)) return false;
+    host_slot(host, port, slot);
+    return setting_set("sshpins", slot, NULL);
+}
+
 static bool check_host(ssh_session s, const ssh_target_t *t)
 {
     ssh_key key = NULL;
@@ -153,9 +222,17 @@ static bool check_host(ssh_session s, const ssh_target_t *t)
         ssh_clean_pubkey_hash(&hash);
     }
     bool ok = false;
+    char pin_type[32], pin_fp[64];
     host_slot(t->host, t->port, slot);
     if (!fp[0]) {
         con_printf(C_ERR "could not read the server's key" C_0 "\n");
+    } else if (pin_get(t->host, t->port, pin_type, pin_fp)) {
+        ok = !strcmp(type, pin_type) && !strcmp(fp, pin_fp);
+        if (!ok)
+            con_printf("\n" C_ERR "NOT THE PINNED KEY" C_0 " - not connecting.\n"
+                       "  pinned: %s %s\n  shown:  %s %s\n"
+                       "Only if you know the server got a new key: host unpin %s%s\n",
+                       pin_type, pin_fp, type, fp, t->host, t->port != 22 ? " (with :port)" : "");
     } else if (setting_get("sshhosts", slot, known, sizeof(known))) {
         ok = strcmp(known, fp) == 0;
         if (!ok) {
@@ -402,6 +479,9 @@ static ssh_session log_in_to(const ssh_target_t *t, ssh_result_t *why)
     ssh_options_set(s, SSH_OPTIONS_USER, t->user);
     ssh_options_set(s, SSH_OPTIONS_TIMEOUT, &timeout_s);
     ssh_options_set(s, SSH_OPTIONS_FD, &fd); // ours to close: libssh leaves a socket it was given open
+    char pin_type[32], pin_fp[64];
+    if (pin_get(t->host, t->port, pin_type, pin_fp)) // offer only the pinned type: no falling back to another key
+        ssh_options_set(s, SSH_OPTIONS_HOSTKEYS, strcmp(pin_type, "ssh-rsa") ? pin_type : "rsa-sha2-512,rsa-sha2-256");
 
     if (ssh_connect(s) != SSH_OK) {
         con_printf(C_ERR "%s" C_0 "\n", harmless(ssh_get_error(s)));

@@ -434,9 +434,30 @@ static void cmd_auto(int argc, char **argv)
 }
 
 static void print_host(const char *name, const char *value) { con_printf("  " C_HI "%-16s" C_0 "%s\n", name, value); }
+static void print_pin(const char *slot, const char *value)
+{
+    char type[32], fp[64], where[100];
+    if (sscanf(value, "%31s %63s %99s", type, fp, where) == 3) con_printf("  %s  %s %s\n", where, type, fp);
+}
+
+// A saved name or host[:port], without asking for a user name: for what concerns the server only
+static bool server_target(const char *arg, ssh_target_t *t)
+{
+    char with_user[100], saved[110];
+    snprintf(with_user, sizeof(with_user), "%s%s", strchr(arg, '@') ? "" : "x@", arg);
+    return parse_target(setting_get("hosts", arg, saved, sizeof(saved)) ? arg : with_user, t);
+}
 
 static void cmd_host(int argc, char **argv)
 {
+    ssh_target_t t;
+    if ((argc == 5 && !strcmp(argv[1], "pin")) || (argc == 3 && !strcmp(argv[1], "unpin"))) {
+        // These decide whom we trust: with a passphrase, only its owner may change them
+        if (!server_target(argv[2], &t) || !unlock()) return;
+        if (argc == 5) ssh_pin_host(t.host, t.port, argv[3], argv[4]);
+        else con_printf(ssh_unpin_host(t.host, t.port) ? "%s port %d is no longer pinned.\n" : "%s port %d wasn't pinned.\n", t.host, t.port);
+        return;
+    }
     if (argc == 4 && !strcmp(argv[1], "add")) {
         if (strlen(argv[2]) > 15) { con_printf("The name can have 15 characters at most.\n"); return; }
         if (strlen(argv[3]) > 105 || !setting_set("hosts", argv[2], argv[3])) con_printf(C_ERR "Could not save that." C_0 "\n");
@@ -446,7 +467,10 @@ static void cmd_host(int argc, char **argv)
     } else {
         con_printf("Saved hosts:\n");
         setting_each("hosts", print_host);
-        con_printf(C_DIM "  host add NAME user@address[:port]     host rm NAME" C_0 "\n");
+        con_printf("Pinned server keys:\n");
+        setting_each("sshpins", print_pin);
+        con_printf(C_DIM "  host add NAME user@address[:port]     host rm NAME\n"
+                   "  host pin NAME TYPE KEY|SHA256:...      host unpin NAME" C_0 "\n");
     }
 }
 
@@ -454,13 +478,10 @@ static void cmd_forget_host(int argc, char **argv)
 {
     ssh_target_t t;
     if (argc < 2) { con_printf("usage: forget-host host[:port]\n"); return; }
-    char with_user[100];
-    snprintf(with_user, sizeof(with_user), "%s%s", strchr(argv[1], '@') ? "" : "x@", argv[1]);
-    char saved[110];
-    const bool is_saved = setting_get("hosts", argv[1], saved, sizeof(saved));
-    if (parse_target(is_saved ? argv[1] : with_user, &t)) {
+    if (server_target(argv[1], &t)) {
         ssh_forget_host(t.host, t.port);
         con_printf("Forgot the saved key of %s port %d.\n", t.host, t.port);
+        if (ssh_pinned(t.host, t.port)) con_printf("Its pinned key stays: " C_HI "host unpin" C_0 " removes that.\n");
     }
 }
 
@@ -644,7 +665,7 @@ static void cmd_help(int argc, char **argv)
 static const command_t COMMANDS[] = {
     {"ssh", "[user@]host[:port] | name", "open a session on another computer", cmd_ssh},
     {"claude", "[user@host [folder]]", "Claude Code, running on another computer", cmd_claude},
-    {"host", "[add NAME user@host | rm NAME]", "saved hosts", cmd_host},
+    {"host", "[add | rm | pin | unpin ...]", "saved hosts, pinned server keys", cmd_host},
     {"key", "[new]", "this Tab5's public key, to log in without a password", cmd_key},
     {"passphrase", "[set | off | forget]", "protect this Tab5's keys", cmd_passphrase},
     {"forget-host", "host[:port]", "accept a server's new identity", cmd_forget_host},

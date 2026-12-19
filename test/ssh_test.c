@@ -2,6 +2,7 @@
  * Runs the real main/ssh.c on the PC against a private SSH server
  * (started by test/ssh.sh on 127.0.0.1), with stand-ins for the rest.
  *   ssh_test key                           print the public key line
+ *   ssh_test pin HOST PORT TYPE KEY        ssh_pin_host(); unpin HOST PORT: ssh_unpin_host()
  *   ssh_test fetch USER PORT MAX - CMD     ssh_fetch(): checksum of what came; stop after MAX bytes
  *   ssh_test run USER PORT ANSWERS KEYS CMD   ANSWERS: for questions, '|' between;
  *                                             a leading '*': that one answer to any number of questions
@@ -129,6 +130,8 @@ int main(int argc, char **argv)
     s_dir = getenv("SETTINGS");
     term_init(29, 106);
     if (argc > 1 && !strcmp(argv[1], "key")) { ssh_show_key(); return 0; }
+    if (argc == 6 && !strcmp(argv[1], "pin")) return !ssh_pin_host(argv[2], atoi(argv[3]), argv[4], argv[5]);
+    if (argc == 4 && !strcmp(argv[1], "unpin")) return !ssh_unpin_host(argv[2], atoi(argv[3]));
     if (argc < 7) return 2;
     ssh_target_t t = {.port = atoi(argv[3])};
     snprintf(t.user, sizeof(t.user), "%s", argv[2]);

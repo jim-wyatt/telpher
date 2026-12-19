@@ -117,6 +117,9 @@ ssh_result_t ssh_fetch(const ssh_target_t *t, const char *command, bool (*take)(
 void ssh_show_key(void);                  // this board's public key
 void ssh_new_key(void);
 void ssh_forget_host(const char *host, int port);
+bool ssh_pin_host(const char *host, int port, const char *type, const char *key); // only this key from now on
+bool ssh_unpin_host(const char *host, int port);   // false: it wasn't pinned
+bool ssh_pinned(const char *host, int port);
 
 // "[user@]host[:port]" or a saved name, and its network is up. Explains if not.
 bool shell_target(const char *arg, ssh_target_t *t);
