@@ -308,7 +308,9 @@ would make the hub refuse the Tab5's handshakes until its tunnel is reset.
   `test/keyboard_unit.c` (keys and scroll keys while locked, typed-ahead keys
   wiped from the queue's memory), `test/touch_unit.c` (touch while locked) and
   `test/screen_unit.c` (whatever the terminal holds, the locked screen shows
-  the same pixels).
+  the same pixels), `test/seams_test.c` (the real keyboard, console, SSH client
+  and terminal together: the lock wakes no waiting task as if a key had been
+  pressed, nothing typed before it or on the lock screen gets through).
 - Remains: an open SSH session goes on running, and a program in it can go on
   doing things. The WireGuard tunnel goes on, with its key in RAM. The terminal's
   history stays in RAM. The "needs you" mark is shown on the lock screen.
