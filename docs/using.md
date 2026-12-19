@@ -59,7 +59,9 @@ The bottom row of the screen. **Left:** where you are: `tab5`, or `ssh user@name
 - `trial`: a new version has not yet proved itself; see [updates.md](updates.md#what-keeps-it-safe).
 - `VPN`: green when the WireGuard tunnel is up, red when it doesn't answer, grey otherwise.
 - the Wi-Fi name and signal bars,
-- the battery (`+` while charging, red below 15%),
+- the battery (`+` while charging, red below 15%). When it reaches 10% without a charger, `battery low` on red
+  stands next to it for a minute, once; it comes again only after the battery was charged above 10%.
+  A charger ends it at once,
 - the time and its zone: `--:--` until the network has told the time, and `UTC` until you set a zone with `tz`.
 
 When the row is full, names are shortened with `…` and the zone and marks go first; ` ✻ ` always stays.

@@ -1,8 +1,9 @@
 /*
  * The layout of the bottom row (see statusbar.h): label on the left, keyboard
  * state in the middle, and on the right, from the edge inwards: time zone,
- * clock, battery, Wi-Fi, signal, VPN, "trial", "locked" and the "needs you"
- * mark. The mark is never dropped: it is why you look.
+ * clock, battery, the low-battery notice, Wi-Fi, signal, VPN, "trial",
+ * "locked" and the "needs you" mark. The mark is never dropped: it is why you
+ * look.
  */
 #include "statusbar.h"
 
@@ -11,7 +12,8 @@
 
 #include "render.h"
 
-enum { ZONE, CLOCK, BATTERY, WIFI, BAR, VPN, TRIAL, LOCKED, WANTED, N }; // the right side, from the edge inwards
+// The right side, from the edge inwards
+enum { ZONE, CLOCK, BATTERY, LOW, WIFI, BAR, VPN, TRIAL, LOCKED, WANTED, N };
 
 typedef struct {
     status_color_t color;
@@ -36,8 +38,29 @@ static void shorten(char *s, int n)
     strcpy(s + (p - s), "…");
 }
 
-// Blanks between two shown neighbours: the zone hugs the time, the bar the name.
-static int gap(int outer, int inner) { return (outer == ZONE && inner == CLOCK) || (outer == WIFI && inner == BAR) ? 1 : 2; }
+// Blanks between two shown neighbours: the zone hugs the time, the bar the
+// name, and "battery low" the percent.
+static int gap(int outer, int inner)
+{
+    if (outer == ZONE && inner == CLOCK) return 1;
+    if (outer == WIFI && inner == BAR) return 1;
+    if (outer == BATTERY && inner == LOW) return 1;
+    return 2;
+}
+
+// The percent is a guess from the voltage, which sags and recovers with the
+// load: a reading that wanders between 10 and 11 % is no charge. Only a
+// reading above the level while charging arms the notice again.
+bool status_battery_warn(bool *warned, int percent, bool charging)
+{
+    if (percent > STATUS_BATTERY_LOW) {
+        if (charging) *warned = false;
+        return false;
+    }
+    if (charging || *warned) return false;
+    *warned = true;
+    return true;
+}
 
 int status_bars(int rssi) { return rssi >= -55 ? 4 : rssi >= -65 ? 3 : rssi >= -75 ? 2 : 1; }
 
@@ -61,6 +84,11 @@ int status_layout(const status_in_t *in, int cols, status_piece_t *out)
         snprintf(it[BATTERY].text, sizeof(it[BATTERY].text), "%s%d%%", in->charging ? "+" : "", in->battery);
         it[BATTERY].color = in->charging ? SC_OK : in->battery < 15 ? SC_BAD : SC_TEXT;
         shown[BATTERY] = true;
+    }
+    if (in->battery_low) {
+        snprintf(it[LOW].text, sizeof(it[LOW].text), STATUS_BATTERY_LOW_TEXT);
+        it[LOW].color = SC_ALARM;
+        shown[LOW] = true;
     }
     if (in->bars > 0) {
         static const char *const B[] = {"", "▂", "▄", "▆", "█"};
@@ -94,7 +122,7 @@ int status_layout(const status_in_t *in, int cols, status_piece_t *out)
         }
         const int mid = mods[0] ? width(mods) + 3 : 0; // two blanks each side (one is in the text)
         const int need = 1 + width(left) + 2 + mid + right + 1;
-        if (need <= cols || step > 8) {
+        if (need <= cols || step > 9) {
             if (need > cols) { // last resort: only the label gives way
                 const int room = cols - (need - width(left));
                 shorten(left, room > 1 ? room : 1);
@@ -112,6 +140,7 @@ int status_layout(const status_in_t *in, int cols, status_piece_t *out)
         case 6: shown[ZONE] = false; break;
         case 7: shown[LOCKED] = shown[TRIAL] = false; break;
         case 8: mods[0] = 0; break;
+        case 9: shown[LOW] = false; break; // the red percent stays
         }
     }
 

@@ -136,6 +136,49 @@ static void set_backlight(void)
 #define BAR_BG  0x1c2833              // the status bar's background
 #define CALL_FG 0x0b0f14              // the "needs you" mark: dark on orange
 #define CALL_BG 0xff7043
+#define ALARM_FG 0xffffff // the low-battery notice: white on red
+#define ALARM_BG 0xc62828
+
+// The low-battery notice stays a minute: long enough to be seen by somebody
+// using the Tab5, and it covers nothing. The red percent stays after it.
+#define BATTERY_NOTICE_US (60 * 1000000LL)
+static bool s_battery_warned; // see status_battery_warn()
+static int64_t s_battery_notice_until;
+
+// The colours of a piece of the bar: the colour for its role, on the bar's
+// background, but for the two that have a background of their own.
+static void piece_colors(status_color_t role, uint32_t *fg, uint32_t *bg)
+{
+    static const uint32_t COLORS[] = {
+        [SC_LABEL] = 0xff7043, [SC_MODS] = 0xf2c45a, [SC_CLOCK] = 0xffffff, [SC_TEXT] = 0xc9d1d9,
+        [SC_DIM] = 0x9aa5b1,   [SC_WIFI] = 0x5ea8ff, [SC_OK] = 0x6fd88b,    [SC_WARN] = 0xf2c45a,
+        [SC_BAD] = 0xff6b6b,   [SC_CALL] = CALL_FG,  [SC_ALARM] = ALARM_FG,
+    };
+    *fg = COLORS[role];
+    *bg = BAR_BG;
+    if (role == SC_CALL) *bg = CALL_BG;
+    if (role == SC_ALARM) *bg = ALARM_BG;
+}
+
+// board_battery(), and the start of the low-battery notice when it is due. A
+// charger ends the notice: the user has done what it asks.
+static battery_t read_battery(void)
+{
+    const battery_t b = board_battery();
+    if (b.valid && status_battery_warn(&s_battery_warned, b.percent, b.charging)) {
+        s_battery_notice_until = esp_timer_get_time() + BATTERY_NOTICE_US;
+    }
+    if (b.charging) s_battery_notice_until = 0;
+    return b;
+}
+
+// status_layout() for this screen, with the low-battery notice while it is up:
+// screen.c keeps its time, statusbar.c only lays it out.
+static int layout(status_in_t in, status_piece_t *out)
+{
+    in.battery_low = esp_timer_get_time() < s_battery_notice_until;
+    return status_layout(&in, s_cols, out);
+}
 
 static void put_text(cell_t *row, int col, const char *s, uint32_t fg, uint32_t bg)
 {
@@ -156,7 +199,7 @@ static void build_status(cell_t *row)
     // These ask other chips or the flash: once a second is plenty.
     if (esp_timer_get_time() >= next_us) {
         next_us = esp_timer_get_time() + 1000000;
-        bat = board_battery();
+        bat = read_battery();
         net = net_info();
         locked = vault_looks_locked(); // never waits, also while a passphrase is being set
     }
@@ -210,15 +253,13 @@ static void build_status(cell_t *row)
         .wanted = s_wanted,
     };
     static status_piece_t pieces[STATUS_MAX_PIECES];
-    static const uint32_t COLORS[] = {
-        [SC_LABEL] = 0xff7043, [SC_MODS] = 0xf2c45a, [SC_CLOCK] = 0xffffff, [SC_TEXT] = 0xc9d1d9, [SC_DIM] = 0x9aa5b1,
-        [SC_WIFI] = 0x5ea8ff, [SC_OK] = 0x6fd88b, [SC_WARN] = 0xf2c45a, [SC_BAD] = 0xff6b6b, [SC_CALL] = CALL_FG,
-    };
-    const int n = status_layout(&in, s_cols, pieces);
+    const int n = layout(in, pieces);
     char text[sizeof(s_status_text)] = "";
     size_t used = 0;
     for (int i = 0; i < n; i++) {
-        put_text(row, pieces[i].col, pieces[i].text, COLORS[pieces[i].color], pieces[i].color == SC_CALL ? CALL_BG : BAR_BG);
+        uint32_t fg, bg;
+        piece_colors(pieces[i].color, &fg, &bg);
+        put_text(row, pieces[i].col, pieces[i].text, fg, bg);
         const int w = snprintf(text + used, sizeof(text) - used, "%s[%s]", used ? " " : "", pieces[i].text);
         if (w > 0) used = used + (size_t)w < sizeof(text) ? used + (size_t)w : sizeof(text) - 1;
     }

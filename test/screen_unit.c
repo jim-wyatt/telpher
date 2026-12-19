@@ -846,6 +846,61 @@ static void t_status_states(void)
     CHECK(strstr(status(), "5%"));
 }
 
+// The low-battery notice: at 10 % without a charger, for a minute, once.
+// The battery is read once a second, so a reading shows within 63 rounds.
+#define SECOND 63
+static void t_battery_low(void)
+{
+    s_battery = (battery_t){.valid = true, .percent = 11};
+    CHECK(start());
+    rounds(SECOND);
+    CHECK(strstr(status(), "[11%]") && !strstr(status(), "battery low"));
+    s_battery.percent = 10;
+    rounds(SECOND);
+    CHECK(strstr(status(), "[10%] [battery low]"));
+    rounds(55 * SECOND);
+    CHECK(strstr(status(), "[battery low]"));
+    rounds(6 * SECOND); // a minute is over
+    CHECK(!strstr(status(), "battery low") && strstr(status(), "[10%]"));
+    // Lower, and a reading that wanders back over 10 %: not again.
+    s_battery.percent = 9;
+    rounds(SECOND);
+    s_battery.percent = 11;
+    rounds(SECOND);
+    s_battery.percent = 8;
+    rounds(2 * SECOND);
+    CHECK(!strstr(status(), "battery low"));
+    // A charger, without a charge above 10 %: not again either.
+    s_battery.charging = true;
+    rounds(SECOND);
+    s_battery.charging = false;
+    rounds(2 * SECOND);
+    CHECK(!strstr(status(), "battery low") && strstr(status(), "[8%]"));
+    // Charged above 10 %, then down again: once more.
+    s_battery = (battery_t){.valid = true, .charging = true, .percent = 40};
+    rounds(SECOND);
+    CHECK(strstr(status(), "[+40%]"));
+    s_battery = (battery_t){.valid = true, .percent = 10};
+    rounds(SECOND);
+    CHECK(strstr(status(), "[battery low]"));
+    // The charger goes in: the notice goes at the next reading.
+    s_battery.charging = true;
+    rounds(SECOND);
+    CHECK(strstr(status(), "[+10%]") && !strstr(status(), "battery low"));
+}
+
+// Charging at 5 %, or no battery reading: no notice.
+static void t_battery_low_charging(void)
+{
+    s_battery = (battery_t){.valid = true, .charging = true, .percent = 5};
+    CHECK(start());
+    rounds(3 * SECOND);
+    CHECK(strstr(status(), "[+5%]") && !strstr(status(), "battery low"));
+    s_battery = (battery_t){.valid = false};
+    rounds(3 * SECOND);
+    CHECK(!strstr(status(), "battery low") && !strstr(status(), "%]"));
+}
+
 // A Wi-Fi name is from outside: whatever its bytes (net.c already keeps
 // control codes out), the bar is drawn through the UTF-8 decoder, and the
 // text copy stays one whole string with the label at its end.
@@ -918,6 +973,8 @@ int main(void)
     RUN(t_status_text);
     RUN(t_status_states);
     RUN(t_status_odd_wifi_name);
+    RUN(t_battery_low);
+    RUN(t_battery_low_charging);
     RUN(t_slowest_logged);
     printf(failed ? "%d test(s) of screen.c failed\n" : "screen.c: all tests passed\n", failed);
     return failed != 0;
