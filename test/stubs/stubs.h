@@ -56,6 +56,11 @@ extern int stub_ntasks;
 // wait times out (its ticks pass).
 extern bool (*stub_on_wait)(void);
 
+// Called by xQueueSend() first, before it looks at the queue: a test can run
+// another task's step there, as the other core could between a sender's choice
+// of queue and its send. It is called for the sends it makes itself too.
+extern void (*stub_on_send)(QueueHandle_t q, const void *item);
+
 // Every queue made so far, in order; one that vQueueDelete() freed is NULL here. true: the next xQueueCreate() fails (no memory).
 #define STUB_QUEUES 8
 extern QueueHandle_t stub_queues[STUB_QUEUES];
