@@ -49,6 +49,8 @@ A crash that mentions a stack overflow or a stack protection fault means it alre
 
 The byte Ctrl+T, sent over USB, makes the Tab5 print its screen as text. In `idf.py monitor`
 press **Ctrl+T twice** (the monitor itself uses Ctrl+T once, for its own menu).
+After the rows comes a line `--- status` with the status bar, each piece in `[ ]`,
+for example `[05:55] [VPN] [ ✻ ] [ssh tab5@hub]`. Nothing is printed while the Tab5 is locked.
 
 `test/deck.py` does the same from a script: it types for you, waits, and prints the
 screen. Close the monitor first, because only one program can hold the port.
@@ -59,7 +61,8 @@ python test/deck.py 'help\r' @3       # @3 waits 3 seconds before the screen is 
 ```
 
 What you type goes to the Tab5 as if from its keyboard. If the Tab5 is in an SSH session, it
-goes to that server, so check the screen before you type.
+goes to that server, so check the screen before you type. Inside tmux, also check which
+windows exist: a key meant for another window lands in the one that is open.
 
 ## 3. On the PC first
 

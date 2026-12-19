@@ -61,6 +61,7 @@ void app_main(void)
         return;
     }
     keyboard_start();
+    touch_start();                // after the screen: it asks screen.c for the font and the flip
     net_start();                  // carries on in the background
     vpn_start();                  // waits for the Wi-Fi
     // The SSH key exchange runs in this task, and the post-quantum part of it

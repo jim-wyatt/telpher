@@ -4,6 +4,7 @@
  *   term.c / render.c / keymap.c   portable core (also tested on the PC)
  *   screen.c     panel, drawing task, status bar
  *   keyboard.c   Tab5 Keyboard (I2C) and typing over USB serial -> key queue
+ *   touch.c      the touch panel: scrolling through the history (gesture.c decides, also tested on the PC)
  *   net.c        Wi-Fi through the ESP32-C6, time from the internet
  *   clock_rule.c which time from the internet the clock may take (also tested on the PC)
  *   wifi_ui.c    Wi-Fi settings screen
@@ -17,7 +18,7 @@
  *
  * The files that use ESP-IDF include this header, so it is the map of who
  * calls whom. The plain C files that are also built on the PC for the tests
- * (term.c, render.c, keymap.c, clock_rule.c, statusbar.c, manifest.c) don't:
+ * (term.c, render.c, keymap.c, clock_rule.c, statusbar.c, gesture.c, manifest.c) don't:
  * each has a small header of its own. So do vault.c, ping.c, vpn.c and update.c.
  * docs/how-it-works.md has the same list with more words, and the reasons.
  */
@@ -56,6 +57,14 @@ const char *screen_font_name(void);       // "small", "medium" or "large"
 // Hide the console behind these lines of text (separated by \n), centred. NULL:
 // show it again. A session goes on running underneath; the picture is not drawn.
 void screen_cover(const char *text);
+// What touch.c needs to turn a finger's position into lines: whether the
+// picture is turned, and the height of a character in pixels. false: the lock
+// screen covers the console, and touch must do nothing.
+bool screen_view(bool *flip, int *cell_h);
+void screen_status_text(char *out, size_t n); // the status bar, each piece in [ ], for the screen dump
+
+/* ---- touch.c ------------------------------------------------------------ */
+void touch_start(void);                   // drag to scroll the history, tap to go back; never sends anything
 
 /* ---- net.c -------------------------------------------------------------- */
 // The Wi-Fi radio is a second chip, the ESP32-C6; net.c hides that. Names have

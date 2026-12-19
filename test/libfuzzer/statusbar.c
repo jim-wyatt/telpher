@@ -6,7 +6,8 @@
  * anything, in up to 32 bytes that need not be UTF-8. The label on the left
  * is the SSH session's "user@host". The rest is the board's own state.
  *
- * Input: 3 bytes of state (text size, signal, battery, VPN and other marks),
+ * Input: 3 bytes of state (text size, signal, battery, VPN and other marks,
+ * among them the "needs you" mark),
  * then the Wi-Fi name and the label, separated by a 0 byte.
  */
 #include <stdint.h>
@@ -71,6 +72,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         .vpn = b >> 4 & 3,
         .locked = b & 64,
         .trial = b & 128,
+        .wanted = c & 128,
     };
     columns(wifi);
     columns(left);

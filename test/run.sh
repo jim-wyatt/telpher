@@ -20,7 +20,7 @@ here="$(cd "$(dirname "$0")" && pwd)"; l="$here/.."; jobs=()
 b="$(mktemp -d)"; trap 'kill "${jobs[@]}" 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$b"' EXIT
 # Plain char is unsigned on the ESP32-P4 and signed on a PC: test it the way the board has it.
 gcc -funsigned-char -O2 -g -Wall -Wno-unused-parameter -Wno-maybe-uninitialized -I"$l/main" -I"$l/components/libvterm/include" -I"$l/components/libvterm/src" \
-    "$here/host_test.c" "$l"/main/{term,render,keymap,clock_rule,statusbar}.c "$l"/components/libvterm/src/*.c -lutil -lpthread -lm -o "$b/host_test"
+    "$here/host_test.c" "$l"/main/{term,render,keymap,clock_rule,statusbar,gesture}.c "$l"/components/libvterm/src/*.c -lutil -lpthread -lm -o "$b/host_test"
 if [[ "${1:-}" == fuzz ]]; then
     gcc -funsigned-char -O1 -g -w -fsanitize=address,undefined -fno-sanitize-recover=all -I"$l/main" -I"$l/components/libvterm/include" -I"$l/components/libvterm/src" \
         "$here/fuzz.c" "$l"/main/{term,render}.c "$l"/components/libvterm/src/*.c -lpthread -lm -o "$b/fuzz"

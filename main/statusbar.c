@@ -1,7 +1,8 @@
 /*
  * The layout of the bottom row (see statusbar.h): label on the left, keyboard
  * state in the middle, and on the right, from the edge inwards: time zone,
- * clock, battery, Wi-Fi, signal, VPN, "trial" and "locked".
+ * clock, battery, Wi-Fi, signal, VPN, "trial", "locked" and the "needs you"
+ * mark. The mark is never dropped: it is why you look.
  */
 #include "statusbar.h"
 
@@ -10,7 +11,7 @@
 
 #include "render.h"
 
-enum { ZONE, CLOCK, BATTERY, WIFI, BAR, VPN, TRIAL, LOCKED, N }; // the right side, from the edge inwards
+enum { ZONE, CLOCK, BATTERY, WIFI, BAR, VPN, TRIAL, LOCKED, WANTED, N }; // the right side, from the edge inwards
 
 typedef struct {
     status_color_t color;
@@ -71,6 +72,7 @@ int status_layout(const status_in_t *in, int cols, status_piece_t *out)
     }
     if (in->locked) { snprintf(it[LOCKED].text, sizeof(it[LOCKED].text), "locked"); it[LOCKED].color = SC_WARN; shown[LOCKED] = true; }
     if (in->trial) { snprintf(it[TRIAL].text, sizeof(it[TRIAL].text), "trial"); it[TRIAL].color = SC_WARN; shown[TRIAL] = true; }
+    if (in->wanted) { snprintf(it[WANTED].text, sizeof(it[WANTED].text), STATUS_WANTED); it[WANTED].color = SC_CALL; shown[WANTED] = true; }
 
     char left[112], mods[48];
     snprintf(left, sizeof(left), "%s", in->left);

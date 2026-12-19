@@ -31,9 +31,12 @@ def screen():
     while "--- end" not in buf and time.time() < end:
         buf += s.read(8192).decode(errors="replace")
     lines = [l[1:] for l in buf.replace("\r", "").split("\n") if l.startswith("|")]
+    status = [l for l in buf.replace("\r", "").split("\n") if l.startswith("--- status ")]
     while lines and not lines[-1]:
         lines.pop()
     print("\n".join(lines), "\n" + "-" * 60, flush=True)
+    if status:  # the status bar, each piece in [ ] (newer firmware only)
+        print("status:", status[-1][len("--- status ") :], flush=True)
 
 
 for a in sys.argv[1:]:

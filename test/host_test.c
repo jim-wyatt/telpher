@@ -11,7 +11,7 @@
  *
  * Why on the PC: flashing the board takes a minute and shows little when
  * something goes wrong. The files tested here (term.c, render.c, keymap.c,
- * clock_rule.c, statusbar.c and target.h) are plain C with no ESP-IDF calls,
+ * clock_rule.c, statusbar.c, gesture.c and target.h) are plain C with no ESP-IDF calls,
  * so the PC's gcc builds the very same code, and a test run takes a second.
  * The parts that touch hardware (screen.c, keyboard.c) are left out: this file
  * stands in for them, with a block of memory as the frame buffer and a key
@@ -34,6 +34,7 @@
 #include <unistd.h>
 
 #include "clock_rule.h"
+#include "gesture.h"
 #include "keymap.h"
 #include "render.h"
 #include "statusbar.h"
@@ -291,27 +292,42 @@ static void statusbar_unit(void)
     status_in_t odd = busy; // names with broken UTF-8 and wide, accented letters
     odd.wifi = "Caf\xc3\xa9 \xe2\x82 \xff\xfe net\xc3";
     status_in_t none = {.left = "tab5", .mods = "", .mods_short = "", .clock = "--:--", .zone = "", .wifi = "no Wi-Fi", .battery = -1};
-    const status_in_t *cases[] = {&calm, &busy, &back, &odd, &none};
-    static const char *const NAMES[] = {"calm", "busy", "scrolled back", "broken UTF-8", "nothing known"};
+    status_in_t wanted = busy; // all of it, and a program on the server asks for you
+    wanted.wanted = true;
+    const status_in_t *cases[] = {&calm, &busy, &back, &odd, &none, &wanted};
+    static const char *const NAMES[] = {"calm", "busy", "scrolled back", "broken UTF-8", "nothing known", "needs you"};
     uint32_t row[128];
     char line[600];
     for (int w = 0; w < 3; w++) {
-        for (int k = 0; k < 5; k++) {
+        for (int k = 0; k < 6; k++) {
             status_row(cases[k], COLS[w], row, line);
             printf("ok   status bar %3d cols, %-13s |%s|\n", COLS[w], NAMES[k], line);
         }
     }
     // What must always survive, even when the row is full
-    uint32_t r[80];
+    uint32_t r[128]; // also used at 128 columns below
     status_row(&busy, 80, r, line);
     assert(strstr(line, "14:05") && strstr(line, "VPN") && strstr(line, "+87%") && strstr(line, "locked") && strstr(line, "⌃"));
     status_row(&calm, 80, r, line);
     assert(strstr(line, "14:05 UTC") && strstr(line, "ssh tab5@hub") && strstr(line, "home-net")); // an ordinary row fits at 80
     status_row(&calm, 128, r, line);
     assert(strstr(line, "ssh tab5@hub") && strstr(line, "home-net") && strstr(line, "14:05 UTC")); // nothing shortened when there is room
+    // The "needs you" mark is never dropped, and comes as one piece of its own colour
+    for (int w = 0; w < 3; w++) {
+        status_piece_t p[STATUS_MAX_PIECES];
+        const int n = status_layout(&wanted, COLS[w], p);
+        int marks = 0;
+        for (int i = 0; i < n; i++) marks += p[i].color == SC_CALL && !strcmp(p[i].text, STATUS_WANTED);
+        assert(marks == 1);
+        status_row(&calm, COLS[w], row, line);
+        assert(!strstr(line, "✻")); // and only when asked for
+        const int m = status_layout(&calm, COLS[w], p);
+        for (int i = 0; i < m; i++) assert(p[i].color != SC_CALL);
+    }
+    printf("ok   status bar \"needs you\" mark at all three sizes, also when full\n");
     assert(status_bars(-40) == 4 && status_bars(-60) == 3 && status_bars(-70) == 2 && status_bars(-90) == 1);
     // Every character we use is in all three fonts
-    static const char *const USED = "0123456789:+%-.@ ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_/~…▂▄▆█↑⇧⇪⌃⌥";
+    static const char *const USED = "0123456789:+%-.@ ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_/~…▂▄▆█↑⇧⇪⌃⌥✻";
     for (int f = 0; f < 3; f++) {
         char path[400];
         snprintf(path, sizeof(path), "%.*s/../main/fonts/term%s.bin", (int)(strrchr(__FILE__, '/') - __FILE__), __FILE__, FONTS[f]);
@@ -365,6 +381,216 @@ static void target_unit(void)
 #undef TARGET
 }
 
+/* ---- Touch: drag to scroll, tap to go back (gesture.c) -------------------- */
+#define GEST(what, cond) do { if (!(cond)) { printf("FAIL touch %s\n", what); exit(1); } printf("ok   touch %s\n", what); } while (0)
+
+// The panel point under landscape (x, y): where render.c draws that pixel.
+static void panel_point(int x, int y, bool flip, int *px, int *py)
+{
+    static uint16_t fb[PANEL_W * PANEL_H];
+    memset(fb, 0, sizeof(fb));
+    render_fill(fb, flip, x, y, 1, 1, 0xffff);
+    for (int i = 0; i < PANEL_W * PANEL_H; i++) {
+        if (fb[i]) { *px = i % PANEL_W; *py = i / PANEL_W; return; }
+    }
+    assert(0);
+}
+
+// A finger put down at landscape (x, y0), moved in steps to y1, and lifted:
+// the lines it scrolled in all, and whether it was a tap.
+static int drag(bool flip, int cell_h, int x, int y0, int y1, int steps, uint32_t ms, bool *tap)
+{
+    gesture_t g = {0};
+    int px, py, lines = 0;
+    for (int i = 0; i <= steps; i++) {
+        panel_point(x, y0 + (y1 - y0) * i / (steps ? steps : 1), flip, &px, &py);
+        lines += gesture_feed(&g, 1, px, py, flip, cell_h, 1000 + ms * i / (steps ? steps : 1)).lines;
+    }
+    const gesture_out_t up = gesture_feed(&g, 0, 0, 0, flip, cell_h, 1000 + ms);
+    if (tap) *tap = up.tap;
+    return lines + up.lines;
+}
+
+static void gesture_unit(void)
+{
+    // The way back from render.c's picture to the landscape point, at the corners and inside
+    static const int XS[] = {0, 1, 640, SCREEN_W - 1}, YS[] = {0, 1, 360, SCREEN_H - 1};
+    for (int f = 0; f < 2; f++) {
+        for (int i = 0; i < 4; i++) {
+            for (int j = 0; j < 4; j++) {
+                int px, py, x, y;
+                panel_point(XS[i], YS[j], f, &px, &py);
+                gesture_landscape(px, py, f, &x, &y);
+                assert(x == XS[i] && y == YS[j]);
+            }
+        }
+    }
+    int x, y;
+    gesture_landscape(-5, 99999, false, &x, &y);
+    assert(x >= 0 && x < SCREEN_W && y >= 0 && y < SCREEN_H);
+    GEST("panel to landscape as render.c draws, also flipped, and kept on the glass", true);
+
+    bool tap;
+    static const int CELL[] = {20, 24, 32}; // the three fonts
+    for (int f = 0; f < 2; f++) {
+        for (int c = 0; c < 3; c++) {
+            const int h = CELL[c];
+            assert(drag(f, h, 600, 100, 100 + 5 * h, 10, 500, &tap) == 5 && !tap);
+            assert(drag(f, h, 600, 100 + 5 * h, 100, 10, 500, &tap) == -5 && !tap);
+            assert(drag(f, h, 600, 100, 100 + 5 * h, 100, 500, &tap) == 5);  // slowly, a pixel or so at a time
+            assert(drag(f, h, 600, 100, 100 + 5 * h + h - 1, 1, 100, &tap) == 5); // part of a line is not scrolled
+            assert(drag(f, h, 600, 100, 100 + 3 * h, 1, 100, &tap) == 3);  // quickly, one reading
+        }
+    }
+    GEST("drag down 5 lines: 5 back, up: 5 forward, at all three font sizes, slow or quick, flipped or not", true);
+
+    // The text follows the finger: half a line more, and the next whole one comes
+    gesture_t g = {0};
+    int px, py, sum = 0;
+    panel_point(600, 100, false, &px, &py);
+    sum += gesture_feed(&g, 1, px, py, false, 24, 0).lines;
+    panel_point(600, 136, false, &px, &py);
+    sum += gesture_feed(&g, 1, px, py, false, 24, 20).lines;
+    GEST("a line and a half: one line", sum == 1);
+    panel_point(600, 148, false, &px, &py);
+    sum += gesture_feed(&g, 1, px, py, false, 24, 40).lines;
+    GEST("and half a line more: two", sum == 2);
+    panel_point(600, 100, false, &px, &py);
+    sum += gesture_feed(&g, 1, px, py, false, 24, 60).lines;
+    GEST("back to where it began: none", sum == 0);
+    GEST("and lifting it there is no tap", !gesture_feed(&g, 0, 0, 0, false, 24, 80).tap);
+
+    assert(drag(false, 24, 600, 300, 300, 3, 150, &tap) == 0 && tap);
+    GEST("a short touch is a tap", tap);
+    assert(drag(true, 24, 600, 300, 300 + GESTURE_TAP_SLOP, 3, 150, &tap) == 0 && tap);
+    GEST("a finger may wander a little", tap);
+    drag(false, 24, 600, 300, 300 + GESTURE_TAP_SLOP + 1, 3, 150, &tap);
+    GEST("a little further: no tap", !tap);
+    drag(false, 24, 600, 300, 300, 3, GESTURE_TAP_MS + 1, &tap);
+    GEST("held too long: no tap", !tap);
+
+    // The status bar's row: the bottom cell_h pixels of the landscape picture
+    for (int f = 0; f < 2; f++) {
+        GEST(f ? "on the status bar (flipped): nothing" : "on the status bar: nothing",
+             drag(f, 32, 600, SCREEN_H - 32, SCREEN_H - 32 - 6 * 32, 6, 300, &tap) == 0 && !tap);
+        drag(f, 32, 600, SCREEN_H - 2, SCREEN_H - 2, 2, 100, &tap);
+        assert(!tap);
+        assert(drag(f, 32, 600, SCREEN_H - 33, SCREEN_H - 33 - 2 * 32, 2, 100, &tap) == -2); // the row above is the terminal's
+    }
+
+    // Two fingers: nothing more for that touch, also once one is lifted
+    g = (gesture_t){0};
+    sum = 0;
+    panel_point(600, 100, false, &px, &py);
+    sum += gesture_feed(&g, 1, px, py, false, 20, 0).lines;
+    sum += gesture_feed(&g, 2, px, py, false, 20, 20).lines;
+    panel_point(600, 300, false, &px, &py);
+    sum += gesture_feed(&g, 2, px, py, false, 20, 40).lines;
+    sum += gesture_feed(&g, 1, px, py, false, 20, 60).lines;
+    GEST("two fingers: no scrolling", sum == 0);
+    GEST("and no tap", !gesture_feed(&g, 0, 0, 0, false, 20, 80).tap);
+    GEST("the next touch counts again", drag(false, 20, 600, 100, 160, 3, 100, &tap) == 3);
+
+    // Upside down, the same finger movement on the glass scrolls the other way:
+    // what matters is the picture, which is turned too.
+    g = (gesture_t){0};
+    sum = gesture_feed(&g, 1, 300, 640, false, 20, 0).lines + gesture_feed(&g, 1, 360, 640, false, 20, 20).lines;
+    gesture_t h = {0};
+    const int flipped = gesture_feed(&h, 1, 300, 640, true, 20, 0).lines + gesture_feed(&h, 1, 360, 640, true, 20, 20).lines;
+    GEST("flipped: the same movement on the glass scrolls the other way", sum == 3 && flipped == -3);
+}
+
+/* ---- "Claude needs you": OSC 9 and OSC 777 (term.c) ------------------------ */
+static char s_screen_text[8192];
+static void collect(const char *line, void *arg)
+{
+    strncat(s_screen_text, line, sizeof(s_screen_text) - strlen(s_screen_text) - 2);
+    strcat(s_screen_text, "\n");
+}
+static const char *screen_text(void) { s_screen_text[0] = 0; term_dump_text(collect, NULL); return s_screen_text; }
+#define TW(s) term_write(s, sizeof(s) - 1)
+#define ATTN(what, cond) do { \
+        if (!(cond)) { printf("FAIL attention %s\n", what); exit(1); } \
+        printf("ok   attention %s\n", what); } while (0)
+
+static void attention_unit(void)
+{
+    // The exact bytes the hub sends; T counts milliseconds as the Tab5 would.
+    static const char CLAUDE[] = "\x1b]9;Claude\x1b\\";
+    uint32_t t = 500000;
+    char out[64];
+    const key_event_t key = {.code = KEY_CHAR, .cp = 'x'};
+    TW("\x1b[2J\x1b[H");
+    ATTN("off at the start", !term_attention(t));
+    TW("before");
+    TW(CLAUDE);
+    TW("after");
+    ATTN("OSC 9 puts the mark on", term_attention(t));
+    ATTN("its text is not on the screen", strstr(screen_text(), "beforeafter") && !strstr(s_screen_text, "Claude"));
+    ATTN("nothing is sent back", term_read_output(out, sizeof(out)) == 0);
+    term_key(&key);
+    term_discard_output();
+    ATTN("a key takes it off", !term_attention(t += 1000));
+
+    TW("\x1b]777;notify;Claude;Done\x07");
+    ATTN("OSC 777 puts it on too", term_attention(t += 1000));
+    ATTN("its text is not on the screen either", !strstr(screen_text(), "Claude") && !strstr(s_screen_text, "Done"));
+    term_reset();
+    ATTN("term_reset() takes it off (the session ended)", !term_attention(t += 1000));
+
+    TW("\x1b]2;Claude title\x07\x1b]0;x\x1b\\\x1b]1;y\x07\x1b]52;c;Q2xhdWRl\x07\x1b]8;;http://x\x07\x1b]99;z\x07\x1b]90;z\x07\x1b]7;z\x07");
+    ATTN("OSC 0, 1, 2, 7, 8, 52, 90 and 99 don't", !term_attention(t += 1000));
+    ATTN("and nothing of them is on the screen", !strstr(screen_text(), "Claude") && !strstr(s_screen_text, "http"));
+    TW("\x1b]9;Claude\x18"); // cancelled before its end: no request
+    ATTN("a sequence broken off with CAN doesn't", !term_attention(t += 1000));
+    TW("\x1b]9;Claude\x1b[0m"); // ESC then not '\': broken off too
+    ATTN("nor one ended by another escape sequence", !term_attention(t += 1000));
+
+    // Split between two reads from the network, at every possible place
+    for (size_t cut = 1; cut < sizeof(CLAUDE) - 1; cut++) {
+        term_write(CLAUDE, cut);
+        if (term_attention(t += 1000)) { printf("FAIL attention on after %zu of 12 bytes\n", cut); exit(1); }
+        term_write(CLAUDE + cut, sizeof(CLAUDE) - 1 - cut);
+        if (!term_attention(t += 1000)) { printf("FAIL attention split after byte %zu\n", cut); exit(1); }
+        term_key(&key);
+    }
+    term_discard_output();
+    ATTN("split across two term_write() calls, at each of the 11 places", true);
+    TW("\x1b]9;");
+    TW("Claude");
+    TW("\x1b");
+    TW("\\");
+    ATTN("split into four pieces, ESC and \\ apart", term_attention(t += 1000));
+    term_key(&key);
+    term_discard_output();
+
+    // A flood: a thousand requests, with a key after each. The mark goes on at
+    // most once a second, and a request that came too soon is shown later.
+    int on = 0;
+    t += 1000;
+    for (int i = 0; i < 1000; i++) {
+        TW(CLAUDE);
+        on += term_attention(t + i); // a thousand within one second
+        term_key(&key);
+    }
+    term_discard_output();
+    ATTN("a flood within a second puts it on once", on == 1);
+    TW(CLAUDE);
+    ATTN("the next too soon waits", !term_attention(t + 999));
+    ATTN("and is shown when the second is over", term_attention(t + 1000));
+    t += 1000;
+    for (int i = 0; i < 100; i++) TW(CLAUDE);
+    ATTN("many while it is on keep it on", term_attention(t + 10));
+    term_key(&key);
+    ATTN("and one key still takes it off", !term_attention(t + 20));
+    term_discard_output();
+    t += 5000;
+    TW("\x1b]9;Claude\x1b\\\x1b]9;Claude\x1b\\");
+    term_key(&key); // they all came before this key: answered
+    ATTN("a key also drops a request still waiting", !term_attention(t));
+    term_discard_output();
+}
+
 // All the unit tests; each prints "ok ..." and the first failure ends the
 // program with "FAIL ...". The key checks compare what the terminal would send
 // to the server (EXPECT) with the bytes a PC terminal sends for the same keys.
@@ -374,6 +600,7 @@ static int unit(void)
     target_unit();
     clock_unit();
     statusbar_unit();
+    gesture_unit();
     key_event_t e;
     term_init(24, 80);
     tap(2, 1, 0); EXPECT("q", "q");
@@ -394,6 +621,8 @@ static int unit(void)
     rel(2, 1, 10500); assert(!keymap_repeat(11000, &e)); printf("ok   key repeat\n");
     press(4, 0, 12000); press(4, 1, 12010); assert(keymap_event(0, 12, true, 12020, &e) && e.code == KEY_FONT_BIGGER);
     printf("ok   Ctrl+Alt+plus: font\n");
+    keymap_release_all();
+    attention_unit();
     return 0;
 }
 
