@@ -297,6 +297,17 @@ esp_err_t nvs_erase_key(nvs_handle_t h, const char *key)
     return ESP_OK;
 }
 
+esp_err_t nvs_erase_all(nvs_handle_t h)
+{
+    if (!handle_ok(h)) return ESP_ERR_NVS_INVALID_HANDLE;
+    if (s_handles[h].mode == NVS_READONLY) return ESP_ERR_NVS_READ_ONLY;
+    if (s_fail.erase) return s_fail.erase;
+    for (int i = s_nentries - 1; i >= 0; i--)
+        if (!strcmp(s_nvs[i].ns, s_handles[h].ns))
+            drop_entry(i, s_handles[h].mode == NVS_READWRITE_PURGE);
+    return ESP_OK;
+}
+
 esp_err_t nvs_purge_all(nvs_handle_t h)
 {
     if (!handle_ok(h)) return ESP_ERR_NVS_INVALID_HANDLE;
@@ -774,6 +785,25 @@ static void t_old_values_are_purged(void)
     setting_purge("wifi"); // can't even open it: nothing to say, nothing to give back
     CHECK(s_log_lines == 0);
     CHECK(open_handles() == 0);
+    s_fail.open_rw = 0;
+
+    // setting_clear(): every value of one namespace gone, also from the flash
+    // (erased before, too), and the others left as they were.
+    put("sshpins", "a", "PIN-A", NVS_TYPE_STR);
+    put("sshpins", "b", "PIN-B", NVS_TYPE_STR);
+    leave_behind("sshpins", "PIN-ERASED-BEFORE");
+    put("hosts", "hub", "HOST-HUB", NVS_TYPE_STR);
+    CHECK(setting_clear("sshpins"));
+    CHECK(!in_flash("PIN-A") && !in_flash("PIN-B") && !in_flash("PIN-ERASED-BEFORE"));
+    CHECK(in_flash("HOST-HUB") && s_log_lines == 0 && open_handles() == 0);
+    CHECK(setting_clear("never-written")); // nothing there: nothing to do
+    s_fail.erase = ESP_ERR_NVS_INVALID_STATE;
+    CHECK(!setting_clear("hosts") && in_flash("HOST-HUB") &&
+          logged("Clearing hosts: ESP_ERR_NVS_INVALID_STATE"));
+    s_fail.erase = 0;
+    s_fail.open_rw = ESP_ERR_NVS_NOT_INITIALIZED;
+    CHECK(!setting_clear("hosts") && in_flash("HOST-HUB") && open_handles() == 0);
+    s_fail.open_rw = 0;
 }
 
 // Names: NVS takes up to 15 characters. A longer one is refused, never cut to

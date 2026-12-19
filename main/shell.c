@@ -535,8 +535,18 @@ static void cmd_passphrase(int argc, char **argv)
         if (vault_state() == VAULT_OFF) { con_printf("There is no passphrase.\n"); return; }
         con_printf("This deletes the passphrase and this Tab5's SSH and WireGuard keys. New ones are\n"
                    "made when needed (" C_HI "key" C_0 ", " C_HI "vpn" C_0 "): your servers and the hub have to be told.\n");
+        con_printf("Saved hosts, their known and pinned keys, and " C_HI "auto" C_0 " go too.\n");
         if (!con_ask("Delete them? (yes/no) ", a, sizeof(a), false) || (a[0] | 32) != 'y') return;
-        if (!vault_forget()) con_printf(C_ERR "That did not work." C_0 "\n");
+        // Whoever forgets it needs no passphrase for anything afterwards. So
+        // nothing that decides whom this Tab5 trusts may stay behind: else a
+        // stranger could forget it and quietly send a saved name, and `auto`,
+        // to a server of their own. What is left plainly starts over.
+        bool ok = vault_forget();
+        ok = setting_clear("hosts") && ok;
+        ok = setting_clear("sshhosts") && ok;
+        ok = setting_clear("sshpins") && ok;
+        ok = setting_set(MY_SETTINGS, "auto", NULL) && ok;
+        if (!ok) con_printf(C_ERR "That did not work." C_0 "\n");
         vpn_restart();
     } else if (argc != 1) {
         con_printf("usage: passphrase           unlock the keys, or see if there is a passphrase\n"
