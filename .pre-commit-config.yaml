@@ -79,11 +79,18 @@ repos:
         additional_dependencies: ["cppcheck==1.5.3"]
         files: ^main/.*\.[ch]$|^\.cppcheck-suppressions$
         pass_filenames: false
+      - id: clang-format
+        name: clang-format (changed lines)
+        entry: tools/hooks/format_changed.sh
+        language: python
+        additional_dependencies: ["clang-format==18.1.8"]
+        files: \.[ch]$
+        exclude: ^(components/libvterm|managed_components)/
       - id: unit-tests
         name: unit tests (test/run.sh)
         entry: test/run.sh
         language: system
-        files: ^(main/(term|render|keymap|clock_rule|statusbar)\.[ch]|components/libvterm/|test/(host_test\.c|run\.sh))
+        files: ^(main/(term|render|keymap|clock_rule|statusbar|gesture)\.[ch]|components/libvterm/|test/(host_test\.c|run\.sh))
         pass_filenames: false
       - id: site-check
         name: site build and check
