@@ -11,6 +11,7 @@ Wi-Fi link to the ESP32-C6.
 | File | Job |
 |---|---|
 | `main/term.c` | the terminal: libvterm, 1000 lines of history, key encoding, the "needs you" mark (OSC 9 / 777, the bell), mouse-wheel turns |
+| `main/main.c`, `main/app.h` | where the app starts (`app_main()`, which starts the tasks), and the map of what each file offers the others |
 | `main/render.c` | one character cell → frame-buffer pixels |
 | `main/keymap.c` | key positions → characters and special keys |
 | `main/screen.c` | panel, 60 Hz drawing task, status bar, lock screen (tested on the PC, with stand-ins for ESP-IDF and a frame buffer in memory) |
@@ -18,6 +19,8 @@ Wi-Fi link to the ESP32-C6.
 | `main/keyboard.c`, `main/usbkeys.c` | the I2C keyboard (can be plugged in at any time) and typing over USB; what the bytes typed over USB mean (both tested on the PC; `keyboard.c` with stand-ins for ESP-IDF, a fake keyboard and a fake USB cable) |
 | `main/touch.c`, `main/gesture.c` | the touch panel: drag to scroll the history, tap to go back; what a touch means (both tested on the PC) |
 | `main/shell.c`, `main/ping.c` | line editor, history, commands (both tested on the PC, with stand-ins for ESP-IDF from `test/stubs`) |
+| `main/target.h` | `user@host:port` taken apart (tested on the PC and fuzzed: `test/libfuzzer/target.c`) |
+| `main/Kconfig.projbuild` | the app's build options for `idf.py menuconfig` (only the time zone shown until `tz` saves one) |
 | `main/ssh.c` | the SSH client |
 | `main/vpn.c` | the WireGuard tunnel |
 | `main/vault.c` | the SSH and WireGuard private keys and the WireGuard preshared key, behind a passphrase if there is one |
@@ -116,6 +119,8 @@ one line. In a full-screen program that asked for mouse reports (tmux with `mous
 `mouse=a`), `term_scroll_at()` turns those lines into mouse-wheel turns at the cell where the drag
 began; that is all touch ever sends to a session. It is not counted by `keys_idle_ms()`, so it
 can't keep the Tab5 from locking itself.
+can't keep the Tab5 from locking itself. Every key that reaches the key queue is counted: also keys typed over
+USB and the repeats of a key held down (`usb keys off` stops the USB ones).
 
 ## "Needs you": OSC 9, OSC 777 and the bell
 
@@ -138,7 +143,7 @@ shells and vim ring it while you type, and that is no request.
   short hash of host:port, with host:port in the value, and an entry is used,
   replaced or removed only for the host:port it names.
 - **Login.** This board's Ed25519 key first (made the first time you type
-  `key`), then a password.
+  `key`), then a password, or keyboard-interactive if the server offers that instead.
 - **Stack.** The key exchange includes a post-quantum part (ML-KEM) that needs
   about 40 KB of stack, so the shell task has 80 KB.
 - **What is offered.** Key exchanges with elliptic curves only (ML-KEM with
