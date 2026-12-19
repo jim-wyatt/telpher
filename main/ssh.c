@@ -113,7 +113,14 @@ static ssh_key load_key(bool create)
     if (have == SECRET_LOCKED || have == SECRET_BAD) return NULL; // there is one: don't make another
     if (!create) return NULL;
     char *out = NULL;
+    // libssh 0.12 replaced ssh_pki_generate() (still there, but deprecated); the
+    // PC tests link the system's libssh, which may be older.
+    // 0x000c00 is 0.12.0, as SSH_VERSION_INT() makes it; NULL means the defaults.
+#if defined(LIBSSH_VERSION_INT) && LIBSSH_VERSION_INT >= 0x000c00
+    if (ssh_pki_generate_key(SSH_KEYTYPE_ED25519, NULL, &key) != SSH_OK) return NULL;
+#else
     if (ssh_pki_generate(SSH_KEYTYPE_ED25519, 0, &key) != SSH_OK) return NULL;
+#endif
     if (ssh_pki_export_privkey_base64(key, NULL, NULL, NULL, &out) == SSH_OK) {
         const bool saved = secret_set("ssh", "key", out);
         wipe(out, strlen(out));
