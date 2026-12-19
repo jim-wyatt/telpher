@@ -116,11 +116,14 @@ static void build_status(cell_t *row)
 {
     static battery_t bat;
     static net_info_t net;
+    static bool locked;
     static int64_t next_us;
-    if (esp_timer_get_time() >= next_us) { // these ask other chips: once a second is plenty
+    // These ask other chips or the flash: once a second is plenty.
+    if (esp_timer_get_time() >= next_us) {
         next_us = esp_timer_get_time() + 1000000;
         bat = board_battery();
         net = net_info();
+        locked = vault_looks_locked(); // never waits, also while a passphrase is being set
     }
     for (int c = 0; c < s_cols; c++) row[c] = (cell_t){.cp = ' ', .fg = 0, .bg = rgb565(BAR_BG)};
 
@@ -156,13 +159,18 @@ static void build_status(cell_t *row)
         .mods_short = mods_short,
         .clock = clock,
         .zone = zone,
-        .wifi = up ? net.ssid : net.state == NET_STARTING || net.state == NET_JOINING ? "Wi-Fi..." : "no Wi-Fi",
+        .wifi = up                                                      ? net.ssid
+                : net.state == NET_STARTING || net.state == NET_JOINING ? "Wi-Fi..."
+                                                                        : "no Wi-Fi",
         .wifi_up = up,
         .bars = up ? status_bars(net.rssi) : 0,
         .battery = bat.valid ? bat.percent : -1,
         .charging = bat.charging,
-        .vpn = v == VPN_NONE ? 0 : v == VPN_UP ? 2 : v == VPN_FAILED ? 3 : 1,
-        .locked = vault_state() == VAULT_LOCKED,
+        .vpn = v == VPN_NONE     ? 0
+               : v == VPN_UP     ? 2
+               : v == VPN_FAILED ? 3
+                                 : 1,
+        .locked = locked,
         .trial = update_on_trial(),
         .wanted = s_wanted,
     };

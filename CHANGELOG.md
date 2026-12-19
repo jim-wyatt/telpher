@@ -12,6 +12,8 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   trying to connect again, and a session's "needs you" mark was cleared before the lock screen could show it.
 - The Tab5 now locks itself after the pause also when the passphrase was skipped at start: a session
   logged in with a server's password stayed open on the screen for good.
+- The screen no longer stands still for seconds while a passphrase is set: the status bar
+  waited for the vault, which is busy then, and asked it 60 times a second.
 
 ### Security
 
