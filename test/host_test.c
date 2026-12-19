@@ -11,7 +11,8 @@
  *
  * Why on the PC: flashing the board takes a minute and shows little when
  * something goes wrong. The files tested here (term.c, render.c, keymap.c,
- * clock_rule.c, statusbar.c, gesture.c and target.h) are plain C with no ESP-IDF calls,
+ * clock_rule.c, statusbar.c, gesture.c, usbkeys.c, target.h and the RX8130 clock
+ * chip's rx8130_decode.c) are plain C with no ESP-IDF calls,
  * so the PC's gcc builds the very same code, and a test run takes a second.
  * The parts that touch hardware (screen.c, keyboard.c) are left out: this file
  * stands in for them, with a block of memory as the frame buffer and a key
@@ -37,8 +38,10 @@
 #include "gesture.h"
 #include "keymap.h"
 #include "render.h"
+#include "rx8130_decode.h"
 #include "statusbar.h"
 #include "target.h"
+#include "usbkeys.h"
 
 static uint32_t now_ms(void)
 {
@@ -326,6 +329,19 @@ static void statusbar_unit(void)
     }
     printf("ok   status bar \"needs you\" mark at all three sizes, also when full\n");
     assert(status_bars(-40) == 4 && status_bars(-60) == 3 && status_bars(-70) == 2 && status_bars(-90) == 1);
+    // The Wi-Fi screen once had thresholds of its own and showed 3 bars where the bottom row had 2
+    for (int rssi = -100; rssi <= -20; rssi++) {
+        const char *p = status_bars_text(rssi);
+        int bars = 0, cols = 0;
+        for (; *p; cols++)
+            bars += render_utf8(&p) != ' ';
+        if (bars != status_bars(rssi) || cols != 4) {
+            printf("FAIL Wi-Fi screen at %d dBm: \"%s\", the bottom row shows %d\n", rssi,
+                   status_bars_text(rssi), status_bars(rssi));
+            exit(1);
+        }
+    }
+    printf("ok   the Wi-Fi screen shows as many bars as the bottom row\n");
     // Every character we use is in all three fonts
     static const char *const USED = "0123456789:+%-.@ ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_/~…▂▄▆█↑⇧⇪⌃⌥✻";
     for (int f = 0; f < 3; f++) {
@@ -341,6 +357,118 @@ static void statusbar_unit(void)
         for (const char *p = USED; *p;) { const uint32_t cp = render_utf8(&p); assert(cp == ' ' || font_has(&ft, cp)); }
         printf("ok   status bar characters are all in the %s font\n", FONTS[f]);
     }
+}
+
+/* ---- Typing over USB (usbkeys.c) ------------------------------------------ */
+// The keys that bytes from USB give, as text: "a<Enter>C-c". quiet: then 30 ms
+// pass with nothing more.
+static const char *usb_keys(usbkeys_t *u, const char *bytes, size_t n, bool quiet)
+{
+    static const char *const NAMES[] = {
+        [KEY_ENTER] = "<Enter>", [KEY_TAB] = "<Tab>",   [KEY_BACKSPACE] = "<BS>",
+        [KEY_ESC] = "<Esc>",     [KEY_DEL] = "<Del>",   [KEY_UP] = "<Up>",
+        [KEY_DOWN] = "<Down>",   [KEY_LEFT] = "<Left>", [KEY_RIGHT] = "<Right>",
+        [KEY_HOME] = "<Home>",   [KEY_END] = "<End>",   [KEY_PGUP] = "<PgUp>",
+        [KEY_PGDN] = "<PgDn>"};
+    static char out[200];
+    out[0] = 0;
+    key_event_t k;
+    for (size_t i = 0; i < n + quiet; i++) {
+        const usbkeys_result_t r = i < n                  ? usbkeys_byte(u, (uint8_t)bytes[i], &k)
+                                   : usbkeys_quiet(u, &k) ? USBKEYS_KEY
+                                                          : USBKEYS_NOTHING;
+        if (r == USBKEYS_DUMP) strcat(out, "<dump>");
+        if (r != USBKEYS_KEY) continue;
+        if (k.mods & MOD_CTRL) strcat(out, "C-");
+        if (k.mods & MOD_ALT) strcat(out, "M-");
+        if (k.mods & MOD_SHIFT) strcat(out, "S-");
+        if (k.code == KEY_CHAR)
+            sprintf(out + strlen(out), "%c", (char)k.cp);
+        else
+            strcat(out, k.code < sizeof(NAMES) / sizeof(*NAMES) && NAMES[k.code] ? NAMES[k.code]
+                                                                                 : "<?>");
+    }
+    return out;
+}
+#define USB(what, bytes, want) USB_QUIET(what, bytes, false, want)
+#define USB_QUIET(what, bytes, quiet, want)                              \
+    do {                                                                 \
+        usbkeys_t u = {0};                                               \
+        const char *got = usb_keys(&u, bytes, sizeof(bytes) - 1, quiet); \
+        if (strcmp(got, want)) {                                         \
+            printf("FAIL usb %s: %s, not %s\n", what, got, want);        \
+            exit(1);                                                     \
+        }                                                                \
+        printf("ok   usb %s\n", what);                                   \
+    } while (0)
+
+static void usbkeys_unit(void)
+{
+    USB("letters", "ab", "ab");
+    USB("CR is Enter", "a\r", "a<Enter>");
+    USB("LF is Enter", "a\n", "a<Enter>");
+    USB("CR LF is one Enter", "a\r\nb", "a<Enter>b");
+    USB("CR LF twice: two Enters", "\r\n\r\n", "<Enter><Enter>");
+    USB("CR CR: two Enters", "\r\r", "<Enter><Enter>");
+    USB("LF LF: two Enters", "\n\n", "<Enter><Enter>");
+    USB("LF CR: two Enters", "\n\r", "<Enter><Enter>");
+    USB("ESC CR is Alt+Enter, LF after it an Enter", "\x1b\r\n", "M-<Enter><Enter>");
+    usbkeys_t u = {0};
+    usb_keys(&u, "\r", 1, false);
+    if (strcmp(usb_keys(&u, "\n", 1, false), "")) {
+        printf("FAIL usb CR and LF in two reads: two Enters\n");
+        exit(1);
+    }
+    printf("ok   usb CR LF in two reads is one Enter\n");
+    USB("Up, Ctrl+Right", "\x1b[A\x1b[1;5C", "<Up>C-<Right>");
+    USB("Home and End in application mode", "\x1bOH\x1bOF", "<Home><End>");
+    USB("Del, PgUp, PgDn", "\x1b[3~\x1b[5~\x1b[6~", "<Del><PgUp><PgDn>");
+    USB("an unknown sequence: nothing", "\x1b[2~x", "x");
+    USB("Alt+x", "\x1bx", "M-x");
+    USB_QUIET("a lone ESC is Esc after a pause", "\x1b", true, "<Esc>");
+    USB_QUIET("no Esc while nothing waits", "a", true, "a");
+    USB("Ctrl+C, Ctrl+\\ and Ctrl+Space", "\x03\x1c\x00", "C-cC-\\C- ");
+    USB("Tab, Backspace (DEL and BS)", "\t\x7f\b", "<Tab><BS><BS>");
+    USB("Ctrl+T asks for the screen as text", "\x14", "<dump>");
+    USB("bytes above 127: nothing", "\x80\xc3\xa9", "");
+}
+
+/* ---- The RX8130 clock chip's registers (components/rx8130/rx8130_decode.c) ---- */
+#define RTC(what, want, ...)                       \
+    do {                                           \
+        const uint8_t r[7] = {__VA_ARGS__};        \
+        struct tm t;                               \
+        if (rx8130_decode_time(r, &t) != (want)) { \
+            printf("FAIL clock chip %s\n", what);  \
+            exit(1);                               \
+        }                                          \
+        printf("ok   clock chip %s\n", what);      \
+    } while (0)
+
+static void rtc_unit(void)
+{
+    // seconds, minutes, hours, weekday (one bit per day), day, month, year (2000 + it)
+    const uint8_t r[7] = {0x45, 0x59, 0x23, 0x10, 0x31, 0x12, 0x26};
+    struct tm t;
+    assert(rx8130_decode_time(r, &t) && t.tm_sec == 45 && t.tm_min == 59 && t.tm_hour == 23 &&
+           t.tm_wday == 4 && t.tm_mday == 31 && t.tm_mon == 11 && t.tm_year == 126);
+    printf("ok   clock chip 2026-12-31 23:59:45\n");
+    RTC("ignores the top bit of the seconds", true, 0x80, 0x00, 0x00, 0x01, 0x01, 0x01, 0x00);
+    RTC("29 February in a leap year", true, 0x00, 0x00, 0x00, 0x01, 0x29, 0x02, 0x28);
+    RTC("29 February in another year", false, 0x00, 0x00, 0x00, 0x01, 0x29, 0x02, 0x27);
+    RTC("31 April", false, 0x00, 0x00, 0x00, 0x01, 0x31, 0x04, 0x27);
+    RTC("60 seconds", false, 0x60, 0x00, 0x00, 0x01, 0x01, 0x01, 0x27);
+    RTC("24 hours", false, 0x00, 0x00, 0x24, 0x01, 0x01, 0x01, 0x27);
+    RTC("month 0", false, 0x00, 0x00, 0x00, 0x01, 0x01, 0x00, 0x27);
+    RTC("month 13", false, 0x00, 0x00, 0x00, 0x01, 0x01, 0x13, 0x27);
+    RTC("day 0", false, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x27);
+    // A digit above 9 in any field: some still give a number in range (0x1A minutes is "20")
+    RTC("seconds digit above 9", false, 0x0A, 0x00, 0x00, 0x01, 0x01, 0x01, 0x27);
+    RTC("minutes digit above 9", false, 0x00, 0x1A, 0x00, 0x01, 0x01, 0x01, 0x27);
+    RTC("hours digit above 9", false, 0x00, 0x00, 0x0A, 0x01, 0x01, 0x01, 0x27);
+    RTC("day digit above 9", false, 0x00, 0x00, 0x00, 0x01, 0x1A, 0x01, 0x27);
+    RTC("month digit above 9", false, 0x00, 0x00, 0x00, 0x01, 0x01, 0x0A, 0x27);
+    RTC("year digit above 9", false, 0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0x2A);
 }
 
 /* ---- user@host:port (target.h) ----------------------------------------------------- */
@@ -996,6 +1124,8 @@ static int unit(void)
     clock_unit();
     statusbar_unit();
     gesture_unit();
+    usbkeys_unit();
+    rtc_unit();
     key_event_t e;
     term_init(24, 80);
     tap(2, 1, 0); EXPECT("q", "q");
