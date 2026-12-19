@@ -25,6 +25,8 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   longer carries its build date.
 - A pre-commit hook runs clang-format 18 on the changed lines of C files, as CI's
   `format` job does, so a pull request no longer fails there first.
+- `host add` refuses what `ssh` would refuse later (a bad port, odd characters in the host, a name
+  with an @ in it), instead of saving it.
 
 ### Fixed
 
