@@ -1,5 +1,6 @@
 /*
- * The two private keys (SSH and WireGuard), if you like behind a passphrase.
+ * The secret keys (SSH and WireGuard, and a WireGuard preshared key if there
+ * is one), if you like behind a passphrase.
  * No ESP-IDF in here, so test/vault.sh checks this on the PC.
  *
  * The code is in vault.c, whose header explains Argon2id and the encryption.
@@ -19,8 +20,8 @@ typedef enum {
     SECRET_BAD,    // damaged
 } secret_t;
 
-// Like setting_get() and setting_set() (board.c), for ssh/key and vpn/priv
-// only. Safe to call from any task.
+// Like setting_get() and setting_set() (board.c), for ssh/key, vpn/priv and
+// vpn/psk only. Safe to call from any task.
 secret_t secret_get(const char *ns, const char *key, char *out, size_t cap);
 bool secret_set(const char *ns, const char *key, const char *value); // NULL: erase. False: locked, or not saved
 

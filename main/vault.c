@@ -2,7 +2,7 @@
  * Keeps this board's private keys encrypted in flash, so that somebody who
  * finds or takes the Tab5 can't read them out with a USB cable.
  *
- *   passphrase --Argon2id--> key --opens--> data key --opens--> the two secrets
+ *   passphrase --Argon2id--> key --opens--> data key --opens--> the secrets
  *
  * Argon2id turns a passphrase into a key. It is slow on purpose and needs a lot
  * of memory, so each guess costs an attacker real time and money too. A random
@@ -23,8 +23,9 @@
  *   lock       the data key, encrypted, and how to get from the passphrase to it.
  *              If it exists, there is a passphrase: also if it can't be read.
  *   fails      wrong guesses since the last right one, for the waiting time
- *   ssh.key, vpn.priv   the secrets, encrypted
- * Without a passphrase they are where they always were: ssh/key and vpn/priv.
+ *   ssh.key, vpn.priv, vpn.psk   the secrets, encrypted
+ * Without a passphrase they are where they always were: ssh/key, vpn/priv and
+ * vpn/psk (the WireGuard preshared key, if there is one).
  *
  * Both tasks that need a secret (shell, vpn) come through here: s_mutex.
  * (A task is a FreeRTOS thread. A mutex lets only one task at a time past
@@ -32,7 +33,7 @@
  * FreeRTOS, and they work on the PC too, for the test.)
  *
  * Works with: vault.h (the interface), board.c (the settings store), ssh.c and
- * vpn.c (the two secrets), shell.c (the `passphrase` and `lock` commands).
+ * vpn.c (the secrets), shell.c (the `passphrase` and `lock` commands).
  * test/vault.sh builds this file on the PC. docs/how-it-works.md:
  * "Passphrase".
  */
@@ -355,7 +356,7 @@ bool vault_unlock(const char *passphrase)
     return ok;
 }
 
-// No passphrase yet: make a data key, seal both secrets with it, then write the
+// No passphrase yet: make a data key, seal the secrets with it, then write the
 // lock, and only then delete the readable copies. Already one: write a new
 // lock for the same data key, the secrets stay as they are.
 bool vault_protect(const char *passphrase)
