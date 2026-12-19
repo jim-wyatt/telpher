@@ -53,6 +53,19 @@ never() { if grep -aqF -- "$1" <<<"$2"; then echo "FAIL this must not happen: $1
 server "$b/host1"
 o=$(run "no" "" "echo hi");                       check "unknown server: asks, 'no' stops" "result 2" "$o"; never "|hi" "$o"
 o=$(run "yes" "" 'echo "$TERM $(stty size)"');    check "key login, terminal type and size" "|xterm-256color 29 106" "$o"
+# The known key is saved with its name. An entry without one (from an older version)
+# counts and gets it; another server's entry in the same slot is not used or replaced.
+kh=("$b"/set/sshhosts.*); me="127.0.0.1:${PORT:-2299}"; saved=$(cat "${kh[0]}")
+same() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: '$2'"; exit 1; fi; } # what, is, should be
+same "known key: saved with its name" "${#kh[@]} ${saved:0:7} ${saved#* }" "1 SHA256: $me"
+printf '%s' "${saved%% *}" > "${kh[0]}"
+o=$(run "" "" "echo hi");                         check "known key without a name: counts" "|hi" "$o"; never "Trust it" "$o"
+same "  and gets its name" "$(cat "${kh[0]}")" "$saved"
+printf '%s other.example:22' "${saved%% *}" > "${kh[0]}"
+o=$(run "no" "" "echo hi");                       check "another server's entry in the slot: not used" "Trust it" "$o"; never "|hi" "$o"
+o=$(run "yes" "" "echo hi");                      check "  nor replaced" "other.example:22 has its place" "$o"; check "  but this time connects" "|hi" "$o"
+same "  the entry is unchanged" "$(cat "${kh[0]}")" "${saved%% *} other.example:22"
+printf '%s' "$saved" > "${kh[0]}"
 o=$(run "" $'~%~stty size\n~exit\n' "");          check "login shell; new size after a font change" "|22 80" "$o"
 o=$(run "" $'~sleep 60\n~^c~echo back$((1+1))\n~exit\n' ""); check "Ctrl+C reaches the other side" "|back2" "$o"
 o=$(run "" $'~vi -u NONE\n~~!' "");               check "disconnect key, leaves the full-screen program" "result 0" "$o"

@@ -240,6 +240,27 @@ bool ssh_unpin_host(const char *host, int port)
     return setting_set("sshpins", slot, NULL);
 }
 
+// A known key is saved as "SHA256:... host:port". The slot is only a short hash
+// of the name, so the name is kept too: a name made to land in another server's
+// slot must not inherit that server's key, nor replace it. Keys saved before
+// names were kept are only "SHA256:..."; they count, and get the name when used.
+// Returns the name in SAVED if it is another server's, else NULL.
+static const char *other_host(const char *saved, const ssh_target_t *t)
+{
+    const char *name = strchr(saved, ' ');
+    char mine[80];
+    if (!name) return NULL;
+    snprintf(mine, sizeof(mine), "%s:%d", t->host, t->port);
+    return strcmp(name + 1, mine) ? name + 1 : NULL;
+}
+
+static bool save_known(const char *slot, const char *fp, const ssh_target_t *t)
+{
+    char v[160];
+    snprintf(v, sizeof(v), "%s %s:%d", fp, t->host, t->port);
+    return setting_set("sshhosts", slot, v);
+}
+
 // Is the server the one we know? Pinned: its key must be the pinned one.
 // Known: it must be the saved one. New: ask, and save it if you say yes.
 // False: don't go on (no password or key has been offered yet).
@@ -251,7 +272,8 @@ static bool check_host(ssh_session s, const ssh_target_t *t)
     if (ssh_get_server_publickey(s, &key) != SSH_OK) return false;
     const int rc = ssh_get_publickey_hash(key, SSH_PUBLICKEY_HASH_SHA256, &hash, &len);
     const char *type = ssh_key_type_to_char(ssh_key_type(key));
-    char fp[80] = "", known[80], slot[16];
+    char fp[80] = "", known[160], slot[16];
+    const char *other = NULL;
     if (rc == SSH_OK) {
         char *f = ssh_get_fingerprint_hash(SSH_PUBLICKEY_HASH_SHA256, hash, len);
         if (f) snprintf(fp, sizeof(fp), "%s", f);
@@ -270,8 +292,11 @@ static bool check_host(ssh_session s, const ssh_target_t *t)
                        "  pinned: %s %s\n  shown:  %s %s\n"
                        "Only if you know the server got a new key: host unpin %s%s\n",
                        pin_type, pin_fp, type, fp, t->host, t->port != 22 ? " (with :port)" : "");
-    } else if (setting_get("sshhosts", slot, known, sizeof(known))) {
+    } else if (setting_get("sshhosts", slot, known, sizeof(known)) && !(other = other_host(known, t))) {
+        char *name = strchr(known, ' ');
+        if (name) *name = '\0'; // only the key is compared and shown
         ok = strcmp(known, fp) == 0;
+        if (ok && !name) save_known(slot, fp, t); // saved before names were kept: add it
         if (!ok) {
             con_printf("\n" C_ERR "THE SERVER'S KEY HAS CHANGED" C_0 " - not connecting.\n"
                        "Either the server was reinstalled, or something is pretending to be it.\n"
@@ -284,7 +309,10 @@ static bool check_host(ssh_session s, const ssh_target_t *t)
         char answer[8];
         con_printf("First connection to %s. Its %s key is\n  " C_HI "%s" C_0 "\n", t->host, type, fp);
         if (con_ask("Trust it and continue? (yes/no) ", answer, sizeof(answer), false) && (answer[0] | 32) == 'y') {
-            if (!setting_set("sshhosts", slot, fp)) con_printf("It can't be saved, so you will be asked again.\n");
+            if (other)
+                con_printf("It can't be saved: %s has its place. You will be asked again.\n", other);
+            else if (!save_known(slot, fp, t))
+                con_printf("It can't be saved, so you will be asked again.\n");
             ok = true;
         }
     }
