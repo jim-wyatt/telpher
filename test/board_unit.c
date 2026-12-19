@@ -1035,12 +1035,23 @@ static void t_battery(void)
     ina.volts = 7.2f;
     ina.amps = -0.5f; // the current reads negative while charging
     battery_t b = board_battery();
-    CHECK(b.valid && b.usb && b.charging && b.percent == 50);
+    CHECK(b.valid && b.usb && b.charging &&
+          b.percent == 7); // 7.2 V is the charger's push: about 7.1 V in the cells
     ina.amps = 0.3f;
     b = board_battery();
     CHECK(b.valid && b.usb && !b.charging);
-    ina.amps = -0.01f; // too little to call it charging
+    ina.amps = -0.02f; // too little to call it charging, from off
     CHECK(!board_battery().charging);
+    ina.amps = -0.5f;
+    CHECK(board_battery().charging);
+    ina.amps = -0.02f; // once on, a taper keeps it on
+    CHECK(board_battery().charging);
+    ina.amps = -0.005f;
+    CHECK(!board_battery().charging);
+    ina.volts = 8.35f; // full: the charger has all but stopped
+    ina.amps = -0.03f;
+    CHECK(board_battery().percent == 100);
+    ina.volts = 7.2f;
     ex.usb = false;
     ina.amps = -0.5f;
     b = board_battery();

@@ -90,7 +90,7 @@ repos:
         name: unit tests (test/run.sh)
         entry: test/run.sh
         language: system
-        files: ^(main/(term|render|keymap|clock_rule|statusbar|gesture|usbkeys|shell|net|app|target|vault|vpn|update|ping|keyboard|touch|wifi_ui|board|screen)\.[ch]|main/fonts/|components/rx8130/rx8130_decode\.[ch]|components/(ina226|rx8130)/include/|components/libvterm/|test/(host_test\.c|shell_test\.c|(net|keyboard|touch|ping|wifi|board|screen)_unit\.c|run\.sh|stubs/))
+        files: ^(main/(term|render|keymap|clock_rule|battery_rule|statusbar|gesture|usbkeys|shell|net|app|target|vault|vpn|update|ping|keyboard|touch|wifi_ui|board|screen)\.[ch]|main/fonts/|components/rx8130/rx8130_decode\.[ch]|components/(ina226|rx8130)/include/|components/libvterm/|test/(host_test\.c|shell_test\.c|(net|keyboard|touch|ping|wifi|board|battery|screen)_unit\.c|run\.sh|stubs/))
         pass_filenames: false
       - id: site-check
         name: site build and check

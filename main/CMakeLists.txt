@@ -12,7 +12,7 @@
 # The components listed in idf_component.yml (board support, libssh,
 # WireGuard, the Wi-Fi link) need not be repeated here: ESP-IDF adds them.
 idf_component_register(
-    SRCS "main.c" "term.c" "render.c" "keymap.c" "clock_rule.c" "statusbar.c" "gesture.c" "usbkeys.c"  # portable core (see test/)
+    SRCS "main.c" "term.c" "render.c" "keymap.c" "clock_rule.c" "battery_rule.c" "statusbar.c" "gesture.c" "usbkeys.c"  # portable core (see test/)
          "screen.c" "keyboard.c" "touch.c" "board.c" "net.c" "vpn.c" "wifi_ui.c" "shell.c" "ssh.c" "ping.c"
          "update.c" "manifest.c" "vault.c"
     PRIV_REQUIRES libvterm rx8130 ina226 c6_sdio_fix esphome__libsodium argon2

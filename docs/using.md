@@ -76,7 +76,7 @@ full, ⇪ ⇧ ⌃ ⌥ stand for the first four), or how far you have scrolled ba
 - `trial`: a new version has not yet proved itself; see [updates.md](updates.md#what-keeps-it-safe).
 - `VPN`: green when the WireGuard tunnel is up, red when it doesn't answer, grey otherwise.
 - the Wi-Fi name and signal bars,
-- the battery (`+` while charging, red below 15%). When it reaches 10% without a charger, `battery low` on red
+- the battery (`+` while charging, red below 15%; the percent is an estimate from the voltage and the current, and shows 100% when the charger is done). When it reaches 10% without a charger, `battery low` on red
   stands next to it for a minute, once; it comes again only after the battery was charged above 10%.
   A charger ends it at once,
 - the time and its zone: `--:--` until the network has told the time, and `UTC` until you set a zone with `tz`.
@@ -101,7 +101,8 @@ signal bars in the status bar. If it fails the screen says why: "not found (too 
 "wrong password?", or "its security type isn't supported (WPA2 or WPA3 with a password, or open)".
 The Tab5 has a 2.4 GHz radio only: a network that is 5 GHz only never shows up.
 
-`info` shows the state of everything: the Wi-Fi name, address and signal, battery, version.
+`info` shows the state of everything: the Wi-Fi name, address and signal, battery, version. The power row gives volts, amps and watts
+the way a USB power meter does (`0.52 A in`: into the battery, `out`: out of it), so you can compare the two.
 
 ## 2. The clock
 
