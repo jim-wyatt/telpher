@@ -292,6 +292,26 @@ static bool check_host(ssh_session s, const ssh_target_t *t)
     return ok;
 }
 
+/* ---- End a session ------------------------------------------------------- */
+// Ends the session and frees everything, also the socket.
+// The socket must be closed exactly once. Closed twice, the second close() may
+// hit a socket another task has opened since under the same number; not closed,
+// every session keeps one, and after a few (the Tab5 has 10) no connection can
+// be made until a restart. ssh_disconnect() can't be used for that: it forgets
+// a socket it was given without closing it, unless sending its goodbye fails,
+// and then it closes it, and afterwards there is no telling which happened.
+// ssh_free() closes the socket if libssh still holds it, and libssh lets go of
+// it whenever it closes it itself (a reset, a failed write). So no goodbye
+// message: the server sees the connection close, which ends the session as well.
+static void hang_up(ssh_session s, ssh_channel ch)
+{
+    if (ch) {
+        ssh_channel_close(ch);
+        ssh_channel_free(ch);
+    }
+    ssh_free(s);
+}
+
 /* ---- Log in -------------------------------------------------------------- */
 // The login runs in libssh's non-blocking mode, and we call again while it says
 // SSH_AUTH_AGAIN. In blocking mode a hostile server can hang us for good: with
@@ -544,7 +564,7 @@ static ssh_session log_in_to(const ssh_target_t *t, ssh_result_t *why)
     ssh_options_set(s, SSH_OPTIONS_PORT, &t->port);
     ssh_options_set(s, SSH_OPTIONS_USER, t->user);
     ssh_options_set(s, SSH_OPTIONS_TIMEOUT, &timeout_s);
-    ssh_options_set(s, SSH_OPTIONS_FD, &fd); // ours to close: libssh leaves a socket it was given open
+    ssh_options_set(s, SSH_OPTIONS_FD, &fd); // from now on hang_up() closes it
     ssh_options_set(s, SSH_OPTIONS_KEY_EXCHANGE, KEY_EXCHANGES);
     char pin_type[32], pin_fp[64];
     if (pin_get(t->host, t->port, pin_type, pin_fp)) // offer only the pinned type: no falling back to another key
@@ -570,28 +590,8 @@ static ssh_session log_in_to(const ssh_target_t *t, ssh_result_t *why)
         ssh_options_set(s, SSH_OPTIONS_TIMEOUT, &answer_s);
         return s;
     }
-    // libssh closes the socket itself when it fails to write: close it only if it is still open,
-    // or we might close a socket that another task has opened since under the same number.
-    const socket_t still = ssh_get_fd(s);
-    ssh_disconnect(s);
-    ssh_free(s);
-    if (still >= 0) close(still);
+    hang_up(s, NULL);
     return NULL;
-}
-
-// Ends the session and frees everything, also the socket.
-static void hang_up(ssh_session s, ssh_channel ch)
-{
-    const socket_t fd = ssh_get_fd(s); // before ssh_disconnect() forgets it
-    if (ch) {
-        ssh_channel_close(ch);
-        ssh_channel_free(ch);
-    }
-    ssh_disconnect(s);
-    ssh_free(s);
-    // Without this every session kept a socket, and after a few of them
-    // (the Tab5 has 10) no connection could be made until a restart.
-    if (fd >= 0) close(fd);
 }
 
 // An interactive session (app.h). It asks the server for a terminal of our
