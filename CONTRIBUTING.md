@@ -35,11 +35,13 @@ docs that confused you.
   fails without the fix. If the code can only be tried on the board, say so in the
   pull request.
 - `test/fuzz.sh` fuzzes the code that reads what a server or a network sends
-  (the terminal, the update manifest, the network time, the status bar) with
+  (the terminal, the update manifest, the network time, the status bar), and
+  what is read back from flash, which whoever holds the Tab5 can change (the
+  vault, the tunnel's settings, known and pinned server keys, the clock chip), with
   libFuzzer, one minute per target, all at the same time. libFuzzer watches
   which code each input reaches and builds on the ones that reach new code, so
   it gets further than random bytes. It needs clang with libFuzzer (on Debian
-  or Ubuntu `clang` and `libclang-rt-dev`) and libsodium. A failing input is
+  or Ubuntu `clang` and `libclang-rt-dev`), libsodium and libssh. A failing input is
   saved as `crash-…`; `test/fuzz.sh TARGET FILE` repeats it. Each file in
   `test/libfuzzer/` says at the top what its input means. A bug found but not
   fixed yet goes into `test/libfuzzer/known-bugs.supp`, so that the fuzzers can

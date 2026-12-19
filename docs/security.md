@@ -17,7 +17,8 @@ whose changes for this project (marked `HARDENED`) stop it from writing out of
 bounds, hanging or stopping on bad input; text from error messages and server
 questions goes through `harmless()`, which replaces control characters. The
 terminal code, the update manifest and the network time are fuzzed
-(`test/fuzz.sh`, `test/run.sh fuzz`). A server that asks the client to open
+(`test/fuzz.sh`, `test/run.sh fuzz`), and so is what is read back from flash:
+the vault, the tunnel's settings and the known and pinned server keys. A server that asks the client to open
 channels (forwarded ports, X11, an agent) is refused. If you find a way to crash
 or fool the Tab5 with server data, that is a vulnerability: report it.
 

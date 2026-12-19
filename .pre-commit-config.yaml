@@ -112,7 +112,7 @@ repos:
         entry: test/fuzz.sh
         language: system
         stages: [pre-push]
-        files: ^(main/(term|render|manifest|clock_rule|statusbar|target)\.[ch]|components/libvterm/|test/(fuzz\.sh|libfuzzer/))
+        files: ^(main/(term|render|manifest|clock_rule|statusbar|target|ssid|usbkeys|vault|vpn|ssh)\.[ch]|components/rx8130/rx8130_decode\.[ch]|components/libvterm/|test/(fuzz\.sh|libfuzzer/|stubs/))
         pass_filenames: false
       - id: update-test
         name: update signatures (test/update.sh)

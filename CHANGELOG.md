@@ -13,6 +13,8 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   says whether there is one, never what it is.
 - A low-battery notice: at 10% without a charger, `battery low` on red next to the percent in the status bar,
   for a minute, once. It comes again only after the battery was charged above 10%.
+- Four libFuzzer targets (`test/fuzz.sh`): the vault, the tunnel's settings, and known and pinned server keys,
+  as read back from flash, which whoever holds the Tab5 can change; and the clock chip's time.
 
 ### Changed
 
@@ -30,6 +32,10 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   logged in with a server's password stayed open on the screen for good.
 - The screen no longer stands still for seconds while a passphrase is set: the status bar
   waited for the vault, which is busy then, and asked it 60 times a second.
+- A clock chip whose year register holds no valid tens digit (after a power loss, or a misread
+  on the bus) is no longer taken for a time in the years 2100 to 2159: such a time is not used.
+- `vpn set` refuses an endpoint whose port is more than digits: "51820x" or " 51820" was taken
+  as 51820, and on the PC a number too big for an int could wrap round to a valid port.
 
 ### Security
 
