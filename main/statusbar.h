@@ -42,8 +42,10 @@ typedef struct {
 #define STATUS_MAX_PIECES 14
 // Lay out the bottom row for a screen cols characters wide: fills out[] (room
 // for STATUS_MAX_PIECES) and returns the number of pieces. Pieces never overlap
-// and stay inside cols. When the row is too full, less useful items are
-// shortened or dropped first (see the steps in statusbar.c).
+// and stay inside cols, for 30 columns or more (the Tab5 has 80 or more; the
+// clock, battery, signal, VPN and "needs you" are never dropped and need about 27).
+// When the row is too full, less useful items are shortened or dropped first
+// (see the steps in statusbar.c).
 int status_layout(const status_in_t *in, int cols, status_piece_t *out);
 // The signal bar for an RSSI in dBm: 1..4. RSSI is the Wi-Fi signal strength
 // the radio reports: about -50 is strong, -80 weak.

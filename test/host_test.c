@@ -328,6 +328,26 @@ static void statusbar_unit(void)
         for (int i = 0; i < m; i++) assert(p[i].color != SC_CALL);
     }
     printf("ok   status bar \"needs you\" mark at all three sizes, also when full\n");
+    // Narrower and narrower: what gives way goes in the order statusbar.c says, and
+    // stays gone. The mark that a program asks for you, and the clock, stay to the end.
+    {
+        // The Wi-Fi name, the zone, the lock and trial marks, the keys
+        static const char *const ORDER[] = {"A ver", "UTC", "locked", "Sym"};
+        int gone_at[4] = {0};
+        for (int cols = 128; cols >= 30; cols--) { // the promise in statusbar.h
+            status_row(&wanted, cols, row, line);
+            assert(strstr(line, "✻") && strstr(line, "14:05"));
+            for (int i = 0; i < 4; i++) {
+                const bool there = strstr(line, ORDER[i]) != NULL;
+                if (!there && !gone_at[i]) gone_at[i] = cols;
+                assert(!there || !gone_at[i]); // once gone, it stays gone
+            }
+        }
+        for (int i = 1; i < 4; i++)
+            assert(gone_at[i] && gone_at[i] < gone_at[i - 1]);
+        printf("ok   status bar gives way in order, 128 to 30 columns (%d, %d, %d, %d)\n",
+               gone_at[0], gone_at[1], gone_at[2], gone_at[3]);
+    }
     assert(status_bars(-40) == 4 && status_bars(-60) == 3 && status_bars(-70) == 2 && status_bars(-90) == 1);
     // The Wi-Fi screen once had thresholds of its own and showed 3 bars where the bottom row had 2
     for (int rssi = -100; rssi <= -20; rssi++) {
