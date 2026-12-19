@@ -13,6 +13,8 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   says whether there is one, never what it is.
 - A low-battery notice: at 10% without a charger, `battery low` on red next to the percent in the status bar,
   for a minute, once. It comes again only after the battery was charged above 10%.
+- Four libFuzzer targets (`test/fuzz.sh`): the vault, the tunnel's settings, and known and pinned server keys,
+  as read back from flash, which whoever holds the Tab5 can change; and the clock chip's time.
 
 ### Changed
 

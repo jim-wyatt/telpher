@@ -1,0 +1,11 @@
+# test/libfuzzer/sshhosts.c: pieces of stored known and pinned keys
+"\x00"
+" "
+":22"
+"ssh-ed25519"
+"ecdsa-sha2-nistp256"
+"ssh-rsa"
+"SHA256:"
+"SHA256:RXm/ruZ0eTzRXKwi1AQEDynB0VgHQ2ac9KPSFdf/YnA"
+"SHA256:baqJQcVDEweKmw1OiZxGooCG2MGxYtwsQQzzOstxmiA"
+"AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB"

@@ -241,7 +241,7 @@ jobs:
       fail-fast: false # a crash in one target says nothing about the others
       matrix:
         # random is test/fuzz.c; the others are the files of test/libfuzzer/.
-        target: [random, term, manifest, clock, statusbar, target, ssid, usbkeys]
+        target: [random, term, manifest, clock, statusbar, target, ssid, usbkeys, rtc, vault, vpn, sshhosts]
         event: ['${{ github.event_name }}']
         exclude: # ci.yml runs test/fuzz.c on these already
           - target: random
@@ -270,12 +270,12 @@ jobs:
           seed=$GITHUB_RUN_ID
           echo "fuzz seed: $seed"
           test/run.sh fuzz "$FUZZ_SECONDS" "$seed"
-      # clang and libFuzzer from Ubuntu; libsodium's headers for the manifest
-      - name: Install clang and libsodium
+      # clang and libFuzzer from Ubuntu; libsodium's headers for the manifest, vault and vpn, libssh's for sshhosts
+      - name: Install clang, libsodium and libssh
         if: matrix.target != 'random'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang-18 libclang-rt-18-dev libsodium-dev
+          sudo apt-get install -y --no-install-recommends clang-18 libclang-rt-18-dev libsodium-dev libssh-dev
       # What the weekly runs found so far: they start from there, and go further.
       # Only the weekly run saves it (below); every run may read it.
       - name: Corpus of earlier runs
