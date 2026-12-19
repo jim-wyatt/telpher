@@ -40,7 +40,9 @@ accounts, and every part of it is a C file you can read ([how it works](docs/how
 
 **Experimental.** It has been tested on one Tab5 only, and there are no stable releases yet:
 you build it from source, and things may still change. It is not a finished product.
-It is also **source only**: there are no ready-made firmware images to download, so
+Each release on GitHub carries a ready-made image for a first install over USB, with a
+build attestation that shows it was built from the tagged source. That image has no
+update key, so it can't install updates over the network: to update over the network,
 you build your own (the guide takes you through it).
 
 It was tested on the Tab5 with the ST7121 display (look at the sticker on the back), an

@@ -1,0 +1,108 @@
+name: Release
+# On a pushed tag v*: builds the firmware from the tagged source, records a signed
+# build attestation (provenance) for it, and creates the GitHub release with the
+# changelog section as notes and the firmware attached (docs/releasing.md).
+# The image has no update key: it is for a first install over USB, and can't
+# install updates over the network.
+on:
+  push:
+    tags: ['v*']
+permissions: {}
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    name: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container: espressif/idf:v6.1.1@sha256:2b4f966c37eaedc19542b0637a5f850b2eff9478d8e858192aa0073d92c2dc91 # the tag can move, the digest can't
+    permissions:
+      contents: read
+    env:
+      IDF_CCACHE_ENABLE: 0 # a release is built from scratch, never from a cache
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build without an update key
+        shell: bash
+        run: . "$IDF_PATH/export.sh" && idf.py build
+      # The four images and the offsets esptool needs, in one folder:
+      #   esptool --chip esp32p4 -p PORT -b 921600 write-flash @flash_args
+      - name: Package
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          d="telpher-$TAG"
+          mkdir -p "$d/bootloader" "$d/partition_table"
+          cp build/flash_args build/telpher.bin build/ota_data_initial.bin "$d/"
+          cp build/bootloader/bootloader.bin "$d/bootloader/"
+          cp build/partition_table/partition-table.bin "$d/partition_table/"
+          python3 -m zipfile -c "$d.zip" "$d"
+          cp build/telpher.bin "telpher-$TAG.bin"
+          sha256sum "$d.zip" "telpher-$TAG.bin" | tee SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: |
+            telpher-${{ github.ref_name }}.zip
+            telpher-${{ github.ref_name }}.bin
+            SHA256SUMS
+          retention-days: 5
+
+  release:
+    name: attest and publish
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # create the release
+      id-token: write # sign the attestation (Sigstore)
+      attestations: write # store it with the repository
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+      - name: Checksums still match
+        run: sha256sum -c SHA256SUMS
+      - id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            telpher-${{ github.ref_name }}.zip
+            telpher-${{ github.ref_name }}.bin
+      # The same attestation as a file next to the images, for checking without
+      # GitHub's API; one JSON object on one line.
+      - name: Provenance file
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+          TAG: ${{ github.ref_name }}
+        run: jq -c . "$BUNDLE" > "telpher-$TAG.intoto.jsonl"
+      - name: Notes from the changelog
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          v="${TAG#v}"
+          awk -v v="$v" '$0 ~ "^## \\[" v "\\]" {on=1; next} on && /^## \[/ {exit} on' CHANGELOG.md > notes.md
+          [ -s notes.md ] || { echo "::error::CHANGELOG.md has no section for $v"; exit 1; }
+          {
+            echo
+            echo "**Firmware:** \`telpher-$TAG.zip\` is a first install over USB (unzip, then"
+            echo "\`esptool --chip esp32p4 -p PORT -b 921600 write-flash @flash_args\` in that folder)."
+            echo "It has no update key, so it can't install updates over the network."
+            echo "Check where it came from: \`gh attestation verify telpher-$TAG.zip --repo $GITHUB_REPOSITORY\`."
+          } >> notes.md
+      # Draft first, files, then publish: releases are immutable once published.
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" --verify-tag --draft --title "$TAG" --notes-file notes.md \
+            "telpher-$TAG.zip" "telpher-$TAG.bin" "telpher-$TAG.intoto.jsonl" SHA256SUMS
+          gh release edit "$TAG" --draft=false
