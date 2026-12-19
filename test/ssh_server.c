@@ -15,6 +15,8 @@
  *   badsig     would take the key in AUTHORIZED_KEY_FILE, then refuses its signature
  *   flood      password login, then FLOOD_N requests to open forwarded ports with long
  *              addresses, which the client never asked for, before the greeting
+ *   burst      password login, then BURST bytes of lines that each ask the terminal
+ *              for its state (ESC [5n), the greeting, the end, all at once
  * It accepts only the password PASSWORD below, and never prints what it was given.
  * After login it greets, and ends the session.
  *
@@ -39,6 +41,7 @@
 #define PASSWORD "correct-horse-test"
 #define FLOOD_N    2000  // of 2 x FLOOD_TEXT bytes: 160 MB that a client must not keep
 #define FLOOD_TEXT 40000
+#define BURST      40000 // more than one packet (32 KB): the client still has some when the end comes
 
 static const char *s_mode, *s_keyfile;
 
@@ -69,6 +72,19 @@ static void flood(ssh_session s)
         }
     }
     ssh_set_blocking(s, 1);
+}
+
+// Lines that make the client's terminal answer (ESC [5n: "are you all right?"),
+// sent at once with the end of the channel behind them, as OpenSSH does. The
+// client shows at most 32 KB at a time, so it learns of the end while it still
+// has text to show, and the terminal's answers to that text are sent then.
+static void burst(ssh_channel ch)
+{
+    static char text[BURST + 32];
+    int n = 0;
+    for (int i = 1; n < BURST; i++)
+        n += snprintf(text + n, sizeof(text) - n, "line %d\x1b[5n\r\n", i);
+    ssh_channel_write(ch, text, n);
 }
 
 // Sends this mode's round of keyboard-interactive questions; libssh's result.
@@ -110,7 +126,8 @@ static void session(ssh_session s)
 {
     const int PW = SSH_AUTH_METHOD_PASSWORD, KB = SSH_AUTH_METHOD_INTERACTIVE, PK = SSH_AUTH_METHOD_PUBLICKEY;
     const bool two = !strcmp(s_mode, "keypass"), badsig = !strcmp(s_mode, "badsig");
-    const bool by_password = !strcmp(s_mode, "password") || !strcmp(s_mode, "flood");
+    const bool by_password =
+        !strcmp(s_mode, "password") || !strcmp(s_mode, "flood") || !strcmp(s_mode, "burst");
     bool key_ok = false, in = false;
     ssh_set_auth_methods(s, two || badsig ? PK : by_password ? PW : KB);
     if (ssh_handle_key_exchange(s) != SSH_OK) return;
@@ -160,6 +177,7 @@ static void session(ssh_session s)
             else ssh_message_reply_default(m);
             if (is_run) {
                 if (!strcmp(s_mode, "flood")) flood(s);
+                if (!strcmp(s_mode, "burst")) burst(ch);
                 ssh_channel_write(ch, "greeting from the test server\r\n", 31);
                 ssh_channel_request_send_exit_status(ch, 0);
                 ssh_channel_send_eof(ch);

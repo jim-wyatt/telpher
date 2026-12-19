@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Test main/ssh.c on the PC: key, password and keyboard-interactive login (also with hostile
 # prompts, from test/ssh_server.c), host key checks, resizing, commands, a refused signature,
-# a flood of channels nobody asked for.
+# a flood of channels nobody asked for, the end of a long output.
 # Needs libsodium (after a build), sshd and libssh's headers. Without installing them system-wide:
 #   apt-get download openssh-server libssh-dev; for d in *.deb; do dpkg -x $d DIR; done
 #   DEBROOT=DIR test/ssh.sh
@@ -189,7 +189,9 @@ wait $!
 # are fixed, so our own server (test/ssh_server.c) takes the other side. It accepts "correct-horse-test".
 P2=$((${PORT:-2299} + 1)); pw="correct-horse-test"
 srv() { # mode
-    kill "$(cat "$b/spid" 2>/dev/null)" 2>/dev/null || true
+    local old; old=$(cat "$b/spid" 2>/dev/null || true)
+    # gone before the new one starts, or the check below may reach the old one
+    if [ -n "$old" ]; then kill "$old" 2>/dev/null || true; wait "$old" 2>/dev/null || true; fi
     "$b/srv" "$P2" "$b/host1" "$1" "$b/auth" 2>"$b/slog" & echo $! >"$b/spid"
     for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$P2) 2>/dev/null && return; sleep 0.1; done
 }
@@ -255,5 +257,11 @@ check "flood of channel requests: the session still works" "|greeting from the t
 never "flood stopped" "$(cat "$b/slog")"
 mb=$(sed -n 's/.*peak memory \([0-9]*\) MB.*/\1/p' <<<"$o")
 if [ "${mb:-999}" -lt 48 ]; then echo "ok   flood of channel requests: memory stays at $mb MB"; else echo "FAIL flood: $mb MB of memory"; exit 1; fi
+# The end of a long output while the terminal answers what it shows (a key press does the same):
+# OpenSSH sends the text and the end without waiting, so the end comes while there is still
+# text to show, and libssh then refuses to send. That alone must not end the session as lost.
+srv burst; o=$(runs "yes|$pw" "" "echo hi")
+check "the terminal answers during the end of a long output: all of it is shown" "|greeting from the test server" "$o"
+check "  and it ends normally" "result 0," "$o"; never "Connection lost" "$o"; clean "$o"
 kill "$(cat "$b/spid")"
 echo "all passed"

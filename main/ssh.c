@@ -624,9 +624,15 @@ static int pump(ssh_session s, ssh_channel ch)
             term_key(&k);
             busy = true;
         }
+        // A failed write alone is no reason to end. Servers send the last text
+        // and the end of the session at once, and libssh, once it has the end,
+        // refuses to send while there is still text to show: a key typed then,
+        // or the terminal's answer to that text, would cut off the rest.
+        // A dead connection shows in ssh_is_connected(), anything else makes
+        // the next read fail, so the session still ends.
         size_t n;
         while ((n = term_read_output(buf, sizeof(buf))) > 0) {
-            if (ssh_channel_write(ch, buf, n) == SSH_ERROR) return LOST;
+            if (ssh_channel_write(ch, buf, n) == SSH_ERROR && !ssh_is_connected(s)) return LOST;
             busy = true;
         }
         term_get_size(&r, &c); // the font size was changed
