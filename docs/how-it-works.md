@@ -10,7 +10,7 @@ Wi-Fi link to the ESP32-C6.
 
 | File | Job |
 |---|---|
-| `main/term.c` | the terminal: libvterm, 1000 lines of history, key encoding, the "needs you" mark (OSC 9 / 777) |
+| `main/term.c` | the terminal: libvterm, 1000 lines of history, key encoding, the "needs you" mark (OSC 9 / 777, the bell), mouse-wheel turns |
 | `main/render.c` | one character cell → frame-buffer pixels |
 | `main/keymap.c` | key positions → characters and special keys |
 | `main/screen.c` | panel, 60 Hz drawing task, status bar, lock screen (tested on the PC, with stand-ins for ESP-IDF and a frame buffer in memory) |
@@ -112,16 +112,20 @@ cyan: `CONFIG_LCD_DSI_ISR_CACHE_SAFE`.
 task of its own (3 KB of stack), so a slow or stuck touch controller holds up nothing else.
 `gesture.c` turns the readings into whole lines: the panel's portrait coordinates go through
 the same mapping as `render.c` (also flipped), and every character height the finger travels is
-one line. Touch never sends anything to a session and is not counted by `keys_idle_ms()`, so it
+one line. In a full-screen program that asked for mouse reports (tmux with `mouse on`, vim with
+`mouse=a`), `term_scroll_at()` turns those lines into mouse-wheel turns at the cell where the drag
+began; that is all touch ever sends to a session. It is not counted by `keys_idle_ms()`, so it
 can't keep the Tab5 from locking itself.
 
-## "Needs you": OSC 9 and OSC 777
+## "Needs you": OSC 9, OSC 777 and the bell
 
 Other terminals turn `ESC ] 9 ; text ESC \` (and OSC 777) into a desktop notification. `term.c`
 takes them as a signal only: libvterm hands the text over in pieces, and the handler looks at
 nothing but the number and whether the sequence has ended. The text is never stored, shown or
 answered. A request puts the mark on at most once a second (a flood from a server changes
 nothing more), and any key that goes to the session, or its end (`term_reset()`), takes it off.
+The bell (BEL) counts too, but only after 2 s without a key to the session (`BELL_QUIET_MS`):
+shells and vim ring it while you type, and that is no request.
 
 ## SSH
 

@@ -125,7 +125,9 @@ error message clear the screen, draw a fake prompt, or write the clipboard.
   characters into `?` and cuts it at 199 characters. The terminal offers no
   clipboard (OSC 52 has no handler in `term.c`) and no window title. OSC 9 and
   777 ("needs you") are taken as a signal only: `cb_osc()` never looks at their
-  text. Tested in `test/ssh.sh` ("hostile prompts": clear screen, OSC 52, C1
+  text; so is the bell. A program that asked for mouse reports gets wheel turns
+  from a touch drag, nothing else, and only on the alternate screen, so a
+  program that died with mouse reports on gets nothing typed at the prompt. Tested in `test/ssh.sh` ("hostile prompts": clear screen, OSC 52, C1
   controls as UTF-8 and as raw bytes; "a stranger's message is shown without
   its escape codes").
 - Remains: **inside** a session the server draws the whole screen; that is what
@@ -153,7 +155,7 @@ the program chose, which then runs as a command.
   `pump()` reads at most four pieces before it looks at the keys again, and
   `term_write()` lets the drawing task in after each kilobyte, so Ctrl+C still
   works under a flood. The "needs you" mark changes at most once a second
-  (`term_attention()`). A silent server is asked after 30 s and dropped after
+  (`term_attention()`), also for a server that rings the bell nonstop. A silent server is asked after 30 s and dropped after
   10 more (`QUIET_S`, `ANSWER_S`).
 - Remains: a server can end the session or keep the screen busy; that is its right.
 
