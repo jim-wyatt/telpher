@@ -1,0 +1,32 @@
+version = 1
+
+# Our own code and documents. Later entries win, so the third-party parts
+# below override this one.
+[[annotations]]
+path = "**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Jim Wyatt"
+SPDX-License-Identifier = "MIT"
+
+# libvterm: Neovim's copy of Paul Evans' library, with our marked changes.
+# Our own build files and notes in that folder stay ours (first entry).
+[[annotations]]
+path = ["components/libvterm/include/**", "components/libvterm/src/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "2008 Paul Evans <leonerd@leonerd.org.uk>"
+SPDX-License-Identifier = "MIT"
+
+# Terminal fonts: glyphs drawn from DejaVu Sans Mono and DejaVu Sans.
+# Licence text: main/fonts/LICENSE-DejaVu.txt
+[[annotations]]
+path = "main/fonts/*.bin"
+precedence = "override"
+SPDX-FileCopyrightText = ["2003 Bitstream, Inc.", "2006 Tavmjong Bah"]
+SPDX-License-Identifier = "LicenseRef-DejaVu"
+
+# Board settings based on M5Stack's M5Tab5-UserDemo.
+[[annotations]]
+path = "sdkconfig.defaults"
+precedence = "override"
+SPDX-FileCopyrightText = ["2026 Jim Wyatt", "2025 M5Stack Technology CO LTD"]
+SPDX-License-Identifier = "MIT"
