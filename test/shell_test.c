@@ -501,6 +501,9 @@ static vpn_state_t s_vpn;
 static bool s_vpn_wait_ok, s_vpn_set_ok;
 static int s_vpn_restarts, s_vpn_sets;
 static char s_vpn_args[4][300];
+static secret_t s_vpn_psk = SECRET_NONE; // what vpn_psk() says
+static int s_psk_sets;
+static char s_psk_given[300]; // "(off)" for NULL
 
 vpn_state_t vpn_state(void)
 {
@@ -528,6 +531,16 @@ bool vpn_set(const char *address, const char *peer_key, const char *endpoint, co
     for (int i = 0; i < 4; i++)
         snprintf(s_vpn_args[i], sizeof(s_vpn_args[i]), "%s", a[i]);
     return s_vpn_set_ok;
+}
+bool vpn_set_psk(const char *psk)
+{
+    s_psk_sets++;
+    snprintf(s_psk_given, sizeof(s_psk_given), "%s", psk ? psk : "(off)");
+    return s_vpn_set_ok;
+}
+secret_t vpn_psk(void)
+{
+    return s_vpn_psk;
 }
 void vpn_restart(void)
 {
@@ -572,7 +585,9 @@ static void reset(void)
     s_wifi_screens = 0;
     s_vpn = VPN_NONE;
     s_vpn_wait_ok = s_vpn_set_ok = true;
-    s_vpn_restarts = s_vpn_sets = 0;
+    s_vpn_restarts = s_vpn_sets = s_psk_sets = 0;
+    s_vpn_psk = SECRET_NONE;
+    s_psk_given[0] = '\0';
     s_runs = s_shown_keys = s_new_keys = s_forgets = 0;
     memset(s_results, 0, sizeof(s_results));
     memset(&s_ran, 0, sizeof(s_ran));
@@ -1155,9 +1170,59 @@ static bool tunnel_set(void)
 {
     return s_vpn_sets == 1;
 }
+static bool psk_set(void)
+{
+    return s_psk_sets == 1;
+}
 static bool usb_is_on(void)
 {
     return s_usb_on;
+}
+
+// `vpn psk`: vpn.c checks the key (test/vpn_unit.c); here, what the command
+// passes on, and that `vpn` says whether there is one, never what it is.
+static void test_vpn_psk(void)
+{
+    reset();
+    shell("vpn" ENTER);
+    CHECK("vpn psk: none, no tunnel: nothing said", !saw("preshared"));
+    s_vpn_psk = SECRET_OK;
+    shell("vpn" ENTER);
+    CHECK("vpn psk: one, no tunnel yet: said", saw("With a preshared key."));
+    s_vpn_psk = SECRET_NONE;
+    setting_set("vpn", "endpoint", "hub.example:51820");
+    setting_set("vpn", "addr", "192.0.2.5");
+    setting_set("vpn", "net", "192.0.2.0/24");
+    shell("vpn" ENTER);
+    CHECK("vpn psk: none", saw("No preshared key"));
+
+    s_vpn = VPN_WAITING;
+    shell("vpn psk SECRET-PSK=" ENTER);
+    CHECK("vpn psk KEY", s_psk_sets == 1 && !strcmp(s_psk_given, "SECRET-PSK="));
+    const char *after = strstr(s_out, "Connecting...");
+    CHECK("vpn psk KEY: waits, and doesn't show it", after && !strstr(after, "SECRET-PSK"));
+    s_vpn_psk = SECRET_OK;
+    shell("vpn" ENTER);
+    CHECK("vpn psk: there is one",
+          saw("With a preshared key.") && !saw("No preshared key") && !saw("SECRET-PSK"));
+    shell("vpn psk off" ENTER);
+    CHECK("vpn psk off", s_psk_sets == 2 && !strcmp(s_psk_given, "(off)") && saw("Connecting..."));
+    s_vpn_psk = SECRET_BAD;
+    shell("vpn" ENTER);
+    CHECK("vpn psk: damaged",
+          saw("The preshared key is damaged.") && !saw("With a preshared key."));
+
+    s_vpn_set_ok = false;
+    shell("vpn psk not-a-key" ENTER);
+    CHECK("vpn psk: refused by vpn.c",
+          s_psk_sets == 3 && saw("That isn't right.") && saw("wg genpsk") && !saw("Connecting..."));
+    shell("vpn psk" ENTER "vpn psk a b" ENTER "vpn psk off now" ENTER);
+    CHECK("vpn psk: wrong number of arguments", count("That isn't right.") == 3 && s_psk_sets == 3);
+
+    // No tunnel set up: nothing to wait for
+    reset();
+    shell("vpn psk SECRET-PSK=" ENTER);
+    CHECK("vpn psk: no tunnel, no waiting", s_psk_sets == 1 && !saw("Connecting..."));
 }
 
 static void test_gates(void)
@@ -1174,6 +1239,8 @@ static void test_gates(void)
     gate("lock after off", "lock after off", lock_set, NULL);
     gate("key", "key", key_shown, NULL);
     gate("vpn set", "vpn set 192.0.2.5 KEY hub.example:51820 192.0.2.0/24", tunnel_set, NULL);
+    gate("vpn psk", "vpn psk KEY", psk_set, NULL);
+    gate("vpn psk off", "vpn psk off", psk_set, NULL);
     gate("usb keys on", "usb keys on", usb_is_on, usb_off);
 
     // While unlocked, nothing is asked, except where the passphrase itself is
@@ -1710,6 +1777,7 @@ static void test_other_commands(void)
     setting_set("vpn", "endpoint", rep('e', 80));
     shell("vpn" ENTER);
     CHECK("vpn: settings too long to read", saw("No tunnel yet"));
+    test_vpn_psk();
 
     reset();
     shell("ping" ENTER);

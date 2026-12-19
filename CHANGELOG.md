@@ -6,6 +6,12 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 
 ## [Unreleased]
 
+### Added
+
+- An optional WireGuard preshared key (`vpn psk KEY`, `vpn psk off`): mixed into the handshake, it keeps recorded
+  tunnel traffic safe even if Curve25519 is broken later. Kept behind the passphrase like the private key; `vpn`
+  says whether there is one, never what it is.
+
 ### Fixed
 
 - Locking no longer counts as a key press: when the Tab5 locked itself, `auto` stopped

@@ -82,7 +82,9 @@ static int64_t now_seconds(void)
 #define KEY   crypto_aead_chacha20poly1305_ietf_KEYBYTES
 #define SECRET_MAX 700 // the longest is the SSH key, about 400
 
-static const struct { const char *ns, *key; } SECRETS[] = {{"ssh", "key"}, {"vpn", "priv"}};
+static const struct {
+    const char *ns, *key;
+} SECRETS[] = {{"ssh", "key"}, {"vpn", "priv"}, {"vpn", "psk"}};
 #define N_SECRETS (sizeof(SECRETS) / sizeof(SECRETS[0]))
 
 // The stored "lock": how the passphrase was stretched (format, passes, memory,
