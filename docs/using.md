@@ -243,14 +243,19 @@ computer. SSH has this margin already (ML-KEM). Both sides need the same key, or
    ```
 
    and reload it (with `wg syncconf`, or by restarting the interface).
-3. Give the Tab5 the same key:
+3. Give the Tab5 the same key. `vpn psk` asks for it and doesn't show what you type, as with a passphrase:
 
 ```text
-tab5 > vpn psk <what wg genpsk printed>
+tab5 > vpn psk
+Preshared key (as wg genpsk printed it):
 ```
 
+Typed after the command instead (`vpn psk KEY`), the key would be on the screen, in its history and in the list
+that Up brings back: the Tab5 refuses it, clears the screen and drops the line. A key that is not 32 bytes in
+base64 is refused, so a typing mistake changes nothing.
+
 `vpn` then says `With a preshared key.`; the key itself is never shown. It is kept like the Tab5's private key: behind
-the passphrase, if there is one, and `vpn psk` asks for it. `vpn psk off` removes it (remove `PresharedKey` on the
+the passphrase, if there is one (`vpn psk` asks for that first). `vpn psk off` removes it (remove `PresharedKey` on the
 hub too). If the two keys differ, the tunnel doesn't come up: `vpn` says `no answer`, as with a wrong public key.
 
 ## 5. The passphrase

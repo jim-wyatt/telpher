@@ -1080,8 +1080,10 @@ static void test_ssh(void)
 }
 
 // One command, typed while the keys are locked: once cancelled, once with the
-// passphrase. Returns through *before and *after what done() said each time.
-static void gate(const char *what, const char *command, bool (*done)(void), void (*prepare)(void))
+// passphrase. `then`: what is typed after the passphrase, for a command that
+// asks something itself.
+static void gate_then(const char *what, const char *command, const char *then, bool (*done)(void),
+                      void (*prepare)(void))
 {
     char name[160];
     reset();
@@ -1094,7 +1096,7 @@ static void gate(const char *what, const char *command, bool (*done)(void), void
     reset();
     if (prepare) prepare();
     s_vault = VAULT_LOCKED;
-    shell(line(CTRL_C "%s" ENTER "wrong" ENTER PASS ENTER, command));
+    shell(line(CTRL_C "%s" ENTER "wrong" ENTER PASS ENTER "%s", command, then));
     snprintf(name, sizeof(name), "%s: locked, with the passphrase: done", what);
     CHECK(name, done() && saw("That is not it."));
 
@@ -1108,9 +1110,13 @@ static void gate(const char *what, const char *command, bool (*done)(void), void
 
     reset();
     if (prepare) prepare();
-    shell(line("%s" ENTER, command));
+    shell(line("%s" ENTER "%s", command, then));
     snprintf(name, sizeof(name), "%s: no passphrase: done, nothing asked", what);
     CHECK(name, done() && !saw("Passphrase:"));
+}
+static void gate(const char *what, const char *command, bool (*done)(void), void (*prepare)(void))
+{
+    gate_then(what, command, "", done, prepare);
 }
 
 static void save_pc(void)
@@ -1179,8 +1185,35 @@ static bool usb_is_on(void)
     return s_usb_on;
 }
 
-// `vpn psk`: vpn.c checks the key (test/vpn_unit.c); here, what the command
-// passes on, and that `vpn` says whether there is one, never what it is.
+// Is this text anywhere in the program's zeroed static memory (.bss), where
+// shell.c keeps the line being typed, the history and Tab's copies? Not
+// through AddressSanitizer: the space between two variables is out of bounds
+// for it, but harmless to read here.
+extern char __bss_start[], _end[];
+__attribute__((no_sanitize("address"))) static bool in_memory(const char *text)
+{
+    const size_t n = strlen(text);
+    for (const volatile char *p = __bss_start; p + n <= (const volatile char *)_end; p++) {
+        size_t i = 0;
+        while (i < n && p[i] == text[i])
+            i++;
+        if (i == n) return true;
+    }
+    return false;
+}
+
+// What this test file itself kept of a key: the console's output, and what
+// the fake vpn_set_psk() was given.
+static void forget_own_copies(void)
+{
+    memset(s_out, 0, sizeof(s_out));
+    s_out_len = 0;
+    memset(s_psk_given, 0, sizeof(s_psk_given));
+}
+
+// `vpn psk`: vpn.c checks the key (test/vpn_unit.c); here, that the command
+// asks for it without showing it and leaves no copy behind, refuses it typed
+// after the command, and that `vpn` says whether there is one, never what it is.
 static void test_vpn_psk(void)
 {
     reset();
@@ -1194,34 +1227,71 @@ static void test_vpn_psk(void)
     setting_set("vpn", "addr", "192.0.2.5");
     setting_set("vpn", "net", "192.0.2.0/24");
     shell("vpn" ENTER);
-    CHECK("vpn psk: none", saw("No preshared key"));
+    CHECK("vpn psk: none", saw("No preshared key: vpn psk"));
 
+    // Asked for, and never shown
     s_vpn = VPN_WAITING;
-    shell("vpn psk SECRET-PSK=" ENTER);
-    CHECK("vpn psk KEY", s_psk_sets == 1 && !strcmp(s_psk_given, "SECRET-PSK="));
-    const char *after = strstr(s_out, "Connecting...");
-    CHECK("vpn psk KEY: waits, and doesn't show it", after && !strstr(after, "SECRET-PSK"));
+    int scrubs = s_scrubs;
+    shell("vpn psk" ENTER "SECRET-PSK=" ENTER);
+    CHECK("vpn psk: asks, and passes on what is typed",
+          s_psk_sets == 1 && !strcmp(s_psk_given, "SECRET-PSK=") && saw("Preshared key"));
+    CHECK("vpn psk: what is typed is not shown, the key queues are scrubbed",
+          !saw("SECRET-PSK") && s_scrubs > scrubs && saw("Connecting..."));
+    CHECK("in_memory() finds a key that is there (the fake's copy)", in_memory("SECRET-PSK="));
+    forget_own_copies();
+    CHECK("vpn psk: no copy left in the console's memory", !in_memory("SECRET-PSK="));
+    shell(UP);
+    CHECK("vpn psk: Up brings back the command, not the key", saw("vpn psk") && !saw("SECRET"));
+    shell("vpn psk" ENTER CTRL_C "vpn psk" ENTER ENTER);
+    CHECK("vpn psk: Ctrl+C or nothing typed: nothing changes",
+          count("Nothing has changed.") == 2 && s_psk_sets == 1 && !saw("Connecting..."));
     s_vpn_psk = SECRET_OK;
     shell("vpn" ENTER);
     CHECK("vpn psk: there is one",
           saw("With a preshared key.") && !saw("No preshared key") && !saw("SECRET-PSK"));
     shell("vpn psk off" ENTER);
-    CHECK("vpn psk off", s_psk_sets == 2 && !strcmp(s_psk_given, "(off)") && saw("Connecting..."));
+    CHECK("vpn psk off", s_psk_sets == 2 && !strcmp(s_psk_given, "(off)") && saw("Connecting...") &&
+                             !saw("Preshared key"));
     s_vpn_psk = SECRET_BAD;
     shell("vpn" ENTER);
     CHECK("vpn psk: damaged",
           saw("The preshared key is damaged.") && !saw("With a preshared key."));
 
+    // Typed after the command: refused, and taken off the screen, out of the
+    // history and out of memory
+    shell("vpn psk ARG-SECRET-PSK=" ENTER);
+    const char *cleared = strstr(s_out, "\x1b[2J\x1b[3J\x1b[H");
+    CHECK("vpn psk KEY: refused, the screen and its history cleared",
+          s_psk_sets == 2 && cleared && !strstr(cleared, "ARG-SECRET") && saw("Not like that:") &&
+              saw("Type " C_HI "vpn psk" C_0 " alone"));
+    shell(UP);
+    CHECK("vpn psk KEY: not in the history", !saw("ARG-SECRET") && saw("vpn"));
+    forget_own_copies();
+    CHECK("vpn psk KEY: no copy left in the console's memory", !in_memory("ARG-SECRET-PSK="));
+    shell("vpn psk a b" ENTER "vpn psk off b" ENTER);
+    CHECK("vpn psk: more words",
+          count("Not like that:") == 1 && count("usage: vpn psk") == 1 && s_psk_sets == 2);
+    shell(UP UP);
+    CHECK("vpn psk: more words, not in the history either", !saw("vpn psk a b"));
+    s_vault = VAULT_LOCKED;
+    shell(CTRL_C);
+    const int asked_at_start = count("Passphrase:");
+    shell(CTRL_C "vpn psk ARG-SECRET-PSK=" ENTER);
+    CHECK("vpn psk KEY: refused before the passphrase is asked",
+          count("Passphrase:") == asked_at_start && saw("Not like that:"));
+
+    // vpn.c refuses it
+    reset();
+    s_vpn = VPN_WAITING;
     s_vpn_set_ok = false;
-    shell("vpn psk not-a-key" ENTER);
-    CHECK("vpn psk: refused by vpn.c",
-          s_psk_sets == 3 && saw("That isn't right.") && saw("wg genpsk") && !saw("Connecting..."));
-    shell("vpn psk" ENTER "vpn psk a b" ENTER "vpn psk off now" ENTER);
-    CHECK("vpn psk: wrong number of arguments", count("That isn't right.") == 3 && s_psk_sets == 3);
+    shell("vpn psk" ENTER "not-a-key" ENTER);
+    CHECK("vpn psk: refused by vpn.c", s_psk_sets == 1 && saw("That isn't right.") &&
+                                           saw("wg genpsk") && saw("Nothing has changed.") &&
+                                           !saw("Connecting..."));
 
     // No tunnel set up: nothing to wait for
     reset();
-    shell("vpn psk SECRET-PSK=" ENTER);
+    shell("vpn psk" ENTER "SECRET-PSK=" ENTER);
     CHECK("vpn psk: no tunnel, no waiting", s_psk_sets == 1 && !saw("Connecting..."));
 }
 
@@ -1239,7 +1309,7 @@ static void test_gates(void)
     gate("lock after off", "lock after off", lock_set, NULL);
     gate("key", "key", key_shown, NULL);
     gate("vpn set", "vpn set 192.0.2.5 KEY hub.example:51820 192.0.2.0/24", tunnel_set, NULL);
-    gate("vpn psk", "vpn psk KEY", psk_set, NULL);
+    gate_then("vpn psk", "vpn psk", "KEY" ENTER, psk_set, NULL);
     gate("vpn psk off", "vpn psk off", psk_set, NULL);
     gate("usb keys on", "usb keys on", usb_is_on, usb_off);
 
