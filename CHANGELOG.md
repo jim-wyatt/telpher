@@ -20,6 +20,10 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 - `passphrase forget` also deletes the saved hosts, their known and pinned server keys, and `auto`.
   It needs no passphrase, and afterwards nothing asks for one: a stranger could otherwise have
   sent a saved name, and `auto`, to a server of their own without the owner noticing.
+- A pinned or known server key counts only for the host and port it was saved for: another name
+  whose short hash is the same no longer uses it, and `host pin`, `host unpin` and `forget-host`
+  no longer replace or remove it.
+- A password or answer half typed when the login is given up with Ctrl+C is wiped from memory.
 
 ## [0.2.0] - 2026-12-19
 
