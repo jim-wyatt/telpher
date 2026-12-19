@@ -506,16 +506,20 @@ clock_verdict_t net_time_news(int64_t *net, int64_t *then)
 // Saved before the clock chip is set: a power cut in between then errs on the
 // side of asking you. Not for every second, to spare the flash: the clock is
 // read in whole seconds, so it seems to move by one now and then. What isn't
-// saved is less than 2 seconds per start.
-static void save_moved(void)
+// saved is less than 2 seconds per start. False: it could not be saved (the
+// settings are full), so the clock chip must keep its time: else the next
+// start would begin from a move that isn't counted, and a hostile network
+// could add a day at every start.
+static bool save_moved(void)
 {
     xSemaphoreTake(s_time_lock, portMAX_DELAY);
     const int64_t moved = s_moved, saved = s_moved_saved;
     xSemaphoreGive(s_time_lock);
-    if (moved == saved || (moved != 0 && llabs(moved - saved) < 2)) return;
-    setting_set_int(MOVED_KEY, (int)moved);
+    if (moved == saved || (moved != 0 && llabs(moved - saved) < 2)) return true;
+    if (!setting_set_int(MOVED_KEY, (int)moved)) return false;
     s_moved_saved = moved;
     ESP_LOGI(TAG, "The network has moved the clock chip by %+lld s in all", (long long)moved);
+    return true;
 }
 
 // The start-up task, and then the watch task: brings the radio up once, then
@@ -559,8 +563,10 @@ static void net_task(void *arg)
         }
         if (s_new_time) {
             s_new_time = false;
-            save_moved();
-            board_clock_from_network();
+            if (save_moved())
+                board_clock_from_network();
+            else
+                ESP_LOGW(TAG, "The clock chip keeps its time: the move can't be saved");
         }
     }
 }

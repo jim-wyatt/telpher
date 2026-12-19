@@ -1224,6 +1224,29 @@ static void t_time_small_step(void)
     CHECK(logged("Network time taken: +30 s from the clock"));
 }
 
+// The settings are full, so how far the network moved the clock can't be
+// saved: the clock chip keeps its time, or the next start would begin a day
+// further on with nothing counted, and a hostile network could add a day at
+// every start. The clock itself takes the time; the next answer tries again.
+static void t_time_moved_not_saved(void)
+{
+    const int64_t chip = s_floor + 10 * DAY;
+    set_clock(chip);
+    net_start();
+    s_room = 0;
+    answer(chip + 20 * 3600, 0);
+    CHECK(s_settime == 1 && time(NULL) == chip + 20 * 3600);
+    CHECK(run_task(2) == TASK_RUNS);
+    CHECK(s_rtc_sets == 0 && !setting(MY_SETTINGS, "clockmoved"));
+    CHECK(logged("The clock chip keeps its time"));
+    s_room = -1;
+    answer(time(NULL) + 5, 0);
+    CHECK(run_task(2) == TASK_RUNS);
+    CHECK(s_settime == 2 && s_rtc_sets == 1);
+    CHECK(setting(MY_SETTINGS, "clockmoved") &&
+          !strcmp(setting(MY_SETTINGS, "clockmoved"), "72005"));
+}
+
 // Steps of 20 hours, an hour apart, don't add up to more than a day.
 static void t_time_steps_dont_add_up(void)
 {
@@ -1417,6 +1440,7 @@ int main(void)
     RUN(t_time_before_start);
     RUN(t_time_small_step);
     RUN(t_time_steps_dont_add_up);
+    RUN(t_time_moved_not_saved);
     RUN(t_time_moved_before);
     RUN(t_time_moved_damaged);
     RUN(t_time_from_nothing);
