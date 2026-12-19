@@ -440,6 +440,17 @@ int main(int argc, char **argv)
     check("forget fails: still on, the keys still there",
           !vault_forget() && vault_state() == VAULT_OPEN && both());
     s_writes_left = -1;
+    {
+        // The SSH key is written back readable, then the WireGuard key can't be read
+        const int v = slot("vault", "vpn.priv");
+        strcpy(keep, s_flash[v].value);
+        s_flash[v].value[0] = s_flash[v].value[0] == 'A' ? 'B' : 'A';
+        check("off fails half way: still on, and no key left readable",
+              !vault_off() && vault_state() == VAULT_OPEN && is("ssh", "key", PEM) &&
+                  vault_lock() && !flash_has(PEM));
+        strcpy(s_flash[v].value, keep);
+        check("  and it opens as before", vault_unlock(PASS) && both());
+    }
 
     // An older version made its own key while there was none in the vault. If
     // sealing it fails, the readable one must stay: it is the only copy.

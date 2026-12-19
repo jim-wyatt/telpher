@@ -51,6 +51,8 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   `Could not save that: the settings memory is full (see troubleshooting).` Before, `vpn set` said
   "That isn't right", the Wi-Fi screen promised to use the network again, `forget-host` said it had
   forgotten, and `update from`, `auto`, `font`, `flip`, `tz`, `usb keys` and `host rm` said nothing.
+- A `passphrase off` that fails half way (a key that can't be read, or flash trouble) no longer
+  leaves the SSH key readable in flash while the passphrase stays, until the next unlock.
 
 ### Security
 
