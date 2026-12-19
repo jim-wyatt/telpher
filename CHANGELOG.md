@@ -42,6 +42,9 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 - SSH passwords, keyboard-interactive answers and Wi-Fi passwords are now also written over in the
   keyboard's queue once they have been typed, as the passphrase already was: they stayed in its
   memory until later keys replaced them.
+- `forget-host` and `host unpin` now say what they did when another server's key is saved in the
+  place of this one's: `forget-host` said it had forgotten a key it had left alone, and `host unpin`
+  followed "Not changed" with "wasn't pinned". `forget-host` also says when there was no key to forget.
 
 ### Security
 

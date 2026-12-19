@@ -392,7 +392,10 @@ static ssh_result_t s_results[8]; // what each ssh_run() returns in turn, then S
 static int64_t s_session_us;      // how long each session lasts
 static char s_pin[4][200];        // host, port, type and key of the last ssh_pin_host()
 static char s_unpinned[100], s_forgot[100];
-static bool s_was_pinned, s_pinned;
+static bool s_pinned;
+// What ssh_unpin_host() and ssh_forget_host() find. For another server's key in
+// the slot, the real ones say whose; the fakes say it as they do.
+static ssh_removal_t s_unpin_gives, s_forget_gives;
 
 ssh_result_t ssh_run(const ssh_target_t *t, const char *command)
 {
@@ -415,10 +418,13 @@ void ssh_new_key(void)
 {
     s_new_keys++;
 }
-void ssh_forget_host(const char *host, int port)
+ssh_removal_t ssh_forget_host(const char *host, int port)
 {
     s_forgets++;
     snprintf(s_forgot, sizeof(s_forgot), "%s:%d", host, port);
+    if (s_forget_gives == SSH_OTHERS_IN_SLOT)
+        con_printf("Not changed: the known key of other.example:22 is saved in the same place.\n");
+    return s_forget_gives;
 }
 bool ssh_pin_host(const char *host, int port, const char *type, const char *key)
 {
@@ -428,10 +434,12 @@ bool ssh_pin_host(const char *host, int port, const char *type, const char *key)
     snprintf(s_pin[3], sizeof(s_pin[3]), "%s", key);
     return true;
 }
-bool ssh_unpin_host(const char *host, int port)
+ssh_removal_t ssh_unpin_host(const char *host, int port)
 {
     snprintf(s_unpinned, sizeof(s_unpinned), "%s:%d", host, port);
-    return s_was_pinned;
+    if (s_unpin_gives == SSH_OTHERS_IN_SLOT)
+        con_printf("Not changed: the pin of other.example:22 is saved in the same place.\n");
+    return s_unpin_gives;
 }
 bool ssh_pinned(const char *host, int port)
 {
@@ -606,7 +614,9 @@ static void reset(void)
     s_command[0] = s_forgot[0] = s_unpinned[0] = '\0';
     memset(s_pin, 0, sizeof(s_pin));
     s_session_us = 0;
-    s_was_pinned = s_pinned = false;
+    s_pinned = false;
+    s_unpin_gives = SSH_NONE_SAVED;
+    s_forget_gives = SSH_REMOVED;
     s_usb_on = s_keyboard = true;
     s_keys_locked = false;
     s_scrubs = 0;
@@ -1441,9 +1451,17 @@ static void test_host(void)
     CHECK("forget-host: the longest user@host:port keeps its port", strstr(s_forgot, ":2222"));
     shell("host unpin pc" ENTER);
     CHECK("host unpin, not pinned", saw("pc.local port 22 wasn't pinned."));
-    s_was_pinned = true;
+    s_unpin_gives = SSH_REMOVED;
     shell("host unpin pc.local:2200" ENTER);
     CHECK("host unpin", saw("pc.local port 2200 is no longer pinned."));
+    s_unpin_gives = SSH_OTHERS_IN_SLOT;
+    shell("host unpin pc.local:2200" ENTER);
+    CHECK("host unpin, another server's pin in its place: said once, nothing else",
+          count("Not changed:") == 1 && !saw("wasn't pinned") && !saw("no longer pinned"));
+    s_unpin_gives = SSH_REMOVE_FAILED;
+    shell("host unpin pc.local:2200" ENTER);
+    CHECK("host unpin, the settings can't be written",
+          saw("Could not change the settings.") && !saw("pinned."));
 
     shell("forget-host" ENTER);
     CHECK("forget-host: no host", saw("usage: forget-host"));
@@ -1454,6 +1472,18 @@ static void test_host(void)
     shell("forget-host pc.local:2200" ENTER);
     CHECK("forget-host: a pinned key stays",
           !strcmp(s_forgot, "pc.local:2200") && saw("Its pinned key stays"));
+    s_pinned = false;
+    s_forget_gives = SSH_OTHERS_IN_SLOT;
+    shell("forget-host pc" ENTER);
+    CHECK("forget-host, another server's key in its place: said once, nothing else",
+          count("Not changed:") == 1 && !saw("Forgot"));
+    s_forget_gives = SSH_NONE_SAVED;
+    shell("forget-host pc" ENTER);
+    CHECK("forget-host, nothing saved", saw("No key of pc.local port 22 was saved.") && !saw("Forgot"));
+    s_forget_gives = SSH_REMOVE_FAILED;
+    shell("forget-host pc" ENTER);
+    CHECK("forget-host, the settings can't be written",
+          saw("Could not change the settings.") && !saw("Forgot"));
     s_forgets = 0;
     shell("forget-host a|b" ENTER);
     CHECK("forget-host: a bad name", s_forgets == 0 && saw("doesn't look like"));

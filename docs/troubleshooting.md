@@ -69,6 +69,7 @@ if that goes wrong there is no way back.
 | `NOT THE PINNED KEY - not connecting.` | The server shows another key than the one pinned with `host pin`. `forget-host` doesn't help here: only if you know the server got a new key, `host unpin <name>` and pin the new one ([using.md](using.md#pin-a-servers-key)). |
 | `Not changed: the pin of <host:port> is saved in the same place.` | `host pin` or `host unpin` for a server whose place (a short hash of its name and port) holds the pin of another server. That pin stays, and this server can't be pinned. Very unlikely by chance: a name may have been made to look like the other one's. |
 | `It can't be saved, so you will be asked again.` / `Could not save that.` | The settings memory is full ([what to do](#settings-memory-full)) or damaged. |
+| `Not changed: the known key of <host:port> is saved in the same place.` | `forget-host` for a server whose place holds the saved key of another server. That key stays, and this server's key is asked about at each connection. Very unlikely by chance, as above. |
 | `<user>@<host>'s password:` again and `Permission denied.` | Wrong password. After three tries it gives up with `Not logged in.` |
 | `This server only accepts keys. Type key to see this Tab5's key.` | Put the Tab5's key into `~/.ssh/authorized_keys` there ([using.md](using.md#log-in-with-a-key-no-password)). |
 | `This Tab5's key is locked, see: passphrase` | You pressed Ctrl+C at the passphrase question. `passphrase` asks again. |

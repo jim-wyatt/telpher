@@ -218,9 +218,13 @@ int main(int argc, char **argv)
     term_init(29, 106);
     if (argc > 1 && !strcmp(argv[1], "key")) { ssh_show_key(); return 0; }
     if (argc == 6 && !strcmp(argv[1], "pin")) return !ssh_pin_host(argv[2], atoi(argv[3]), argv[4], argv[5]);
-    if (argc == 4 && !strcmp(argv[1], "unpin")) return !ssh_unpin_host(argv[2], atoi(argv[3]));
+    // What they found: ssh_removal_t in main/app.h
+    if (argc == 4 && !strcmp(argv[1], "unpin")) {
+        printf("[removal %d]\n", ssh_unpin_host(argv[2], atoi(argv[3])));
+        return 0;
+    }
     if (argc == 4 && !strcmp(argv[1], "forget")) {
-        ssh_forget_host(argv[2], atoi(argv[3]));
+        printf("[removal %d]\n", ssh_forget_host(argv[2], atoi(argv[3])));
         return 0;
     }
     if (argc < 7) return 2;

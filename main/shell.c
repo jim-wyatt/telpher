@@ -746,8 +746,15 @@ static void cmd_host(int argc, char **argv)
     if ((argc == 5 && !strcmp(argv[1], "pin")) || (argc == 3 && !strcmp(argv[1], "unpin"))) {
         // These decide whom we trust: with a passphrase, only its owner may change them
         if (!server_target(argv[2], &t) || !unlock()) return;
-        if (argc == 5) ssh_pin_host(t.host, t.port, argv[3], argv[4]);
-        else con_printf(ssh_unpin_host(t.host, t.port) ? "%s port %d is no longer pinned.\n" : "%s port %d wasn't pinned.\n", t.host, t.port);
+        if (argc == 5) {
+            ssh_pin_host(t.host, t.port, argv[3], argv[4]);
+            return;
+        }
+        // Another server's pin in the place of this one's: ssh.c has said whose, nothing more to say
+        const ssh_removal_t r = ssh_unpin_host(t.host, t.port);
+        if (r == SSH_REMOVED) con_printf("%s port %d is no longer pinned.\n", t.host, t.port);
+        else if (r == SSH_NONE_SAVED) con_printf("%s port %d wasn't pinned.\n", t.host, t.port);
+        else if (r == SSH_REMOVE_FAILED) con_printf(C_ERR "Could not change the settings." C_0 "\n");
         return;
     }
     if (argc == 4 && !strcmp(argv[1], "add")) {
@@ -784,8 +791,11 @@ static void cmd_forget_host(int argc, char **argv)
     ssh_target_t t;
     if (argc < 2) { con_printf("usage: forget-host host[:port]\n"); return; }
     if (server_target(argv[1], &t) && owner()) { // the next connection would trust whatever answers
-        ssh_forget_host(t.host, t.port);
-        con_printf("Forgot the saved key of %s port %d.\n", t.host, t.port);
+        // As for unpin: another server's key in its place was named by ssh.c
+        const ssh_removal_t r = ssh_forget_host(t.host, t.port);
+        if (r == SSH_REMOVED) con_printf("Forgot the saved key of %s port %d.\n", t.host, t.port);
+        else if (r == SSH_NONE_SAVED) con_printf("No key of %s port %d was saved.\n", t.host, t.port);
+        else if (r == SSH_REMOVE_FAILED) con_printf(C_ERR "Could not change the settings." C_0 "\n");
         if (ssh_pinned(t.host, t.port)) con_printf("Its pinned key stays: " C_HI "host unpin" C_0 " removes that.\n");
     }
 }
