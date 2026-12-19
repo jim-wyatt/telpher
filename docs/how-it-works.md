@@ -13,7 +13,7 @@ Wi-Fi link to the ESP32-C6.
 | `main/term.c` | the terminal: libvterm, 1000 lines of history, key encoding, the "needs you" mark (OSC 9 / 777) |
 | `main/render.c` | one character cell → frame-buffer pixels |
 | `main/keymap.c` | key positions → characters and special keys |
-| `main/screen.c` | panel, 60 Hz drawing task, status bar |
+| `main/screen.c` | panel, 60 Hz drawing task, status bar, lock screen (tested on the PC, with stand-ins for ESP-IDF and a frame buffer in memory) |
 | `main/statusbar.c` | what goes where in the bottom row, and what is dropped or shortened when it is full (tested on the PC) |
 | `main/keyboard.c`, `main/usbkeys.c` | the I2C keyboard (can be plugged in at any time) and typing over USB; what the bytes typed over USB mean (both tested on the PC; `keyboard.c` with stand-ins for ESP-IDF, a fake keyboard and a fake USB cable) |
 | `main/touch.c`, `main/gesture.c` | the touch panel: drag to scroll the history, tap to go back; what a touch means (both tested on the PC) |
@@ -24,7 +24,7 @@ Wi-Fi link to the ESP32-C6.
 | `main/update.c`, `main/manifest.c`, `main/trial_rule.h` | updates: download and trial (a new version is kept only once it has worked); signature check; which failures count against a new version (all tested on the PC; `update.c` with stand-ins for ESP-IDF and a fake flash) |
 | `main/net.c`, `main/wifi_ui.c` | Wi-Fi and network time; the Wi-Fi settings screen (both tested on the PC) |
 | `main/clock_rule.c` | which network time the clock may take |
-| `main/board.c` | battery, clock, settings in flash (NVS: ESP-IDF's key-value store in its own flash area) |
+| `main/board.c` | battery, clock, settings in flash (NVS: ESP-IDF's key-value store in its own flash area); tested on the PC, with a fake NVS that can fail in each of the ways the real one can |
 | `main/fonts/` | character bitmaps from DejaVu Sans Mono (`tools/make_term_font.py`) |
 | `components/libvterm/` | the terminal emulator core from Neovim, with some memory bugs fixed |
 | `components/argon2/` | builds the part of libsodium that turns a passphrase into a key |

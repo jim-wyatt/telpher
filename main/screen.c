@@ -185,7 +185,8 @@ static void build_status(cell_t *row)
 }
 
 // The status bar as text, for the screen dump over USB (keyboard.c, Ctrl+T), so
-// that a test can see it without a camera: every piece in [ ], left to right.
+// that a test can see it without a camera: every piece in [ ], in the order
+// statusbar.c lays them out (from the right edge leftwards, then the label).
 void screen_status_text(char *out, size_t n)
 {
     if (!n) return;

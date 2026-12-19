@@ -277,7 +277,9 @@ would make the hub refuse the Tab5's handshakes until its tunnel is reset.
   so pulling the power gives no free guess (`vault_unlock()`,
   `vault_wait_seconds()`). Tested in `test/vault.sh`, and in `test/run.sh`:
   `test/keyboard_unit.c` (keys while locked, typed-ahead keys wiped from the
-  queue's memory) and `test/touch_unit.c` (touch while locked).
+  queue's memory), `test/touch_unit.c` (touch while locked) and
+  `test/screen_unit.c` (whatever the terminal holds, the locked screen shows
+  the same pixels).
 - Remains: an open SSH session goes on running, and a program in it can go on
   doing things. The WireGuard tunnel goes on, with its key in RAM. The terminal's
   history stays in RAM. The "needs you" mark is shown on the lock screen.

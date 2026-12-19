@@ -11,9 +11,10 @@
 #     The format is described in host_test.c)
 # The PC's gcc builds the same main/*.c files the app uses (no ESP-IDF needed);
 # test/host_test.c stands in for the screen and keyboard. shell.c, net.c, keyboard.c, touch.c,
-# ping.c and wifi_ui.c, which call ESP-IDF, build with the stand-ins in test/stubs; the
+# ping.c, wifi_ui.c, board.c and screen.c, which call ESP-IDF, build with the stand-ins in test/stubs; the
 # test/*_unit.c and shell_test.c fake the rest of the app (net_unit.c also the Wi-Fi chip and
-# the networks around it, keyboard_unit.c the keyboard and the USB cable). The fuzz build adds
+# the networks around it, keyboard_unit.c the keyboard and the USB cable, board_unit.c the settings
+# store in flash, screen_unit.c the panel). The fuzz build adds
 # -fsanitize=address,undefined (AddressSanitizer, UBSan): the program then stops
 # at the first bad memory access or undefined behaviour, which on the board
 # could go unnoticed. Four fuzz runs, with seeds SEED to SEED+3, use the CPU's cores.
@@ -55,6 +56,14 @@ else
     "$b/touch_unit"
     "${unit[@]}" "$here/ping_unit.c" "$here/stubs/stubs.c" "$l/main/ping.c" -o "$b/ping_unit"
     "$b/ping_unit"
+    "${unit[@]}" -I"$l/components/ina226/include" -I"$l/components/rx8130/include" "$here/board_unit.c" "$here/stubs/stubs.c" \
+        "$l/main/board.c" -lm -o "$b/board_unit"
+    "$b/board_unit"
+    # FONT_DIR: the test builds the fonts in as the firmware does. --wrap=time: the status
+    # bar's clock is the test's.
+    "${unit[@]}" -DFONT_DIR="\"$l/main/fonts\"" "$here/screen_unit.c" "$here/stubs/stubs.c" "$l"/main/{screen,render,statusbar}.c \
+        -Wl,--wrap=time -o "$b/screen_unit"
+    "$b/screen_unit"
     # The Wi-Fi screen prints into the real terminal. libvterm is Neovim's code:
     # built once, without our warnings, as the fuzz build does.
     mkdir "$b/vterm"
