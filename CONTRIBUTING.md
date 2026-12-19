@@ -172,5 +172,10 @@ a pull request without sign-offs.
   like one.
 - Changes users will notice get a line under "Unreleased" in
   [CHANGELOG.md](CHANGELOG.md).
+- A change to what crosses a trust boundary updates
+  [docs/threat-model.md](docs/threat-model.md) in the same pull request: new data
+  from a server or the network, a new port or protocol, a new setting or command
+  that decides whom the Tab5 trusts, changes to the vault, updates, the clock rule,
+  USB input or the lock screen, a new component, new workflow permissions.
 
 Maintainers: [docs/releasing.md](docs/releasing.md) says how a release is made.

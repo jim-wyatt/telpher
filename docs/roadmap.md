@@ -6,17 +6,27 @@ and plans change. Changes go into [CHANGELOG.md](../CHANGELOG.md) when they ship
 
 ## Planned
 
-- **A "Claude needs you" mark.** When Claude Code on the server asks for your
-  attention (it sends the terminal codes OSC 9 or OSC 777 for that), the Tab5 shows
-  a mark in the status bar. In progress.
-- **Scrolling the terminal history by touch.** Today you scroll back with
-  Sym + Aa + up/down. In progress.
-- **Reproducible builds.** Building the same source twice gives the same image, so
-  that anybody can check a release against its source. In progress.
-- **A threat model.** A written description of who could attack the Tab5, from
-  where, and what stops them. It will go next to [security.md](security.md). Not started.
+- **Tests for the rest of the firmware.** The PC tests cover nearly all of the
+  files they build, but those are about 40% of the firmware's code. Next: the
+  console's commands (`shell.c`), updates and the network code, on the PC with
+  small stand-ins for ESP-IDF, until 80% of the code is tested. In progress.
+- **OpenSSF Best Practices silver**, then gold where one maintainer can meet it.
+  In progress.
 - **A camera feature.** Take a photo and send it to a Claude session, only when you
   press a key. The camera never sends anything by itself. Planned; not started.
+
+## Done
+
+Shipped on the main branch; the next release carries them.
+
+- **A "Claude needs you" mark.** When Claude Code on the server asks for your
+  attention (OSC 9 or OSC 777), the Tab5 shows an orange ✻ in the status bar and on
+  the lock screen, and lights the keyboard's right light.
+- **Scrolling the terminal history by touch**, besides Sym + Aa + up/down.
+- **Reproducible builds.** Building the same source twice gives the same image, so
+  that anybody can check a release against its source.
+- **A threat model** ([threat-model.md](threat-model.md)): who could attack the Tab5,
+  from where, what stops them, what remains, and the known gaps.
 
 ## Not planned
 

@@ -1,8 +1,10 @@
 # What to expect from Telpher's security
 
 This page says what the software is meant to protect, and what it is not. The
-details are in [SECURITY.md](../SECURITY.md) (reporting, updates, the passphrase)
-and [how-it-works.md](how-it-works.md) (why the code is the way it is).
+details are in [SECURITY.md](../SECURITY.md) (reporting, updates, the passphrase),
+[how-it-works.md](how-it-works.md) (why the code is the way it is) and
+[threat-model.md](threat-model.md) (who could attack, from where, what stops them,
+and what remains).
 
 Telpher is **experimental** and has been tested on one Tab5. Read this as the
 goals the code is written to, not as a guarantee.
@@ -67,6 +69,9 @@ which would otherwise refuse the Tab5's handshakes.
   for known flaws (SBOM check, CodeQL, Dependabot), but they are not ours.
 - **Secrecy of what the Tab5 shows or of network time requests.** Time requests (NTP)
   and pings are in clear text.
-- **A finished threat model.** It is planned ([roadmap.md](roadmap.md)).
+- **Safety from a computer or charger you plug the Tab5 into.** The USB port also
+  carries a debug interface and can install other software, whatever `usb keys`
+  says. Use your own computer, or a charge-only cable
+  ([threat-model.md](threat-model.md), 5.5).
 
 If you lose the Tab5, see "If you lose the Tab5" in the [README](../README.md).

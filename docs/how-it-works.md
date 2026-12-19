@@ -169,7 +169,7 @@ ESP-IDF's SNTP client sets the clock in `sntp_sync_time()`, a weak function
 that `net.c` replaces, so every answer passes `clock_rule.c` first:
 
 - Nothing earlier than the build of the running app. That is its version: the
-  UTC time when the build was configured, or when `tools/publish.py` began.
+  UTC time of the last commit, or when `tools/publish.py` began.
 - If the clock had no time yet (the first start, or the clock chip lost it),
   up to 30 days after that build.
 - If the clock already had the time (the clock chip kept it, or an earlier
