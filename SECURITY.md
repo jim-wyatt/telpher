@@ -24,7 +24,9 @@ and what happened. A way to repeat it helps most.
 - Coordinated disclosure: we publish the details after a fix is available, or
   after 90 days at the latest, whichever comes first. If you need a different
   date, tell us.
-- Credit in the release notes if you want it. Tell us how you want to be named.
+- Credit: the reporter is named in the security advisory and in the changelog
+  entry of the fix, unless you ask not to be. Tell us how you want to be named,
+  or that you want to stay anonymous.
 
 This is a project with one maintainer, so these are the limits we promise, not
 a fast service.

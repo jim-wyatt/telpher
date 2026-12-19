@@ -166,6 +166,9 @@ hub, and change the Wi-Fi password. SSH passwords are never stored.
 - [docs/troubleshooting.md](docs/troubleshooting.md): what the Tab5 prints when something is wrong, and what to do.
 - [docs/how-it-works.md](docs/how-it-works.md): which file does what, for developers.
 - [docs/debugging.md](docs/debugging.md): the log, crashes, and a debugger on the Tab5.
+- [docs/roadmap.md](docs/roadmap.md): what is planned for the next year, and what is not.
+- [docs/security.md](docs/security.md): what you can and can't expect from the Tab5's security.
+- [docs/governance.md](docs/governance.md): who decides, and who does what.
 - [SECURITY.md](SECURITY.md): reporting a vulnerability.
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to help, and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 - [CHANGELOG.md](CHANGELOG.md): what changed.
