@@ -424,6 +424,12 @@ bool setting_set(const char *ns, const char *key, const char *value)
     snprintf(s->value, sizeof(s->value), "%s", value);
     return true;
 }
+bool setting_clear(const char *ns)
+{
+    for (int i = s_nset - 1; i >= 0; i--)
+        if (!strcmp(s_set[i].ns, ns)) setting_set(ns, s_set[i].key, NULL);
+    return true;
+}
 void setting_each(const char *ns, void (*fn)(const char *key, const char *value))
 {
     for (int i = 0; i < s_nset; i++)
