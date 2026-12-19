@@ -232,12 +232,14 @@ static void serial_task(void *arg)
         const int n = usb_serial_jtag_read_bytes(b, sizeof(b),
                                                  u.esc == 1 ? pdMS_TO_TICKS(30) : portMAX_DELAY);
         key_event_t k;
-        if (n == 0 && usbkeys_quiet(&u, &k)) push(&k); // a lone ESC
-        if (!s_usb_on) { // read and thrown away: the buffer must not fill up, but nothing comes of it
+        // Off: read and thrown away (the buffer must not fill up), but nothing comes of it, also
+        // not an ESC that was still waiting for its 30 ms when typing over USB was switched off.
+        if (!s_usb_on) {
             u.esc = 0;
             wipe(b, n);
             continue;
         }
+        if (n == 0 && usbkeys_quiet(&u, &k)) push(&k); // a lone ESC
         for (int i = 0; i < n; i++) {
             const usbkeys_result_t r = usbkeys_byte(&u, b[i], &k);
             // Ctrl+T: the screen as text. Not while it is locked: that would show what the lock hides.

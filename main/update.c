@@ -326,6 +326,12 @@ void update_trial_check(void)
         broken += a == BROKEN;
     }
     con_questions(true);
+    // Meanwhile trial_task() found the check hanging and gave this version up,
+    // but couldn't restart. That stands, even if the check came back after all.
+    if (s_proof == DISPROVED) {
+        con_printf(C_ERR "The check hung." C_0 " The next restart goes back.\n");
+        return;
+    }
     if (a == WORKS) {
         ESP_LOGI(TAG, "Trial: the update path works");
         con_printf(C_OK "It can." C_0 "\n");
