@@ -18,9 +18,6 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 
 - The lock screen dims the backlight to a tenth of your brightness (5% at the least). A key lights it for
   10 seconds; unlocking brings your brightness back. Your brightness setting is not changed by this.
-
-### Changed
-
 - `update back` warns when the Tab5 has a WireGuard preshared key and the version before knows none (versions
   before 20261219.154216, 0.2.0 among them): that version starts the tunnel without it, the hub refuses it, and with
   the update server behind the tunnel it can't fetch an update either. `vpn` and the docs say it too.
@@ -50,6 +47,10 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 - The WireGuard keys are wiped from `vpn.c`'s memory before they are read again and when the tunnel can't start: a
   removed preshared key stayed in RAM when the private key couldn't be read (after `passphrase forget`), and the
   private key stayed while the preshared key was damaged.
+- Switching Wi-Fi networks no longer fails when the old network's goodbye comes late: it made the Tab5 try the
+  old network again, and the Wi-Fi chip then refused the new one as "already connecting".
+- A Wi-Fi network saved while the settings memory was full, or while the power went, could be remembered with
+  another network's password, or with none. Now such a network is not remembered at all, and the others are kept.
 
 ## [0.2.0] - 2026-12-19
 
