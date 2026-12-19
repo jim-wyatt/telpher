@@ -194,7 +194,8 @@ ssh_removal_t ssh_forget_host(const char *host, int port)
     if (!setting_get("sshhosts", slot, v, sizeof(v))) return SSH_NONE_SAVED;
     const char *other = other_host(known_name(v), host, port);
     if (other) {
-        con_printf("Not changed: the known key of %s is saved in the same place.\n", harmless(other));
+        con_printf("Not changed: the known key of %s is saved in the same place.\n",
+                   harmless(other));
         return SSH_OTHERS_IN_SLOT;
     }
     return setting_set("sshhosts", slot, NULL) ? SSH_REMOVED : SSH_REMOVE_FAILED;

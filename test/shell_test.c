@@ -1479,7 +1479,8 @@ static void test_host(void)
           count("Not changed:") == 1 && !saw("Forgot"));
     s_forget_gives = SSH_NONE_SAVED;
     shell("forget-host pc" ENTER);
-    CHECK("forget-host, nothing saved", saw("No key of pc.local port 22 was saved.") && !saw("Forgot"));
+    CHECK("forget-host, nothing saved",
+          saw("No key of pc.local port 22 was saved.") && !saw("Forgot"));
     s_forget_gives = SSH_REMOVE_FAILED;
     shell("forget-host pc" ENTER);
     CHECK("forget-host, the settings can't be written",
