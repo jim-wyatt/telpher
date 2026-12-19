@@ -13,7 +13,7 @@ and plans change. Changes go into [CHANGELOG.md](../CHANGELOG.md) when they ship
 
 ## Done
 
-Shipped on the main branch; the next release carries them.
+Shipped in [0.2.0](../CHANGELOG.md).
 
 - **A "Claude needs you" mark.** When Claude Code on the server asks for your
   attention (OSC 9 or OSC 777), the Tab5 shows an orange ✻ in the status bar and on

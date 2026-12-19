@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-19
+
 ### Added
 
 - A "needs you" mark: an orange ✻ in the status bar and on the lock screen, and the keyboard's right light,
@@ -147,5 +149,6 @@ The first release.
 - A message when the settings were lost; the unused stack of every task is logged.
 - Decoding of UTF-8 from outside in the status bar.
 
-[Unreleased]: https://github.com/jim-wyatt/telpher/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/jim-wyatt/telpher/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/jim-wyatt/telpher/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/jim-wyatt/telpher/releases/tag/v0.1.0
