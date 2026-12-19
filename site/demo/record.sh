@@ -9,6 +9,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; root="$here/../.."
 out="$root/site/casts"; mkdir -p "$out"
 T="$(mktemp -d)"; export TMPDIR="$T"
+# shellcheck disable=SC2154 # s is the loop variable inside the trap
 trap 'for s in "$T"/*/tmux.sock; do [[ -S $s ]] && tmux -S "$s" kill-server 2>/dev/null || true; done; rm -rf "$T"' EXIT
 
 vim_cmd=(vim -u NONE -N -n -c 'syntax on' -c 'set nowrap background=dark number hlsearch incsearch ruler' render.c)

@@ -4,7 +4,13 @@
   python3 site/demo/check_casts.py [-v] [FILE...]    (-v prints some frames as text)
 Standard library only.
 """
-import getpass, gzip, json, os, re, socket, subprocess, sys
+import getpass
+import gzip
+import json
+import re
+import socket
+import subprocess
+import sys
 from pathlib import Path
 
 root = Path(__file__).resolve().parent.parent
@@ -12,7 +18,7 @@ files = [Path(a) for a in sys.argv[1:] if a != "-v"] or sorted((root / "casts").
 verbose = "-v" in sys.argv
 words = {subprocess.run(["whoami"], capture_output=True, text=True).stdout.strip(),
          subprocess.run(["hostname"], capture_output=True, text=True).stdout.strip(),
-         getpass.getuser(), socket.gethostname(), str(Path.home()), "/tmp", "/home", "wsl", "microsoft"}
+         getpass.getuser(), socket.gethostname(), str(Path.home()), "/tmp", "/home", "wsl", "microsoft"}  # noqa: S108 words to look for, not a file
 words = {w.lower() for w in words if w}
 mail = re.compile(r"[\w.+-]+@[\w.-]+")
 ip = re.compile(r"\b\d{1,3}(\.\d{1,3}){3}\b|[0-9a-f]{0,4}(:[0-9a-f]{0,4}){3,}")
@@ -21,8 +27,8 @@ bad = 0
 def screens(d):
     rows, cols = d["rows"], d["cols"]
     g = [[" "] * cols for _ in range(rows)]
-    for ms, cur, cells in d["frames"]:
-        for r, c, t, fg, bgc, a in cells:
+    for ms, _cur, cells in d["frames"]:
+        for r, c, t, _fg, _bgc, _a in cells:
             for i, ch in enumerate(t): g[r][c + i] = ch
         yield ms, ["".join(x) for x in g]
 

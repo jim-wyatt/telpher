@@ -5,6 +5,7 @@
 # working tree stays clean. The firmware job leaves libsodium-src there for pc-tests. Needs podman
 # and the images espressif/idf:v6.1.1, ubuntu:24.04 and ubuntu:26.04; "lint" needs actionlint.
 # The commands are copied from ci.yml by hand: change both together.
+# shellcheck disable=SC2016 # the commands in single quotes run inside the container
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; top="$here/.."
 work="${WORK:-${XDG_CACHE_HOME:-$HOME/.cache}/cyberdeck-ci-local}"; jobs=("$@"); [[ $# -gt 0 ]] || jobs=(lint unit firmware pc-tests site)
@@ -36,7 +37,7 @@ for j in "${jobs[@]}"; do
     pc-tests)
         [[ -d "$work/artifact/libsodium-src" ]] || { echo "run the firmware job first"; exit 1; }
         fresh pc-tests; mkdir -p "$work/src/pc-tests/managed_components"
-        cp -r "$work/artifact/libsodium-src" "$work/src/pc-tests/managed_components/esphome__libsodium"
+        cp -R "$work/artifact/libsodium-src" "$work/src/pc-tests/managed_components/esphome__libsodium"
         box ubuntu:26.04 pc-tests 'apt-get update -qq
             apt-get install -y -qq --no-install-recommends gcc libc6-dev python3 libssh-dev libsodium23 openssh-server openssl tmux >/dev/null
             mkdir -p /run/sshd; unset USER

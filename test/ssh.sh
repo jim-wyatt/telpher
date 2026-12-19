@@ -4,6 +4,7 @@
 # Needs libsodium (after a build), sshd and libssh's headers. Without installing them system-wide:
 #   apt-get download openssh-server libssh-dev; for d in *.deb; do dpkg -x $d DIR; done
 #   DEBROOT=DIR test/ssh.sh
+# shellcheck disable=SC2016 # the commands in single quotes are meant for the server's shell
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; l="$here/.."; root="${DEBROOT:-}"; b="$(mktemp -d)"
 USER="${USER:-$(id -un)}"   # unset in a container

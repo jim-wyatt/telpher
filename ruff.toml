@@ -1,0 +1,12 @@
+# Lint only (`ruff check`); there is no formatter run, it would rewrite every file.
+# The longest line in the tree is under 140 characters, so that is the limit.
+line-length = 140
+target-version = "py311"
+
+[lint]
+# F: real errors, B: likely bugs, S: security, E4/E7/E9: imports, comparisons, syntax; E501: length
+select = ["F", "B", "S", "E4", "E711", "E712", "E721", "E722", "E9", "E501"]
+ignore = [
+    "S603",  # subprocess with a list of arguments is how these tools call gcc and ssh
+    "S607",  # they also use plain program names, found in PATH
+]

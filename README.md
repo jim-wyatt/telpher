@@ -217,6 +217,27 @@ SECS=3 test/run.sh shot vim.png vim README.md   # any program, as the Tab5 would
 test/deck.py 'info\r'                        # type on a real Tab5 over USB and print its screen
 ```
 
+## Checks before a commit
+
+`.pre-commit-config.yaml` lists the checks: secrets (gitleaks), GitHub workflows
+(actionlint, zizmor), shell (shellcheck), Python (ruff), C (cppcheck), the fast unit tests
+and the site check. A normal commit takes a few seconds. Nothing is installed system-wide:
+
+```bash
+uvx pre-commit install          # once per clone: commit, commit message and push hooks
+uvx pre-commit run --all-files  # everything, without committing
+uvx pre-commit run --hook-stage pre-push --all-files   # the slow tests too
+```
+
+The first run downloads and builds the tools; after that it works offline.
+Before a push the slow tests run (fuzz, `test/update.sh`, `test/vault.sh`,
+`test/ssh.sh`), each only if the files it covers changed.
+
+Optional: a list of words that must not appear in a commit (names, addresses), one per
+line, in `~/.config/tab5/private-words` (or the file named in `TAB5_PRIVATE_WORDS`). The
+list stays outside the repository, and the check never prints the word it found.
+Without the list the check is skipped.
+
 ## Licence
 
 [MIT](LICENSE), with some parts under other licences: see

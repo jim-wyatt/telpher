@@ -1,0 +1,6 @@
+# Known false positives. Each line says why.
+# term.c: the index is compared with the table size in the same line
+arrayIndexOutOfBoundsCond:main/term.c
+# ESP-IDF's and the components' headers are not part of the check
+missingIncludeSystem
+missingInclude

@@ -1,0 +1,113 @@
+# Checks before a commit (and, for the slow tests, before a push).
+# Run: uvx pre-commit run --all-files     Install: uvx pre-commit install
+# Hook revisions are pinned by commit; the version is in the comment.
+# clang-format is not here: it runs on changed lines only, elsewhere.
+minimum_pre_commit_version: "3.2.0"
+default_install_hook_types: [pre-commit, commit-msg, pre-push]
+default_stages: [pre-commit]
+
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e # v8.30.1
+    hooks:
+      - id: gitleaks # staged changes only
+
+  - repo: https://github.com/rhysd/actionlint
+    rev: 914e7df21a07ef503a81201c76d2b11c789d3fca # v1.7.12
+    hooks:
+      - id: actionlint
+
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: c7d31dc612dffdd4d3b2f2b88b9660d3ab057ee8 # v1.33.1
+    hooks:
+      - id: zizmor
+        args: [--offline] # no GitHub API: works without a network and token
+        files: ^\.github/(workflows|actions)/
+
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: 8dc88d495a00d8777322d609d3bbeb32fe16bfda # v0.12.0.1
+    hooks:
+      - id: shellcheck
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: 580f4ecf88124e8226fb96231fe92f115d14b339 # v0.17.8
+    hooks:
+      - id: ruff-check # lint only, no formatter (see ruff.toml)
+
+  # Licence and copyright of every file (REUSE.toml).
+  - repo: https://github.com/fsfe/reuse-tool
+    rev: ea739bff9c6daa1c4c8a5c5dfd069f3fb0374728 # v6.3.0
+    hooks:
+      - id: reuse-lint-file
+
+  - repo: local
+    hooks:
+      - id: private-words
+        name: private words (list outside the repository)
+        entry: python tools/hooks/private_words.py
+        language: python
+        exclude: ^site/assets/ # pictures and fonts
+      - id: private-words-message
+        name: private words in the commit message
+        entry: python tools/hooks/private_words.py --message
+        language: python
+        stages: [commit-msg]
+        always_run: true
+      - id: no-key-files
+        name: no update key, no *.pem or *.key
+        entry: key files must never be committed (main/update_key.h, *.pem, *.key)
+        language: fail
+        files: ^main/update_key\.h$|\.(pem|key)$
+      - id: cppcheck
+        name: cppcheck (main/)
+        # The wheel carries cppcheck 2.22.0. The -D lines stand in for what ESP-IDF's headers define.
+        entry: cppcheck --quiet --error-exitcode=1 --inline-suppr --std=c11 --enable=warning,portability
+          --suppressions-list=.cppcheck-suppressions -I main -I components/libvterm/include
+          -DIPSTR="\"%d.%d.%d.%d\"" "-DIP2STR(a)=0,0,0,0" "-DESP_LOGI(...)=" "-DESP_LOGW(...)="
+          "-DESP_LOGE(...)=" "-Dasm(...)=" main
+        language: python
+        additional_dependencies: ["cppcheck==1.5.3"]
+        files: ^main/.*\.[ch]$|^\.cppcheck-suppressions$
+        pass_filenames: false
+      - id: unit-tests
+        name: unit tests (test/run.sh)
+        entry: test/run.sh
+        language: system
+        files: ^(main/(term|render|keymap|clock_rule|statusbar)\.[ch]|components/libvterm/|test/(host_test\.c|run\.sh))
+        pass_filenames: false
+      - id: site-check
+        name: site build and check
+        entry: bash -c 'uv run site/build.py && python3 site/check.py'
+        language: system
+        files: ^(site/|README\.md$)
+        pass_filenames: false
+
+      # The slow tests of CLAUDE.md, before a push only.
+      - id: fuzz
+        name: fuzz (test/run.sh fuzz)
+        entry: test/run.sh fuzz
+        language: system
+        stages: [pre-push]
+        files: ^(main/(term|render)\.[ch]|components/libvterm/|test/fuzz\.c)
+        pass_filenames: false
+      - id: update-test
+        name: update signatures (test/update.sh)
+        entry: test/update.sh
+        language: system
+        stages: [pre-push]
+        files: ^(main/(manifest|update).*\.[ch]|tools/publish\.py|test/update)
+        pass_filenames: false
+      - id: vault-test
+        name: vault passphrase (test/vault.sh)
+        entry: test/vault.sh
+        language: system
+        stages: [pre-push]
+        files: ^(main/vault\.[ch]|test/vault)
+        pass_filenames: false
+      - id: ssh-test
+        name: ssh (test/ssh.sh)
+        entry: test/ssh.sh
+        language: system
+        stages: [pre-push]
+        files: ^(main/(ssh|vault|term)\.[ch]|test/ssh)
+        pass_filenames: false
