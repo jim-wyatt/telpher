@@ -3,9 +3,10 @@ name: CodeQL
 # none), which covers every file but has to guess how they fit together, and
 # once from a real build on the PC of the files that also build there (the SSH
 # client, the terminal, the vault, the update manifest, libvterm, and with
-# test/stubs standing in for ESP-IDF the console, installing updates, the Wi-Fi
-# and the WireGuard tunnel). That one can follow data from a server through the
-# code. The ESP-IDF toolchain is not used.
+# test/stubs standing in for ESP-IDF the console, installing updates, the Wi-Fi,
+# the WireGuard tunnel, the settings store, the screen and the start-up). That
+# one can follow data from a server through the code. The ESP-IDF toolchain is
+# not used.
 on:
   push:
     branches: [main]
@@ -56,10 +57,11 @@ jobs:
           uv run --no-project --with idf-component-manager==3.1.2 tools/fetch_component.py esphome/libsodium managed_components/esphome__libsodium
           na=managed_components/esphome__libsodium
           inc=(-Imain -Itest/stubs -Icomponents/rx8130 -Icomponents/libvterm/include -Icomponents/libvterm/src
+               -Icomponents/ina226/include -Icomponents/rx8130/include
                -I"$na/port_include" -I"$na/port_include/sodium"
                -I"$na/libsodium/src/libsodium/include" -I"$na/libsodium/src/libsodium/include/sodium")
           mkdir -p "$RUNNER_TEMP/o"
-          for f in main/{term,render,keymap,clock_rule,statusbar,gesture,usbkeys,manifest,ssh,vault,shell,update,net,vpn,keyboard,touch,ping,wifi_ui}.c components/rx8130/rx8130_decode.c components/libvterm/src/*.c; do
+          for f in main/{term,render,keymap,clock_rule,statusbar,gesture,usbkeys,manifest,ssh,vault,shell,update,net,vpn,keyboard,touch,ping,wifi_ui,board,screen,main}.c components/rx8130/rx8130_decode.c components/libvterm/src/*.c; do
             gcc -funsigned-char -O1 -g -w "${inc[@]}" -c "$f" -o "$RUNNER_TEMP/o/$(basename "$f").o"
           done
       - name: Analyze

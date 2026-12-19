@@ -5,3 +5,4 @@
 #define BIT1 0x00000002
 #define BIT2 0x00000004
 #define BIT3 0x00000008
+#define BIT(nr) (1UL << (nr))

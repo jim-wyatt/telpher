@@ -18,6 +18,7 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/event_groups.h"
+#include "nvs.h"
 
 int64_t stub_now_us;
 void (*stub_on_delay)(TickType_t ticks);
@@ -36,6 +37,8 @@ bool (*stub_on_wait)(void);
 SemaphoreHandle_t stub_mutexes[STUB_MUTEXES];
 int stub_nmutexes;
 void (*stub_on_log)(const char *tag, const char *line);
+bool stub_heap_fails;
+int stub_critical_entries, stub_critical_open;
 
 void esp_log_stub(const char *tag, const char *fmt, ...)
 {
@@ -83,9 +86,42 @@ BaseType_t xTaskCreate(TaskFunction_t fn, const char *name, uint32_t stack, void
     stub_task_name = name;
     stub_task_stack = stack;
     if (stub_ntasks < STUB_TASKS)
-        stub_tasks[stub_ntasks++] = (struct stub_task){fn, name, stack, priority};
+        stub_tasks[stub_ntasks++] = (struct stub_task){fn, name, stack, priority, -1};
     if (handle) *handle = NULL;
     return pdPASS;
+}
+
+BaseType_t xTaskCreatePinnedToCore(TaskFunction_t fn, const char *name, uint32_t stack, void *arg,
+                                   UBaseType_t priority, TaskHandle_t *handle, BaseType_t core)
+{
+    const int n = stub_ntasks;
+    const BaseType_t r = xTaskCreate(fn, name, stack, arg, priority, handle);
+    if (stub_ntasks > n) stub_tasks[n].core = core;
+    return r;
+}
+
+BaseType_t xTaskDelayUntil(TickType_t *previous, TickType_t ticks)
+{
+    const TickType_t now = xTaskGetTickCount(), until = *previous + ticks;
+    if (until > now) stub_now_us = (int64_t)until * 1000;
+    *previous = until;
+    if (stub_on_delay) stub_on_delay(until > now ? until - now : 0);
+    return pdTRUE;
+}
+
+void stub_critical(portMUX_TYPE *mux, int step)
+{
+    if (step > 0 && mux->taken) {
+        fprintf(stderr, "taskENTER_CRITICAL: the spinlock is taken already, the Tab5 would hang\n");
+        abort();
+    }
+    if (step < 0 && !mux->taken) {
+        fprintf(stderr, "taskEXIT_CRITICAL: the spinlock was not taken\n");
+        abort();
+    }
+    mux->taken += step;
+    stub_critical_open += step;
+    if (step > 0) stub_critical_entries++;
 }
 
 TickType_t xTaskGetTickCount(void)
@@ -120,6 +156,16 @@ int esp_clk_cpu_freq(void)
     return 360000000;
 }
 
+void *heap_caps_calloc(size_t n, size_t size, uint32_t caps)
+{
+    (void)caps;
+    if (stub_heap_fails) {
+        stub_heap_fails = false;
+        return NULL;
+    }
+    return calloc(n, size);
+}
+
 size_t heap_caps_get_free_size(uint32_t caps)
 {
     return caps & MALLOC_CAP_SPIRAM ? 30u << 20 : 400u << 10;
@@ -137,6 +183,13 @@ const char *esp_err_to_name(esp_err_t code)
     case ESP_ERR_NOT_FOUND:           return "ESP_ERR_NOT_FOUND";
     case ESP_ERR_INVALID_VERSION:     return "ESP_ERR_INVALID_VERSION";
     case ESP_ERR_OTA_VALIDATE_FAILED: return "ESP_ERR_OTA_VALIDATE_FAILED";
+    case ESP_ERR_NVS_NOT_FOUND:         return "ESP_ERR_NVS_NOT_FOUND";
+    case ESP_ERR_NVS_NOT_ENOUGH_SPACE:  return "ESP_ERR_NVS_NOT_ENOUGH_SPACE";
+    case ESP_ERR_NVS_INVALID_STATE:     return "ESP_ERR_NVS_INVALID_STATE";
+    case ESP_ERR_NVS_NO_FREE_PAGES:     return "ESP_ERR_NVS_NO_FREE_PAGES";
+    case ESP_ERR_NVS_NEW_VERSION_FOUND: return "ESP_ERR_NVS_NEW_VERSION_FOUND";
+    case ESP_ERR_NVS_KEY_TOO_LONG:      return "ESP_ERR_NVS_KEY_TOO_LONG";
+    case ESP_ERR_NVS_VALUE_TOO_LONG:    return "ESP_ERR_NVS_VALUE_TOO_LONG";
     default:                          return "UNKNOWN ERROR";
     }
 }
