@@ -320,7 +320,7 @@ skipped with Ctrl+C).
     saved hosts, their known and pinned keys, `auto`, the `claude` host and
     folder, and the update host (`update from`): what is left plainly starts
     over, and the owner notices. Other settings stay (`usb keys`, `lock after`,
-    Wi-Fi networks, the VPN settings, which name the hub by its own key).
+    Wi-Fi networks, the VPN settings, without which the tunnel would stop).
   - Logging in to a server with a password works, as it should.
 
 **(c) Unlocked.**

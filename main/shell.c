@@ -564,8 +564,8 @@ static void cmd_passphrase(int argc, char **argv)
         // nothing that decides whom this Tab5 trusts, or where it connects, may
         // stay behind: else a stranger could forget it and quietly send a saved
         // name, `auto`, `claude` or the updates to a server of their own. What
-        // is left plainly starts over. The VPN settings stay: they name the hub
-        // by its own key, which a stranger can't have.
+        // is left plainly starts over. The VPN settings stay: without them the
+        // tunnel, and updates that come through it, would stop until `vpn set`.
         bool ok = vault_forget();
         ok = setting_clear("hosts") && ok;
         ok = setting_clear("sshhosts") && ok;

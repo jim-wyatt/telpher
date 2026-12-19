@@ -56,7 +56,7 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   It needs no passphrase, and afterwards nothing asks for one: a stranger could otherwise have
   sent a saved name, and `auto`, to a server of their own without the owner noticing.
 - `passphrase forget` also deletes the `claude` host and folder and the update host (`update from`), for
-  the same reason. The VPN settings stay: they name the hub by its own key.
+  the same reason. The VPN settings stay, so the tunnel goes on working.
 - A pinned or known server key counts only for the host and port it was saved for: another name
   whose short hash is the same no longer uses it, and `host pin`, `host unpin` and `forget-host`
   no longer replace or remove it.
