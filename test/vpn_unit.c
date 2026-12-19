@@ -445,8 +445,18 @@ static void t_set_refuses_endpoints(void)
     char long_host[80];
     memset(long_host, 'h', 64);
     strcpy(long_host + 64, ":51820"); // a name of 64: one more than there is room for
-    const char *bad[] = {"hub.example",    "hub.example:",    "hub.example:0", "hub.example:65536",
-                         "hub.example:-1", "hub.example:abc", long_host};
+    // The last four: more than digits after the ':' (found by test/libfuzzer/vpn.c)
+    const char *bad[] = {"hub.example",
+                         "hub.example:",
+                         "hub.example:0",
+                         "hub.example:65536",
+                         "hub.example:-1",
+                         "hub.example:abc",
+                         long_host,
+                         "hub.example:51820x",
+                         "hub.example: 51820",
+                         "hub.example:+51820",
+                         "hub.example:4294967297"};
     for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); i++)
         REFUSED(GOOD_ADDR, PEER, bad[i], GOOD_NET);
 }

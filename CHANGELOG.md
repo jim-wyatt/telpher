@@ -32,6 +32,8 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   waited for the vault, which is busy then, and asked it 60 times a second.
 - A clock chip whose year register holds no valid tens digit (after a power loss, or a misread
   on the bus) is no longer taken for a time in the years 2100 to 2159: such a time is not used.
+- `vpn set` refuses an endpoint whose port is more than digits: "51820x" or " 51820" was taken
+  as 51820, and on the PC a number too big for an int could wrap round to a valid port.
 
 ### Security
 

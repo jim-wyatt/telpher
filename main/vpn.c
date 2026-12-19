@@ -159,7 +159,11 @@ bool vpn_set(const char *address, const char *peer_key, const char *endpoint, co
 {
     char net[16], mask[16], pub[KEY_B64];
     const char *colon = strrchr(endpoint, ':');
-    const int port = colon ? atoi(colon + 1) : 0;
+    // The port is digits and nothing else: "51820x" is a typing error, not 51820.
+    const size_t digits = colon ? strspn(colon + 1, "0123456789") : 0;
+    const unsigned long n =
+        digits && !colon[1 + digits] ? strtoul(colon + 1, NULL, 10) : 0; // ULONG_MAX if too big
+    const int port = n <= 65535 ? (int)n : 0;
     unsigned a, b, c, d;
     char extra;
     // A setting too long to be read back would be saved, and then never used.
