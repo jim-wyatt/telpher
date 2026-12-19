@@ -45,6 +45,24 @@ release with the changelog section as notes and the firmware attached.
 5. Check the release page, the tag's "Verified" mark, and the attestation:
    `gh attestation verify telpher-vX.Y.Z.zip --repo jim-wyatt/telpher`.
 
+## Checking a release (for users)
+
+Nothing here needs a key from the maintainer:
+
+- **The files.** Check the download against `SHA256SUMS` (`sha256sum -c SHA256SUMS`).
+- **Where they were built.** `gh attestation verify telpher-vX.Y.Z.zip --repo jim-wyatt/telpher`
+  checks the signed build attestation (Sigstore, issued to the release workflow of
+  this repository). It proves which commit and workflow built the file.
+- **The tag.** Tags are signed with the maintainer's SSH signing key. GitHub shows
+  "Verified" on the tag, and the public key is published at
+  `https://api.github.com/users/jim-wyatt/ssh_signing_keys`. To check on your
+  computer: put that key in an allowed-signers file (`jim-wyatt <key>`), set
+  `gpg.ssh.allowedSignersFile` to it, and run `git tag -v vX.Y.Z`.
+
+The signing key of the tags lives only on the maintainer's computer, not on GitHub
+or in CI. The images here carry no update key; see [updates.md](updates.md) for
+the signatures of updates.
+
 ## The tag and the version on the Tab5
 
 They are separate. The tag is for people reading the repository. The firmware's own version string is a

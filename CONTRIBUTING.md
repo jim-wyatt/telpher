@@ -28,7 +28,10 @@ docs that confused you.
   `main/ssh.c`, `main/vault.c` or `main/term.c`.
 - `tools/coverage.sh` runs those PC tests with coverage and shows, per file, which
   lines of `main/` no test reaches. CI shows the same in the `coverage` job's
-  summary. New code should come with tests that reach it.
+  summary. **Policy:** a change that adds major new functionality must add tests for it
+  to the automated test suite (the ones above); a bug fix should add a test that
+  fails without the fix. If the code can only be tried on the board, say so in the
+  pull request.
 - `test/fuzz.sh` fuzzes the code that reads what a server or a network sends
   (the terminal, the update manifest, the network time, the status bar) with
   libFuzzer, one minute per target, all at the same time. libFuzzer watches
