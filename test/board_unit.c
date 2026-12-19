@@ -1025,6 +1025,20 @@ static void t_log_stacks(void)
     CHECK(s_log_lines == 0);
 }
 
+// A long "when": the header used to take the whole line, and the next task's
+// entry was written past the end of the line's buffer (and lost).
+static void t_log_stacks_long_when(void)
+{
+    add_task("main", 1200);
+    add_task("IDLE0", 640);
+    char when[300];
+    memset(when, 'w', sizeof(when) - 1);
+    when[sizeof(when) - 1] = '\0';
+    board_log_stacks(when);
+    CHECK(logged(" main=1200") && logged(" IDLE0=640"));
+    CHECK(s_longest_line < 160);
+}
+
 /* ---- Running the tests ---------------------------------------------------------- */
 static int run(const char *name, void (*test)(void), bool aborts)
 {
@@ -1076,6 +1090,7 @@ int main(void)
     RUN(t_battery_without_chips);
     RUN(t_battery_without_expander);
     RUN(t_log_stacks);
+    RUN(t_log_stacks_long_when);
     printf(failed ? "%d test(s) of board.c failed\n" : "board.c: all tests passed\n", failed);
     return failed != 0;
 }

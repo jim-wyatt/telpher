@@ -30,6 +30,9 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 
 ### Fixed
 
+- The log of each task's unused stack wrote past the end of its line, and lost the tasks, when the
+  text that says when it was taken was longer than about 130 characters. No caller passes one that
+  long yet; it is now cut to 40.
 - After a server reset the connection during the login, the socket could be closed twice, and the
   second time it could hit a connection another part of the app had just opened.
 - A key that is in flash but can't be read (flash trouble) counted as missing, so a new SSH or
