@@ -1,0 +1,5 @@
+# Bugs the fuzzers found that are not fixed yet. test/fuzz.sh tells UBSan to
+# let these pass, so that the fuzzers can go on looking for others. Remove a
+# line once its bug is fixed. Format: https://clang.llvm.org/docs/UndefinedBehaviorSanitizer.html#runtime-suppressions
+#
+# None at the moment.

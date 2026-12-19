@@ -28,6 +28,9 @@ There is no release yet.
 - Tests that run on a PC: terminal, keymap, renderer, fuzzing, update signatures,
   the passphrase, and the SSH client against a real `sshd`; `test/deck.py` to
   drive a real Tab5 over USB.
+- Coverage-guided fuzzing with libFuzzer (`test/fuzz.sh`) of the terminal, the update
+  manifest, the network time rules, the status bar and the host argument; in CI on
+  every push and pull request, and longer once a week.
 - A project site with a demo player, and guides for someone new to embedded devices.
 - Checks and automation: pre-commit hooks, CI (unit tests, firmware build, PC tests,
   site), CodeQL, OpenSSF Scorecard, a supply-chain workflow, Dependabot, an SBOM,
@@ -50,6 +53,7 @@ There is no release yet.
 
 ### Fixed
 
+- A terminal integer overflow on a very long OSC number, found by the new libFuzzer targets.
 - `claude user@host` asks for the passphrase, like `auto` and `host add`, before it
   changes which computer the Tab5 connects to.
 - A CR LF typed over USB counts as one Enter; the Wi-Fi screen and the status bar

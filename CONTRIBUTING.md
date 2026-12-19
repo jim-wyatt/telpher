@@ -26,6 +26,16 @@ docs that confused you.
   Run `test/run.sh` and `test/run.sh fuzz` always; `test/update.sh` and
   `test/vault.sh` after a firmware build; and `test/ssh.sh` when you changed
   `main/ssh.c`, `main/vault.c` or `main/term.c`.
+- `test/fuzz.sh` fuzzes the code that reads what a server or a network sends
+  (the terminal, the update manifest, the network time, the status bar) with
+  libFuzzer, one minute per target, all at the same time. libFuzzer watches
+  which code each input reaches and builds on the ones that reach new code, so
+  it gets further than random bytes. It needs clang with libFuzzer (on Debian
+  or Ubuntu `clang` and `libclang-rt-dev`) and libsodium. A failing input is
+  saved as `crash-…`; `test/fuzz.sh TARGET FILE` repeats it. Each file in
+  `test/libfuzzer/` says at the top what its input means. A bug found but not
+  fixed yet goes into `test/libfuzzer/known-bugs.supp`, so that the fuzzers can
+  look for others. Run it before a push when you changed one of those parts.
 - `tools/ci-local.sh` runs the jobs of the CI workflow in podman, the way GitHub
   does (it needs podman and a few container images; the top of the script says
   which). Use it when "it works here" and CI disagrees.
@@ -46,7 +56,8 @@ uvx pre-commit run --all-files  # everything, without committing
   (cppcheck), a refusal of key files, the private-words check (below), and,
   depending on which files changed, the fast unit tests and the site check.
 - **On every push** (slow, and only when the files they cover changed): the
-  fuzz test, `test/update.sh`, `test/vault.sh` and `test/ssh.sh`.
+  fuzz tests (`test/run.sh fuzz` and `test/fuzz.sh`), `test/update.sh`,
+  `test/vault.sh` and `test/ssh.sh`.
   `test/ssh.sh` runs a real `sshd` on your computer, so it needs `openssh-server`,
   `libssh-dev`, `libsodium-dev`, `openssl` and `tmux`, and a firmware build
   before it (that build downloads libsodium's sources).

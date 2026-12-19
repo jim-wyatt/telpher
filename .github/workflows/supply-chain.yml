@@ -3,8 +3,10 @@ name: Supply chain
 #   hooks  the pre-commit checks over all files, and a secret scan of the whole history
 #   sbom   the bill of materials of a build, its licences, known vulnerabilities (NVD)
 #          and the esp_hosted guard; on a weekly schedule and when the components change
-#   fuzz   hostile terminal output for 10 minutes, once a week (ci.yml fuzzes
-#          every pull request for 20 s)
+#   fuzz   the libFuzzer targets of test/libfuzzer/ (test/fuzz.sh), each in a job
+#          of its own: 60 s on a push or pull request, 10 minutes once a week,
+#          when test/fuzz.c (test/run.sh fuzz, which ci.yml runs on every pull
+#          request for 20 s) also has its 10 minutes
 on:
   push:
     branches: [main]
@@ -165,12 +167,22 @@ jobs:
           esac
 
   fuzz:
-    name: fuzz
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    name: fuzz ${{ matrix.target }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
+    strategy:
+      fail-fast: false # a crash in one target says nothing about the others
+      matrix:
+        # random is test/fuzz.c; the others are the files of test/libfuzzer/.
+        target: [random, term, manifest, clock, statusbar, target]
+        event: ['${{ github.event_name }}']
+        exclude: # ci.yml runs test/fuzz.c on these already
+          - target: random
+            event: push
+          - target: random
+            event: pull_request
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -180,17 +192,54 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          seconds=600
+          seconds=60 # a push or pull request
+          [ "$EVENT" = schedule ] && seconds=600
           [ "$EVENT" = workflow_dispatch ] && seconds=120 # a quick try by hand
           echo "seconds=$seconds" | tee -a "$GITHUB_OUTPUT"
       # The seed is printed so that a failure can be repeated: test/run.sh fuzz <seconds> <seed>
       - name: Terminal (test/run.sh fuzz)
+        if: matrix.target == 'random'
         env:
           FUZZ_SECONDS: ${{ steps.time.outputs.seconds }}
         run: |
           seed=$GITHUB_RUN_ID
           echo "fuzz seed: $seed"
           test/run.sh fuzz "$FUZZ_SECONDS" "$seed"
-      # libFuzzer targets (plan item P7) go here, one step each or a matrix over
-      # the targets, with the same time from steps.time; the weekly run keeps
-      # its corpus with actions/cache (key per target and run, restore by prefix).
+      # clang and libFuzzer from Ubuntu; libsodium's headers for the manifest
+      - name: Install clang and libsodium
+        if: matrix.target != 'random'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-18 libclang-rt-18-dev libsodium-dev
+      # What the weekly runs found so far: they start from there, and go further.
+      # Only the weekly run saves it (below); every run may read it.
+      - name: Corpus of earlier runs
+        if: matrix.target != 'random'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz-corpus
+          key: fuzz-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-${{ matrix.target }}-
+      # A failing input is in fuzz-crash; test/fuzz.sh TARGET FILE repeats it.
+      - name: libFuzzer (test/fuzz.sh)
+        if: matrix.target != 'random'
+        env:
+          TARGET: ${{ matrix.target }}
+          FUZZ_SECONDS: ${{ steps.time.outputs.seconds }}
+          CC: clang-18
+          FUZZ_CORPUS: fuzz-corpus
+          FUZZ_OUT: fuzz-crash
+        run: test/fuzz.sh "$TARGET" "$FUZZ_SECONDS"
+      - name: Keep the corpus
+        if: matrix.target != 'random' && github.event_name == 'schedule'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz-corpus
+          key: fuzz-${{ matrix.target }}-${{ github.run_id }}
+      - name: The input that failed
+        if: failure() && matrix.target != 'random'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-crash-${{ matrix.target }}
+          path: fuzz-crash
+          if-no-files-found: ignore

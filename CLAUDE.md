@@ -6,7 +6,8 @@ Console, SSH client and WireGuard for the M5Stack Tab5 (ESP32-P4, ESP-IDF v6.1.1
 - Build: `. ~/esp/esp-idf/export.sh && idf.py build`.
 - Before every commit: `test/run.sh`, `test/run.sh fuzz`, `test/update.sh`,
   `test/vault.sh`; after changes to `main/ssh.c`, `main/vault.c` or `main/term.c`
-  also `test/ssh.sh`.
+  also `test/ssh.sh`. Before a push also `test/fuzz.sh` (libFuzzer, a minute;
+  `test/fuzz.sh TARGET FILE` repeats a crash).
   `uvx pre-commit install` once per clone makes the hooks run by themselves
   (gitleaks, private words, actionlint, zizmor, shellcheck, ruff, cppcheck, fast tests;
   the slow tests above run before a push); `uvx pre-commit run --all-files` runs them by hand.

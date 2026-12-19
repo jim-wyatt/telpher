@@ -1,0 +1,10 @@
+# Pieces of an update's manifest for test/libfuzzer/manifest.c (libFuzzer's -dict format).
+first="tab5-cyberdeck-update 1\x0a"
+version="version "
+size="size "
+sha256="sha256 "
+note="note "
+sig="\x0asig "
+a_version="20261218.204512"
+a_hash="9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+padding="=="

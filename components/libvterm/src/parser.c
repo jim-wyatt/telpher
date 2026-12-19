@@ -266,9 +266,8 @@ size_t vterm_input_write(VTerm *vt, const char *bytes, size_t len)
       if(c >= '0' && c <= '9') {
         if(vt->parser.v.osc.command == -1)
           vt->parser.v.osc.command = 0;
-        else
-          vt->parser.v.osc.command *= 10;
-        vt->parser.v.osc.command += c - '0';
+        if(vt->parser.v.osc.command < 1000000) // HARDENED: no overflow; a longer number stays one no OSC has
+          vt->parser.v.osc.command = vt->parser.v.osc.command * 10 + (c - '0');
         break;
       }
       if(c == ';') {

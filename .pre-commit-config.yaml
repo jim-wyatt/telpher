@@ -99,6 +99,13 @@ repos:
         stages: [pre-push]
         files: ^(main/(term|render)\.[ch]|components/libvterm/|test/fuzz\.c)
         pass_filenames: false
+      - id: libfuzzer
+        name: libFuzzer (test/fuzz.sh)
+        entry: test/fuzz.sh
+        language: system
+        stages: [pre-push]
+        files: ^(main/(term|render|manifest|clock_rule|statusbar|target)\.[ch]|components/libvterm/|test/(fuzz\.sh|libfuzzer/))
+        pass_filenames: false
       - id: update-test
         name: update signatures (test/update.sh)
         entry: test/update.sh

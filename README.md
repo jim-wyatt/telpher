@@ -177,6 +177,7 @@ on Debian or Ubuntu, `sudo apt install openssh-server libssh-dev libsodium-dev`.
 ```bash
 test/run.sh                                  # keymap, key encoding, terminal
 test/run.sh fuzz                             # hostile terminal output, with memory checks
+test/fuzz.sh                                 # libFuzzer: terminal, manifest, clock, ... (needs clang)
 test/update.sh                               # which updates are accepted (after a build)
 test/vault.sh                                # the passphrase (after a build)
 test/ssh.sh                                  # the SSH client against a real sshd
