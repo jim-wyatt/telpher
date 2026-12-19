@@ -372,6 +372,9 @@ static wifi_config_t s_cfg;  // the last configuration net.c set
 static int s_on = -1;        // the network (in s_air) we are on; -1: none
 static uint8_t s_late[8];    // disconnects that come in just after the next set_config
 static int s_nlate;
+static uint8_t s_early[8]; // and those handled while it is on its way
+static int s_nearly;
+static uint8_t s_tried[32][33]; // the name set at each connect
 static wifi_ps_type_t s_ps = WIFI_PS_MIN_MODEM;
 
 esp_err_t esp_wifi_scan_start(const wifi_scan_config_t *config, bool block)
@@ -402,6 +405,14 @@ esp_err_t esp_wifi_set_config(wifi_interface_t interface, wifi_config_t *conf)
 {
     s_configs++;
     CHECK(interface == WIFI_IF_STA);
+    // The C6 doesn't have the new configuration yet: the event task runs
+    // first, as it may on the board, where it has the higher priority.
+    for (int i = 0; i < s_nearly; i++) {
+        queue_disconnect(s_early[i]);
+        while (deliver()) {
+        }
+    }
+    s_nearly = 0;
     s_cfg = *conf;
     for (int i = 0; i < s_nlate; i++)
         queue_disconnect(s_late[i]);
@@ -413,6 +424,7 @@ esp_err_t esp_wifi_set_config(wifi_interface_t interface, wifi_config_t *conf)
 esp_err_t esp_wifi_connect(void)
 {
     s_connects++;
+    if (s_connects <= 32) memcpy(s_tried[s_connects - 1], s_cfg.sta.ssid, 32);
     if (s_connect_err) return s_connect_err;
     const size_t len = strnlen((const char *)s_cfg.sta.ssid, 32);
     for (int i = 0; i < s_nair; i++) {
@@ -892,6 +904,27 @@ static void t_late_goodbye(void)
     CHECK(net_info().state == NET_UP);
 }
 
+// The old network's goodbye comes even later, while the new network is on its
+// way to the C6: the next try must still be for the new one, not the old.
+static void t_late_goodbye_before_config(void)
+{
+    save(0, "home", "pw-home-1");
+    air("home", "pw-home-1", -50);
+    air("cafe", "pw-cafe-1", -60);
+    start(2);
+    CHECK(net_info().state == NET_UP && !strcmp(net_info().ssid, "home"));
+    const int connects = s_connects;
+    s_early[s_nearly++] = WIFI_REASON_BEACON_TIMEOUT;
+    CHECK(net_join("cafe", "pw-cafe-1"));
+    CHECK(!strcmp(net_info().ssid, "cafe") && !strcmp(net_info().ip, "192.0.2.11"));
+    CHECK(s_connects > connects);
+    for (int i = connects; i < s_connects && i < 32; i++)
+        CHECK(!memcmp(s_tried[i], "cafe", 5));
+    while (deliver()) {
+    }
+    CHECK(net_info().state == NET_UP && !strcmp(net_info().ip, "192.0.2.11"));
+}
+
 // Disconnects while joining: four more tries, then it gives up.
 static void t_flaky_router(void)
 {
@@ -1270,6 +1303,7 @@ int main(void)
     RUN(t_join_calls_fail);
     RUN(t_switch_networks);
     RUN(t_late_goodbye);
+    RUN(t_late_goodbye_before_config);
     RUN(t_flaky_router);
     RUN(t_saved_full);
     RUN(t_forget);

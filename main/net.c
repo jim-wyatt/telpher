@@ -58,6 +58,7 @@ static const char *TAG = "net";
 #define BIT_UP     BIT0
 #define BIT_FAILED BIT1
 #define BIT_READY  BIT2     // the radio is running
+#define BIT_RETRY  BIT3     // a join lost its link: join() tries again
 static EventGroupHandle_t s_events;
 // A FreeRTOS mutex: a task that takes it while another holds it waits.
 static SemaphoreHandle_t s_radio;      // one scan or join at a time
@@ -72,8 +73,12 @@ static known_t s_known[NET_MAX_SAVED]; // protected by s_radio, like everything 
 static int s_nknown;
 static volatile int s_rssi;
 
-// The link is gone. While joining, try a few times; then give up. A link that
-// was up is left to net_task, which picks the best network again.
+// The link is gone. While joining, join() tries a few times; then it gives up.
+// A link that was up is left to net_task, which picks the best network again.
+// No esp_wifi_connect() here: this runs in the event task, and the old
+// network's goodbye can come late, while join() is still handing the new
+// network to the C6. A connect then would go to the old one, and make the
+// C6 refuse the new one ("already connecting").
 static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     if (id != WIFI_EVENT_STA_DISCONNECTED) return;
@@ -83,12 +88,11 @@ static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data)
     xEventGroupClearBits(s_events, BIT_UP);
     s_ip[0] = '\0';
     if (s_stay_off) return;
-    if (s_state == NET_JOINING && ++s_tries > 4) {
-        xEventGroupSetBits(s_events, BIT_FAILED);
+    if (s_state == NET_JOINING) {
+        xEventGroupSetBits(s_events, ++s_tries > 4 ? BIT_FAILED : BIT_RETRY);
         return;
     }
     if (s_state == NET_UP) s_state = NET_IDLE; // lost: the watch task brings it back
-    else esp_wifi_connect();
 }
 
 // The router gave us an address (DHCP): only now is the network usable.
@@ -102,13 +106,14 @@ static void on_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
 }
 
 // Joins one network and waits up to 25 s for an address. s_stay_off keeps
-// on_wifi() from reconnecting to the old network while we switch.
+// on_wifi() from counting the old network's goodbye as a failed try. Every
+// connect is made here, after the new configuration is set.
 static bool join(const char *ssid, const char *pass) // with s_radio held
 {
     s_stay_off = true;
     esp_wifi_disconnect();
     vTaskDelay(pdMS_TO_TICKS(200));
-    xEventGroupClearBits(s_events, BIT_UP | BIT_FAILED);
+    xEventGroupClearBits(s_events, BIT_UP | BIT_FAILED | BIT_RETRY);
     s_tries = 0;
     s_state = NET_JOINING;
     s_stay_off = false;
@@ -118,8 +123,19 @@ static bool join(const char *ssid, const char *pass) // with s_radio held
     cfg.sta.threshold.authmode = pass[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN; // WPA3 is accepted too
     cfg.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
     EventBits_t bits = 0;
+    const EventBits_t news = BIT_UP | BIT_FAILED | BIT_RETRY;
+    const TickType_t began = xTaskGetTickCount(), limit = pdMS_TO_TICKS(25000);
     if (esp_wifi_set_config(WIFI_IF_STA, &cfg) == ESP_OK && esp_wifi_connect() == ESP_OK) {
-        bits = xEventGroupWaitBits(s_events, BIT_UP | BIT_FAILED, pdFALSE, pdFALSE, pdMS_TO_TICKS(25000));
+        for (TickType_t waited = 0; !(bits & (BIT_UP | BIT_FAILED)) && waited < limit;) {
+            bits = xEventGroupWaitBits(s_events, news, pdFALSE, pdFALSE, limit - waited);
+            if (bits & BIT_RETRY) {
+                // Cleared first: a disconnect that comes after it asks again.
+                // A try that is still running answers "already connecting": no harm.
+                xEventGroupClearBits(s_events, BIT_RETRY);
+                esp_wifi_connect();
+            }
+            waited = xTaskGetTickCount() - began;
+        }
     }
     if (bits & BIT_UP) {
         // Answer keystrokes at once instead of sleeping between beacons.
