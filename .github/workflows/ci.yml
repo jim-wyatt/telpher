@@ -164,17 +164,29 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libssh-dev libsodium23 openssh-server openssl tmux
+      # shell: bash adds pipefail, so a failure of coverage.sh is not hidden by tee.
+      # The summary is written either way, with gcovr's message if coverage fell
+      # below the floor in tools/coverage.sh (stderr, so it may come before the table).
       - name: Tests with coverage
+        shell: bash
         run: |
-          tools/coverage.sh "$RUNNER_TEMP/coverage" | tee "$RUNNER_TEMP/coverage.txt"
+          status=0
+          tools/coverage.sh "$RUNNER_TEMP/coverage" 2>&1 | tee "$RUNNER_TEMP/coverage.txt" || status=$?
           {
             echo "### Coverage of main/ by the PC tests"
             echo "Every C file of main/ is built and run by at least one of these tests."
             echo '```'
             sed -n '/GCC Code Coverage Report/,$p' "$RUNNER_TEMP/coverage.txt"
+            grep -F '(ERROR) failed minimum' "$RUNNER_TEMP/coverage.txt" || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          if [ "$status" -ne 0 ]; then
+            echo "::error::A test failed, or coverage fell below the floor in tools/coverage.sh"
+            exit "$status"
+          fi
+      # Also when coverage fell below the floor: the report shows where.
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-html
           path: ${{ runner.temp }}/coverage
