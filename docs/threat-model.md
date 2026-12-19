@@ -229,7 +229,11 @@ would make the hub refuse the Tab5's handshakes until its tunnel is reset.
 - Stops it: until the server has shown its known key, anyone can break a
   connection. Only what the right server itself says counts against a new
   version (`trial_attempt()` in `main/trial_rule.h`); a lost connection or a
-  failed key exchange is "unsure". Tested in `test/update.sh`.
+  failed key exchange is "unsure". Slowness doesn't count either: the trial
+  ends a check that hangs only when no step of it got anywhere for a minute
+  (`ssh_progress()`, `STILL_LIMIT_S`), and no single wait in `ssh.c` is longer
+  than 30 s. Someone who holds back each answer for almost as long as the Tab5
+  waits for it makes the check slow, not wrong. Tested in `test/update.sh`.
 
 **Attacking the network code** (E).
 - Stops it: there is little to reach. IPv6 is switched off
@@ -269,7 +273,9 @@ would make the hub refuse the Tab5's handshakes until its tunnel is reset.
 **Keeping the Tab5 where it is** (D).
 - Remains: the update server can withhold updates, and during the trial of a new
   version it can send it back (refuse the signature, serve a wrong manifest). It
-  can't make the Tab5 install anything.
+  can also make that check last for hours, sending the manifest a byte at a
+  time: the version stays on trial until then, or until Ctrl+C. It can't make
+  the Tab5 install anything.
 
 **Hostile bytes** (E).
 - Stops it: the manifest is at most 1024 bytes (`take_manifest()`), its fields
@@ -486,7 +492,7 @@ for C firmware that talks to a network.
 | Out-of-bounds write or read, buffer overflow (CWE-787, 125, 120) | sizes checked before copying: `manifest_read()`, `take_manifest()`, `take_image()`, `fetch()` in `vault.c`, `cb_pushline()`, `target_split()`; `snprintf`/`strlcpy` with the buffer's size; libvterm `HARDENED` | ASan and UBSan in `test/run.sh fuzz` (CI on every pull request, 10 minutes weekly) and in eleven libFuzzer targets (term, manifest, clock, statusbar, target, ssid, usbkeys, rtc, vault, vpn, sshhosts; 60 s per push, 10 minutes weekly); cppcheck; CodeQL |
 | Stack overflow at run time (CWE-121) | stack canaries in every function with a buffer (`-fstack-protector-strong`, `CONFIG_COMPILER_STACK_CHECK_MODE_STRONG` in `sdkconfig.defaults`); on the board, ESP-IDF's defaults: the hardware stack guard (`CONFIG_ESP_SYSTEM_HW_STACK_GUARD`), FreeRTOS's stack canary check, memory protection with the CPU's PMP (`CONFIG_ESP_SYSTEM_MEMPROT`); stack sizes logged (`board_log_stacks()`) | the log after each SSH session |
 | Integer overflow or wrap (CWE-190, 191) | libvterm: numbers in CSI and OSC stop growing, sizes as `size_t`, no negative string length; `distance()` and `limit()` in `clock_rule.c`; `__builtin_sub_overflow` in `gap_text()`; manifest size only digits, at most 16 MB; the stored Argon2 cost bounded (`read_lock()`) | UBSan in the fuzzers; the clock target across restarts; the OSC overflow was found this way |
-| Endless loops, resource exhaustion (CWE-835, 400) | libvterm width-0 loop; 16 combining characters; `refuse()`; login limits; elliptic curves only; manifest and image sizes; the trial ends a check that hangs (`CHECK_LIMIT_S`); full key queues drop keys | `test/ssh.sh`: channel flood, 300 prompts; fuzzers |
+| Endless loops, resource exhaustion (CWE-835, 400) | libvterm width-0 loop; 16 combining characters; `refuse()`; login limits; elliptic curves only; manifest and image sizes; the trial ends a check that stands still for a minute (`STILL_LIMIT_S`); full key queues drop keys | `test/ssh.sh`: channel flood, 300 prompts; fuzzers |
 | Escape sequence injection into the terminal (CWE-150) | `harmless()`; no clipboard or title; OSC 9/777 text never read; Wi-Fi names with control characters left out (`test/run.sh`); the manifest's note printable ASCII only | `test/ssh.sh` hostile prompts; `test/update.sh` control characters; fuzzers |
 | Command injection on the server (CWE-78) | `claude`'s folder from a short list of characters; `safe_name()`; update commands are fixed strings (`WAYS` in `update.c`) | review |
 | Wrong host verification (CWE-295, 322) | `check_host()` before any credential; pins limit the offered key type; a known key or pin counts only for the host:port saved with it | `test/ssh.sh` |

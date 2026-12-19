@@ -242,6 +242,8 @@ int main(int argc, char **argv)
         const ssh_result_t r = ssh_fetch(&t, argv[6], take, NULL);
         leaks(files);
         printf("[fetch %d, %zu bytes, sum %08x]\n[result %d]\n", r == SSH_ENDED, s_got, s_sum, r);
+        // Steps that got somewhere, for update.c's trial
+        printf("[progress %u]\n", (unsigned)ssh_progress());
         return 0;
     }
     if (getenv("SSHLOG")) ssh_set_log_level(SSH_LOG_TRACE);

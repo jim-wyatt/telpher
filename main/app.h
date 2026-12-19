@@ -175,6 +175,8 @@ ssh_result_t ssh_run(const ssh_target_t *t, const char *command);
 // piece. SSH_ENDED: all of it; SSH_FAILED: the command failed, take() said no
 // or Ctrl+C was pressed; SSH_LOST: the connection broke off or fell silent.
 ssh_result_t ssh_fetch(const ssh_target_t *t, const char *command, bool (*take)(void *ctx, const void *data, size_t n), void *ctx);
+// Moves on with each step of a connection or login, and each read (see update.c)
+uint32_t ssh_progress(void);
 void ssh_show_key(void);                  // this board's public key (made the first time)
 void ssh_new_key(void);                   // replace it with a new one, and show that
 // What removing a server's known or pinned key did. Each server's is saved under

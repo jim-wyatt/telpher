@@ -84,6 +84,9 @@ the account the Tab5 logs in to.
 
   If it crashes before that, the next start is the old version again; if one
   attempt of the check hangs for three minutes, it restarts into the old one.
+  If it crashes before that, the next start is the old version again; if the
+  check hangs, nothing moving for a minute, it restarts into the old one. A
+  slow check that keeps moving is no hang, however long it takes.
 
   The check runs at the console before anything else, also before `auto`
   connects. You see `Version ... is on trial: can it still fetch updates from

@@ -74,7 +74,11 @@ static volatile bool s_trial;
 typedef enum { UNPROVED, PROVED, CANT_PROVE, DISPROVED } proof_t;
 static volatile proof_t s_proof;
 static volatile uint32_t s_check_began_s; // of the attempt now running; 0: none
-#define CHECK_LIMIT_S 180                 // one attempt takes a minute at worst: longer means it hangs
+// An attempt may take minutes on a slow network: every wait in ssh.c has its
+// own limit, but they add up. So not the time of the whole attempt counts,
+// only how long ssh_progress() stood still. No wait there is longer than 30 s:
+// twice that without a step means it hangs.
+#define STILL_LIMIT_S 60
 
 const char *update_version(void) { return esp_app_get_description()->version; }
 bool update_on_trial(void) { return s_trial; }
@@ -108,16 +112,25 @@ static void go_back(const char *why)
 // update_trial_check() tries out. If those broke, only a USB cable would help.
 // Ten good seconds in a row, and that check, will do. A crash in between
 // restarts the Tab5, and the bootloader then starts the old version; a check
-// that hangs is ended here the same way.
+// that hangs, nothing moving for STILL_LIMIT_S, is ended here the same way.
 // This runs as a FreeRTOS task of its own (a thread, see xTaskCreate() below)
 // that looks once a second, and ends itself with vTaskDelete(NULL).
 static void trial_task(void *arg)
 {
+    // ssh_progress() as last seen, and since when. Static: test/update_unit.c
+    // runs this task in pieces.
+    static uint32_t progress, moved_s;
     for (int good = 0; s_trial && (good < 10 || s_proof == UNPROVED || s_proof == DISPROVED); vTaskDelay(pdMS_TO_TICKS(1000))) {
         const vpn_state_t vpn = vpn_state();
         good = shell_running() && vault_state() != VAULT_LOCKED && net_info().state == NET_UP && (vpn == VPN_UP || vpn == VPN_NONE) ? good + 1 : 0;
         const uint32_t began = s_check_began_s;
-        if (began && uptime_s() - began > CHECK_LIMIT_S) go_back("the check of the update path hangs");
+        if (!began) continue;
+        // A new attempt starts the clock again: the pause before it is no hang.
+        if (ssh_progress() != progress || moved_s < began) {
+            progress = ssh_progress();
+            moved_s = uptime_s();
+        }
+        if (uptime_s() - moved_s > STILL_LIMIT_S) go_back("the check of the update path hangs");
     }
     if (s_trial) keep();
     vTaskDelete(NULL);
@@ -276,8 +289,8 @@ static bool all_up(void)
     return net_info().state == NET_UP && (vpn == VPN_UP || vpn == VPN_NONE);
 }
 
-// One try of the update path. s_check_began_s lets trial_task() see a try that
-// hangs.
+// One try of the update path. s_check_began_s lets trial_task() watch it for a
+// hang.
 static attempt_t attempt(const ssh_target_t *t)
 {
     manifest_t m;

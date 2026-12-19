@@ -92,6 +92,8 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   old network again, and the Wi-Fi chip then refused the new one as "already connecting".
 - A Wi-Fi network saved while the settings memory was full, or while the power went, could be remembered with
   another network's password, or with none. Now such a network is not remembered at all, and the others are kept.
+- A slow network, or someone on it who held back each answer, could make the check of a new version on trial
+  take over three minutes and send the version back. Now only a check in which nothing moved for a minute counts as hanging.
 
 ## [0.2.0] - 2026-12-19
 
