@@ -34,6 +34,7 @@ There is no release yet.
   licence data in REUSE form, and a security policy.
 - Contribution files: contributing guide, code of conduct, issue and pull request
   templates, third-party notices and release rules.
+- docs/debugging.md: the log, crashes, the screen as text, and a debugger on the Tab5.
 
 ### Changed
 

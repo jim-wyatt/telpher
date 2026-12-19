@@ -2,7 +2,8 @@
 
 Look for the message the Tab5 printed (the quotes below are what the firmware says) or for the
 step that failed. For anything not here, `idf.py monitor` shows the Tab5's log, which often says more;
-please open an issue with the lines around the problem.
+please open an issue with the lines around the problem. [debugging.md](debugging.md) explains the log, crashes,
+and how to use a debugger.
 
 Contents: [Flashing and building](#flashing-and-building) ·
 [Keyboard and screen](#keyboard-and-screen) · [Wi-Fi](#wi-fi) · [SSH](#ssh) · [VPN](#vpn) ·

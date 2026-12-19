@@ -1,18 +1,22 @@
 # Made by the build (idf.py, the site, the tests)
 build/
-managed_components/
-sdkconfig
-sdkconfig.old
+/managed_components/
+/sdkconfig
+/sdkconfig.old
 /_site/
+/compile_commands.json
 *.log
 .cache/
+/core
+/core.[0-9]*
 
 # Secrets: never in this repository. The update key's public half is local
 # too, because a build without it can't install updates (see CLAUDE.md).
-main/update_key.h
+/main/update_key.h
 *.pem
 *.key
 *.p12
+*.pfx
 id_ed25519*
 id_rsa*
 .env
@@ -24,18 +28,23 @@ __pycache__/
 .venv/
 .ruff_cache/
 .pytest_cache/
+.mypy_cache/
 
-# What fuzzers leave behind
+# What fuzzers and sanitizers leave behind
 crash-*
 leak-*
 timeout-*
 oom-*
+*.profraw
+*.gcda
+*.gcno
 
 # Leftovers of git apply and merges
 *.orig
 *.rej
 
-# Editors, tools and systems
+# Editors, tools and systems (.vscode holds local CMake Tools and ESP-IDF
+# settings that build/ depends on)
 .vscode/
 .idea/
 *.swp
@@ -45,3 +54,4 @@ Thumbs.db
 
 # Claude Code: plans, worktrees and local settings stay out of the repository
 .claude/
+CLAUDE.local.md

@@ -15,14 +15,15 @@ reach on foot: one small machine on a line to a computer somewhere else.
 
 ![vim with coloured source code, drawn on a PC with the Tab5's own drawing code](docs/screen.png)
 
-- **SSH** with a key or a password, server key checking, and automatic
-  reconnection to one saved host.
+- **SSH** with a key or a password, server key checking (pinned to one key if you
+  like), and automatic reconnection to one saved host.
 - **Terminal** with true colour, 1000 lines of history and three text sizes
   (up to 128 × 35 characters).
 - **Wi-Fi settings screen**; remembers 8 networks.
 - **WireGuard**, so that a computer at home is reachable from any network.
 - **Passphrase at startup**, if you want one: it encrypts the SSH and WireGuard
-  keys, so that a lost Tab5 doesn't give them away.
+  keys, so that a lost Tab5 doesn't give them away. With one, the Tab5 also
+  locks itself after 15 minutes without a key press.
 - **Updates over the network**, signed with a key of your own. A version that
   doesn't work is undone by itself.
 
@@ -42,7 +43,7 @@ you build your own (the guide takes you through it).
 
 It was tested on the Tab5 with the ST7121 display (look at the sticker on the back), an
 ESP32-P4 chip revision 1.3, and the Wi-Fi chip's factory firmware (1.4.1). Other
-versions may work; please say so in an issue, whether it did or not.
+versions may work; please say so in an issue, whether it did or not. Networks: IPv4 only.
 
 ## What you need
 
@@ -115,7 +116,9 @@ each step, and the Wi-Fi, the clock, WireGuard, the passphrase and Claude Code.
 | `forget-host host` | accept a server's new identity, after its key has changed |
 | `auto pc` | connect to the saved host `pc` at startup and after a drop; `auto off` stops that |
 | `claude user@host [folder]` | Claude Code on that computer; after the first time just `claude` |
-| `passphrase set` | protect the SSH and WireGuard keys with a passphrase |
+| `passphrase set` | protect the SSH and WireGuard keys with a passphrase; `passphrase off` removes it |
+| `lock` | lock now; `lock after 15` (the default) or `lock after off` for locking by itself |
+| `usb keys off` | only the real keyboard can type, not a computer on the USB cable |
 | `wifi` | Wi-Fi settings |
 | `vpn` | the WireGuard tunnel |
 | `update` | install a new version over the network: [docs/updates.md](docs/updates.md) |
@@ -143,7 +146,8 @@ each step, and the Wi-Fi, the clock, WireGuard, the passphrase and Claude Code.
 The Wi-Fi passwords, the saved hosts and, unless you have set a
 [passphrase](docs/using.md#5-the-passphrase), the SSH and WireGuard keys are stored **without
 encryption**. Anyone who has the board and a USB cable can read them. While it
-is switched on and unlocked, the passphrase doesn't help either. And if you get
+is switched on and unlocked, the passphrase doesn't help either: `lock` locks it at once,
+and it locks itself after 15 minutes without a key press. And if you get
 it back, don't type the passphrase before you have installed the software again
 over USB: it could have been replaced by one that listens.
 
@@ -157,13 +161,14 @@ hub, and change the Wi-Fi password. SSH passwords are never stored.
 - [docs/updates.md](docs/updates.md): installing new versions over the network.
 - [docs/troubleshooting.md](docs/troubleshooting.md): what the Tab5 prints when something is wrong, and what to do.
 - [docs/how-it-works.md](docs/how-it-works.md): which file does what, for developers.
+- [docs/debugging.md](docs/debugging.md): the log, crashes, and a debugger on the Tab5.
 - [SECURITY.md](SECURITY.md): reporting a vulnerability.
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to help, and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 - [CHANGELOG.md](CHANGELOG.md): what changed.
 
 ## Tests
 
-The terminal, keymap, renderer, SSH client and signature check are plain C and run on a
+The terminal, keymap, renderer, SSH client, passphrase and signature check are plain C and run on a
 Linux computer without the board. They need `gcc`, OpenSSL and libsodium (`libsodium23`), and
 [uv](https://docs.astral.sh/uv/) for `shot`; the checks that use libsodium's headers need a firmware build
 first, which downloads them. `test/ssh.sh` also needs an SSH server and libssh's headers:

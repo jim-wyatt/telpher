@@ -1,5 +1,5 @@
 # The one place for these.
 name = "Telpher"
 tagline = "Console, SSH client and WireGuard for the M5Stack Tab5"
-# Empty until the repository is published; links into it then appear.
-repo_url = ""
+# Links into the repository; empty would leave them out.
+repo_url = "https://github.com/jim-wyatt/telpher"

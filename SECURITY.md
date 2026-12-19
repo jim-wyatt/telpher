@@ -12,9 +12,8 @@ need a USB flash.
 Please do not open a public issue for a vulnerability.
 
 Use GitHub's private vulnerability reporting: open
-`https://github.com/REPOSITORY-URL-NOT-YET-KNOWN/security/advisories/new`
-(the repository's Security tab, then "Report a vulnerability"). The link is a
-placeholder until the repository is published.
+`https://github.com/jim-wyatt/telpher/security/advisories/new`
+(the repository's Security tab, then "Report a vulnerability").
 
 Please say which version you tested (the `info` command shows it), what you did,
 and what happened. A way to repeat it helps most.

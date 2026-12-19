@@ -265,5 +265,6 @@ Attach the keyboard and carry on with [using.md](using.md): Wi-Fi, your first SS
 the clock, WireGuard, and the passphrase. When something doesn't work:
 [troubleshooting.md](troubleshooting.md).
 
-If you changed the code and want to rebuild: `idf.py build`, then `idf.py -p PORT flash`.
+If you changed the code and want to rebuild: `idf.py build`, then `idf.py -p PORT flash`. When it
+doesn't do what you expect, [debugging.md](debugging.md) shows how to find out why.
 Settings (Wi-Fi networks, saved hosts, keys) stay on the Tab5 through a flash.
