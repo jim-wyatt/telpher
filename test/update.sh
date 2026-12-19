@@ -7,6 +7,7 @@
 # Uses a throw-away key and tools/publish.py's own signing code.
 # So the same manifest text that publishing makes is what the test checks: the
 # PC signs as publish.py would, and test/update_test.c reads it with main/manifest.c.
+# Also checks how publish.py compares sdkconfig with sdkconfig.defaults.
 # Needs libsodium's headers from a firmware build (managed_components/) and the
 # PC's libsodium library (Debian/Ubuntu: libsodium23).
 set -euo pipefail
@@ -33,6 +34,26 @@ publish.HEADER = b / "key.h/update_key.h"; publish.write_header((b / "pub").read
 image = b"IMG 20261219.093000\n" + bytes((i * 7 + i // 251) & 255 for i in range(70000 - 20))
 (b / "new.img").write_bytes(image)
 (b / "new.man").write_bytes(publish.signed_manifest(image, "20261219.093000", "faster screen", b / "key"))
+# publish.py refuses an sdkconfig that doesn't carry out one of the lines of
+# sdkconfig.defaults (a value, a "not set", an option ESP-IDF dropped)
+publish.SDKCONFIG, publish.DEFAULTS = b / "sdkconfig", b / "sdkconfig.defaults"
+publish.DEFAULTS.write_text("# a comment\nCONFIG_A=y\nCONFIG_S=\"x=y\"\n# CONFIG_B is not set\n")
+publish.check_sdkconfig()  # no sdkconfig yet: the build makes it
+def refused(sdkconfig):
+    publish.SDKCONFIG.write_text(sdkconfig)
+    try:
+        publish.check_sdkconfig()
+    except SystemExit as e:
+        return str(e)
+good = "CONFIG_A=y\nCONFIG_S=\"x=y\"\n# CONFIG_B is not set\nCONFIG_C=1\n"
+assert refused(good) is None
+assert "CONFIG_A=y" in refused(good.replace("CONFIG_A=y", "# CONFIG_A is not set"))
+assert "CONFIG_A=y" in refused(good.replace("CONFIG_A=y\n", ""))
+assert "CONFIG_S" in refused(good.replace("x=y", "x"))
+assert "CONFIG_B" in refused(good.replace("# CONFIG_B is not set", "CONFIG_B=y"))
+assert publish.sdkconfig_differences("CONFIG_A=y\nCONFIG_GONE=y\n", good) == ["CONFIG_GONE=y"]
+# the ESP-IDF version the log records, from where esp_app_desc_t has it
+assert publish.idf_version(bytes(144) + b"v6.1.1" + bytes(26)) == "v6.1.1"
 P
 "$b/t" "$b/pub" "$b/good" "$b/forged"
 # update.c includes "update_key.h". A quoted #include looks in the file's own

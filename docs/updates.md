@@ -50,10 +50,13 @@ tools/publish.py "what is new"
 
 The note is up to 80 plain characters; the Tab5 shows it. The script needs a **clean git tree** (commit your
 changes first; files git doesn't know don't count), so that what the Tab5 runs is what a commit contains.
+It also refuses an `sdkconfig` (the build's settings, which git ignores) that lacks a line of
+`sdkconfig.defaults`: remove `sdkconfig`, and the build makes it anew.
 It builds the firmware (the version is the UTC time, such as `20261218.204512`), then asks for the key's passphrase (only
 after the build, so that nothing the build runs can see it), signs, and uploads both files. It ends with
 `Published <version>, <size> KB, from commit <hash> (clean tree). On the Tab5: update` and adds a line
-to `~/.config/tab5/published.log`. Then type `update` on the Tab5:
+to `~/.config/tab5/published.log`: the version, the commit, the SHA-256 of the image, of `sdkconfig` and of
+`dependencies.lock`, the ESP-IDF version and the note. Then type `update` on the Tab5:
 it prints `New version <version>, <size> KB: <your note>` and asks `Install it and restart? (yes/no)`.
 The download is just under 3 MB; over Wi-Fi and WireGuard it takes about a minute and a half,
 and Ctrl+C stops it without harm. When there is nothing new it says `That is the newest there is.`

@@ -6,6 +6,9 @@
 #
 #   tools/coverage.sh [HTML-DIR]
 #
+# It fails (after the report) when fewer than 98% of the lines or 80% of the
+# branches run, so that CI notices a drop. Raise the floor as coverage grows.
+#
 # The tests stay as they are: a gcc wrapper put first in PATH adds --coverage and
 # sends the coverage files to one folder of their own, because the tests build
 # in temporary folders that they remove at the end. ssh.sh needs what it always
@@ -32,4 +35,5 @@ PATH="$cov/bin:$PATH"
 "$here/test/ssh.sh"
 html=()
 if [[ -n "${1:-}" ]]; then mkdir -p "$1"; html=(--html-details "$1/index.html"); fi
-uvx gcovr@8.4 --root "$here" --filter "$here/main/" --filter "$here/components/rx8130/" --txt - --txt-summary "${html[@]}" "$cov/data"
+uvx gcovr@8.4 --root "$here" --filter "$here/main/" --filter "$here/components/rx8130/" --txt - --txt-summary \
+  --fail-under-line 98 --fail-under-branch 80 "${html[@]}" "$cov/data"

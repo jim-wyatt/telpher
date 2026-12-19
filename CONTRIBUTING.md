@@ -28,7 +28,9 @@ docs that confused you.
   `main/ssh.c`, `main/vault.c` or `main/term.c`.
 - `tools/coverage.sh` runs those PC tests with coverage and shows, per file, which
   lines of `main/` no test reaches. CI shows the same in the `coverage` job's
-  summary. **Policy:** a change that adds major new functionality must add tests for it
+  summary. It fails when fewer than 98% of the lines or 80% of the branches run;
+  the `coverage` job is not part of the required check `ok`, so a drop is a red
+  cross to fix, not a block. **Policy:** a change that adds major new functionality must add tests for it
   to the automated test suite (the ones above); a bug fix should add a test that
   fails without the fix. If the code can only be tried on the board, say so in the
   pull request.

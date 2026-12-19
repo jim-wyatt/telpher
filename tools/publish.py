@@ -20,7 +20,13 @@ can see it. Its public half is compiled into the app (main/update_key.h), so a
 new key only takes effect once the app has been flashed over USB.
 
 Only a clean git tree is signed: what is on the Tab5 must be what a commit
-contains. The commit is printed, and added to ~/.config/tab5/published.log.
+contains. The commit is printed, and added to ~/.config/tab5/published.log with
+the SHA-256 of the image, of sdkconfig and of dependencies.lock, and the ESP-IDF
+version.
+
+sdkconfig, the build's settings, is not in git: ESP-IDF makes it from
+sdkconfig.defaults only when it is missing, and later changes there don't reach
+it. So publish.py refuses an sdkconfig that doesn't carry out every line of it.
 
 How it fits: this runs on your computer, never on the Tab5. The Tab5's
 `update` command (main/update.c) fetches both files over SSH, main/manifest.c
@@ -51,6 +57,9 @@ CONFIG = pathlib.Path.home() / ".config/tab5"
 KEY = CONFIG / "cyberdeck-signing.pem"
 PUB = CONFIG / "cyberdeck-signing.pub"  # its public half: to check the header before a build, without the passphrase
 LOG = CONFIG / "published.log"
+SDKCONFIG = PROJECT / "sdkconfig"
+DEFAULTS = PROJECT / "sdkconfig.defaults"
+LOCK = PROJECT / "dependencies.lock"
 # The size of one OTA slot ("over the air": one of the two flash areas that each
 # hold a whole version of the app, see partitions.csv). A larger image can't be installed.
 SLOT = 0x4F0000  # partitions.csv
@@ -172,6 +181,50 @@ def commit_of_clean_tree():
     return head
 
 
+def sdkconfig_differences(defaults, sdkconfig):
+    """The lines of sdkconfig.defaults (its text) that sdkconfig (its text) doesn't carry out.
+
+    `CONFIG_X=value` must be in sdkconfig just so; `# CONFIG_X is not set` must not
+    be set there. An option that ESP-IDF no longer has, or whose conditions are
+    not met, is missing from sdkconfig and so shows up here too.
+    """
+    have = {}
+    for line in sdkconfig.splitlines():
+        name, eq, value = line.strip().partition("=")
+        if name.startswith("CONFIG_") and eq:
+            have[name] = value
+    wrong = []
+    for line in defaults.splitlines():
+        line = line.strip()
+        unset = re.fullmatch(r"# (CONFIG_\w+) is not set", line)
+        name, eq, value = line.partition("=")
+        if (unset and unset[1] in have) or (name.startswith("CONFIG_") and eq and have.get(name) != value):
+            wrong.append(line)
+    return wrong
+
+
+def check_sdkconfig():
+    """Exits unless sdkconfig carries out every line of sdkconfig.defaults.
+
+    Its age says nothing: switching branches touches sdkconfig.defaults without changing it.
+
+    Without sdkconfig there is nothing to check yet: the build makes it from sdkconfig.defaults.
+    """
+    if not SDKCONFIG.exists():
+        return
+    fresh = "Remove sdkconfig and run publish.py again: the build then makes it anew from sdkconfig.defaults."
+    wrong = sdkconfig_differences(DEFAULTS.read_text(), SDKCONFIG.read_text())
+    if wrong:
+        sys.exit("sdkconfig doesn't have these lines of sdkconfig.defaults:\n  " + "\n  ".join(wrong) + "\n"
+                 + fresh + " If they are still missing then, ESP-IDF no longer has those options"
+                 " or doesn't allow those values: fix sdkconfig.defaults.")
+
+
+def idf_version(image):
+    """The ESP-IDF version the image was built with, from its app description (esp_app_desc_t)."""
+    return image[144:176].split(b"\0")[0].decode(errors="replace")  # after version, project name, time and date
+
+
 def ask_and_sign(image, version, note, expected_key):
     """Asks for the key's passphrase (now, after the build), signs, and checks the result against the key in the header."""
     passphrase = None
@@ -233,6 +286,7 @@ def main():
     if not KEY.exists():
         sys.exit("No signing key yet: tools/publish.py --key")
     commit = commit_of_clean_tree()
+    check_sdkconfig()
     if not encrypted():
         print(ENCRYPT_HINT, file=sys.stderr)
     if not HEADER.exists():
@@ -249,6 +303,8 @@ def main():
     version = time.strftime("%Y%m%d.%H%M%S", time.gmtime())
     print(f"Building {version}...", flush=True)
     image = build(version)
+    check_sdkconfig()  # again, as the build left it: an option of sdkconfig.defaults that ESP-IDF dropped shows only now
+    built = {"sdkconfig": hashlib.sha256(SDKCONFIG.read_bytes()).hexdigest(), "lock": hashlib.sha256(LOCK.read_bytes()).hexdigest()}
     files = {"image": image, "manifest": ask_and_sign(image, version, a.note, header_key())}
     if a.to:
         out = pathlib.Path(a.to)
@@ -264,7 +320,8 @@ def main():
     # The next build over USB gets a version of its own again
     (PROJECT / "CMakeLists.txt").touch()
     with LOG.open("a") as f:
-        f.write(f"{version} {commit} {hashlib.sha256(image).hexdigest()} {a.note}\n")
+        f.write(f"{version} {commit} {hashlib.sha256(image).hexdigest()} sdkconfig={built['sdkconfig']} "
+                f"lock={built['lock']} idf={idf_version(image)} {a.note}\n")
     print(f"Published {version}, {len(image) / 1024:.0f} KB, from commit {commit[:12]} (clean tree). On the Tab5: update")
 
 

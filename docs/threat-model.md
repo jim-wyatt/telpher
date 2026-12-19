@@ -381,12 +381,18 @@ and it is on by default.
 ### 5.7 The supply chain (A7)
 
 **A malicious pull request** (T, E).
-- Stops it: the maintainer reviews and merges every change; CI must pass (the
-  required check `ok`): unit, fuzz, update, vault and SSH tests, the firmware
-  build, CodeQL, cppcheck; every commit is signed off (DCO). Workflows get at
-  most read access by default and each job asks for more only where it needs it;
-  they don't keep the checkout's token (`persist-credentials: false`), and
-  actionlint and zizmor check them.
+- Stops it: the maintainer reviews and merges every change. The one required
+  check, `ok`, passes only when the unit tests, a 20-second run of
+  `test/run.sh fuzz`, the update, vault and SSH tests, the firmware build (with
+  `dependencies.lock` unchanged) and the site check pass; a change to nothing but
+  docs and the site skips all but the site check. Other checks run on pull
+  requests too but don't block a merge: CodeQL, the libFuzzer targets, the
+  pre-commit hooks (cppcheck, gitleaks, actionlint, zizmor and more), coverage,
+  `format`, and `dco`, which looks for every commit's sign-off; the maintainer
+  doesn't merge without the sign-offs ([CONTRIBUTING.md](../CONTRIBUTING.md)).
+  Workflows get at most read access by default and each job asks for more only
+  where it needs it; they don't keep the checkout's token
+  (`persist-credentials: false`), and actionlint and zizmor check them.
 - Remains: there is one maintainer and no second reviewer
   ([governance.md](governance.md)).
 
