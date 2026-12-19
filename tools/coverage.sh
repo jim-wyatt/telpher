@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Runs the PC tests (test/run.sh, update.sh, vault.sh, ssh.sh) with coverage and
+# prints how much of main/ they run, per file. With a folder, also writes an HTML
+# report there:
+#
+#   tools/coverage.sh [HTML-DIR]
+#
+# The tests stay as they are: a gcc wrapper put first in PATH adds --coverage and
+# sends the coverage files to one folder of their own, because the tests build
+# in temporary folders that they remove at the end. ssh.sh needs what it always
+# needs (libssh, OpenSSH server, tmux; DEBROOT where those are unpacked).
+set -euo pipefail
+here="$(cd "$(dirname "$0")/.." && pwd)"
+cov="$(mktemp -d)"; trap 'rm -rf "$cov"' EXIT
+mkdir "$cov/bin" "$cov/data"
+real="$(command -v gcc)"
+# A prefix per compiler call: the same file built twice with other flags must not
+# share coverage files.
+cat >"$cov/bin/gcc" <<EOF
+#!/bin/sh
+exec "$real" --coverage -dumpdir "$cov/data/\$(date +%s%N)-\$\$-" "\$@"
+EOF
+chmod +x "$cov/bin/gcc"
+PATH="$cov/bin:$PATH"
+"$here/test/run.sh"
+"$here/test/update.sh"
+"$here/test/vault.sh"
+"$here/test/ssh.sh"
+html=()
+if [[ -n "${1:-}" ]]; then mkdir -p "$1"; html=(--html-details "$1/index.html"); fi
+uvx gcovr@8.4 --root "$here" --filter "$here/main/" --txt - "${html[@]}" "$cov/data"

@@ -143,6 +143,42 @@ jobs:
       - run: test/update.sh
       - run: test/vault.sh
       - run: test/ssh.sh
+  # How much of main/ the PC tests run, as a report: it never fails a pull request
+  # by itself (not part of "ok"). Files that only build for the board are not in it.
+  coverage:
+    name: coverage
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - name: libsodium as the firmware uses it
+        run: uv run --no-project --with idf-component-manager==3.1.2 tools/fetch_component.py esphome/libsodium managed_components/esphome__libsodium
+      - name: Install what the tests need
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libssh-dev libsodium23 openssh-server openssl tmux
+      - name: Tests with coverage
+        run: |
+          tools/coverage.sh "$RUNNER_TEMP/coverage" | tee "$RUNNER_TEMP/coverage.txt"
+          {
+            echo "### Coverage of main/ by the PC tests"
+            echo "Files that only build for the board (Wi-Fi, screen, shell, ...) are not counted."
+            echo '```'
+            sed -n '/GCC Code Coverage Report/,$p' "$RUNNER_TEMP/coverage.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-html
+          path: ${{ runner.temp }}/coverage
+          retention-days: 14
   site:
     name: site
     runs-on: ubuntu-24.04

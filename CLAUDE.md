@@ -12,7 +12,8 @@ Console, SSH client and WireGuard for the M5Stack Tab5 (ESP32-P4, ESP-IDF v6.1.1
   (gitleaks, private words, actionlint, zizmor, shellcheck, ruff, cppcheck, fast tests;
   the slow tests above run before a push); `uvx pre-commit run --all-files` runs them by hand.
 - Site: `uv run site/build.py` writes `_site/`, `python3 site/check.py` checks it
-  (CI job `site`; `pages.yml` deploys by hand only).
+  (CI job `site`; `pages.yml` deploys when `site/` or `README.md` change on main, or by hand).
+- Coverage: `tools/coverage.sh [HTML-DIR]` runs the PC tests with coverage (CI job `coverage`).
 - On the board: `test/deck.py 'info\r'` types over USB and prints the screen.
   Arguments like `@2` wait. It must be at its console, not in a session.
 - Install: `idf.py flash` over USB, or `tools/publish.py "what is new"` and then

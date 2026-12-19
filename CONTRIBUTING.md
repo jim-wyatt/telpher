@@ -26,6 +26,9 @@ docs that confused you.
   Run `test/run.sh` and `test/run.sh fuzz` always; `test/update.sh` and
   `test/vault.sh` after a firmware build; and `test/ssh.sh` when you changed
   `main/ssh.c`, `main/vault.c` or `main/term.c`.
+- `tools/coverage.sh` runs those PC tests with coverage and shows, per file, which
+  lines of `main/` no test reaches. CI shows the same in the `coverage` job's
+  summary. New code should come with tests that reach it.
 - `test/fuzz.sh` fuzzes the code that reads what a server or a network sends
   (the terminal, the update manifest, the network time, the status bar) with
   libFuzzer, one minute per target, all at the same time. libFuzzer watches

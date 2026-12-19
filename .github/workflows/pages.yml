@@ -1,9 +1,10 @@
 name: Pages
-# Started by hand only: whether to publish the site is not decided.
-# To deploy on every push to main later, add under "on:":
-#   push:
-#     branches: [main]
+# Deploys when the site's sources change on main (site/ and README.md, which the
+# site is built from), and when started by hand.
 on:
+  push:
+    branches: [main]
+    paths: ['site/**', 'README.md', '.github/workflows/pages.yml']
   workflow_dispatch:
 permissions:
   contents: read
