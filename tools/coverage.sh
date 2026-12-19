@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the PC tests (test/run.sh, update.sh, vault.sh, ssh.sh) with coverage and
-# prints how much of main/ they run, per file. With a folder, also writes an HTML
+# prints how much of main/ (and the clock chip's plain-C part) they run, per file. With a folder, also writes an HTML
 # report there:
 #
 #   tools/coverage.sh [HTML-DIR]
@@ -28,4 +28,4 @@ PATH="$cov/bin:$PATH"
 "$here/test/ssh.sh"
 html=()
 if [[ -n "${1:-}" ]]; then mkdir -p "$1"; html=(--html-details "$1/index.html"); fi
-uvx gcovr@8.4 --root "$here" --filter "$here/main/" --txt - "${html[@]}" "$cov/data"
+uvx gcovr@8.4 --root "$here" --filter "$here/main/" --filter "$here/components/rx8130/" --txt - "${html[@]}" "$cov/data"

@@ -110,6 +110,10 @@ static void known(void) // each of these wrote out of bounds, crashed or hung on
     W("\x18\x1b_\x1b");
     feed("\0", 1);
     W("\x18");
+    CASE("an OSC number too long for an int");
+    W("\x1b]99999999999999999999999999;x\x07\x1b]4294967297;y\x1b\\");
+    CASE("a DECRQSS request with bytes above 127");
+    W("\x1bP$q\xff\xfe\xfd\x1b\\\x1bP$q\xc3\xa9m\x1b\\");
     CASE("a session that ends inside an escape sequence");
     W("\x1b[?1049hALT\x1b]0;title");
     term_reset();

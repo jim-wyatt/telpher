@@ -34,6 +34,7 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "keymap.h"
+#include "usbkeys.h"
 
 static const char *TAG = "keyboard";
 
@@ -220,49 +221,27 @@ static void wipe(uint8_t *p, int n) // a plain memset() at the end would be opti
     for (volatile uint8_t *v = p; n-- > 0;) *v++ = 0;
 }
 
-// Bytes from USB serial -> keys. A terminal program on the computer sends
-// cursor keys and the like as escape sequences (ESC [ A for Up); this undoes
-// that. An ESC on its own is the Esc key once 30 ms pass without more.
+// Bytes from USB serial -> keys: usbkeys.c turns them into keys, this reads
+// them and passes the keys on. An ESC on its own is the Esc key once 30 ms
+// pass without more.
 static void serial_task(void *arg)
 {
     uint8_t b[64];
-    int esc = 0;                 // 1: after ESC, 2: after ESC [ or ESC O
-    uint32_t num = 0, mod = 0;   // ESC [ num ; mod letter
-    bool second = false;
-    bool after_cr = false;       // a sender of CR LF would otherwise press Enter twice
+    usbkeys_t u = {0};
     for (;;) {
-        const int n = usb_serial_jtag_read_bytes(b, sizeof(b), esc == 1 ? pdMS_TO_TICKS(30) : portMAX_DELAY);
-        if (n == 0 && esc == 1) { // a lone ESC
-            push(&(key_event_t){.code = KEY_ESC});
-            esc = 0;
-        }
+        const int n = usb_serial_jtag_read_bytes(b, sizeof(b),
+                                                 u.esc == 1 ? pdMS_TO_TICKS(30) : portMAX_DELAY);
+        key_event_t k;
+        if (n == 0 && usbkeys_quiet(&u, &k)) push(&k); // a lone ESC
         if (!s_usb_on) { // read and thrown away: the buffer must not fill up, but nothing comes of it
-            esc = 0;
+            u.esc = 0;
             wipe(b, n);
             continue;
         }
         for (int i = 0; i < n; i++) {
-            const uint8_t c = b[i];
-            key_event_t k = {0};
-            const bool lf_of_crlf = c == '\n' && after_cr;
-            after_cr = c == '\r' && esc == 0;
-            if (lf_of_crlf) continue;
-            if (esc == 1) {
-                if (c == '[' || c == 'O') { esc = 2; num = mod = 0; second = false; continue; }
-                esc = 0;
-                k = c == '\r' ? (key_event_t){.code = KEY_ENTER, .mods = MOD_ALT} : (key_event_t){.code = KEY_CHAR, .cp = c, .mods = MOD_ALT};
-            } else if (esc == 2) {
-                if (c >= '0' && c <= '9') { uint32_t *v = second ? &mod : &num; *v = (*v * 10 + c - '0') % 1000; continue; }
-                if (c == ';') { second = true; continue; }
-                esc = 0;
-                k.code = c == 'A' ? KEY_UP : c == 'B' ? KEY_DOWN : c == 'C' ? KEY_RIGHT : c == 'D' ? KEY_LEFT : c == 'H' ? KEY_HOME
-                       : c == 'F' ? KEY_END : c == '~' && num == 3 ? KEY_DEL : c == '~' && num == 5 ? KEY_PGUP : c == '~' && num == 6 ? KEY_PGDN : KEY_NONE;
-                if (mod > 1) k.mods = (mod - 1) & (MOD_SHIFT | MOD_ALT | MOD_CTRL); // the same bits as ours
-            } else if (c == 0x1b) { esc = 1; continue; }
-            else if (c == '\r' || c == '\n') k.code = KEY_ENTER;
-            else if (c == '\t') k.code = KEY_TAB;
-            else if (c == 0x7f || c == 8) k.code = KEY_BACKSPACE;
-            else if (c == 0x14) { // the screen as text: not while it is locked, that would show what the lock hides
+            const usbkeys_result_t r = usbkeys_byte(&u, b[i], &k);
+            // Ctrl+T: the screen as text. Not while it is locked: that would show what the lock hides.
+            if (r == USBKEYS_DUMP) {
                 if (!s_locked) {
                     static char bar[320];
                     screen_status_text(bar, sizeof(bar));
@@ -273,10 +252,7 @@ static void serial_task(void *arg)
                 }
                 continue;
             }
-            else if (c < 0x20) k = (key_event_t){.code = KEY_CHAR, .cp = c ? c + '`' : ' ', .mods = MOD_CTRL};
-            else if (c < 0x7f) k = (key_event_t){.code = KEY_CHAR, .cp = c};
-            if (c >= 0x1c && c < 0x20 && k.mods == MOD_CTRL) k.cp = c + '@'; // Ctrl+\ ] ^ _
-            if (k.code == KEY_NONE) continue;
+            if (r != USBKEYS_KEY) continue;
             if (uxQueueSpacesAvailable(s_queue) == 0) vTaskDelay(pdMS_TO_TICKS(50)); // pasted text: let it drain
             push(&k);
         }

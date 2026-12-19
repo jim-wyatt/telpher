@@ -15,7 +15,7 @@ Wi-Fi link to the ESP32-C6.
 | `main/keymap.c` | key positions → characters and special keys |
 | `main/screen.c` | panel, 60 Hz drawing task, status bar |
 | `main/statusbar.c` | what goes where in the bottom row, and what is dropped or shortened when it is full (tested on the PC) |
-| `main/keyboard.c` | the I2C keyboard (can be plugged in at any time) and typing over USB |
+| `main/keyboard.c`, `main/usbkeys.c` | the I2C keyboard (can be plugged in at any time) and typing over USB; what the bytes typed over USB mean (tested on the PC) |
 | `main/touch.c`, `main/gesture.c` | the touch panel: drag to scroll the history, tap to go back; what a touch means (tested on the PC) |
 | `main/shell.c`, `main/ping.c` | line editor, history, commands (`shell.c` is tested on the PC, with stand-ins for ESP-IDF from `test/stubs`) |
 | `main/ssh.c` | the SSH client |
@@ -29,7 +29,7 @@ Wi-Fi link to the ESP32-C6.
 | `components/libvterm/` | the terminal emulator core from Neovim, with some memory bugs fixed |
 | `components/argon2/` | builds the part of libsodium that turns a passphrase into a key |
 | `components/ina226/` | driver for the INA226 chip that measures the battery's voltage and current (address 0x41); its own README has the API |
-| `components/rx8130/` | driver for the RX8130CE clock chip (address 0x32), which keeps the time with its own battery; its own README has the API |
+| `components/rx8130/` | driver for the RX8130CE clock chip (address 0x32), which keeps the time with its own battery; its own README has the API. `rx8130_decode.c` checks the time it holds (tested on the PC) |
 | `components/c6_sdio_fix/`, `bootloader_components/` | workarounds for this board, explained in the files |
 | `tools/publish.py` | builds, signs and uploads an update ([updates.md](updates.md)) |
 | `test/` | tests that run on a PC; see the README |

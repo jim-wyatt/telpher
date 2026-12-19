@@ -41,6 +41,12 @@ static int gap(int outer, int inner) { return (outer == ZONE && inner == CLOCK) 
 
 int status_bars(int rssi) { return rssi >= -55 ? 4 : rssi >= -65 ? 3 : rssi >= -75 ? 2 : 1; }
 
+const char *status_bars_text(int rssi)
+{
+    static const char *const T[] = {"▂   ", "▂▄  ", "▂▄▆ ", "▂▄▆█"};
+    return T[status_bars(rssi) - 1]; // the same thresholds as the bottom row
+}
+
 int status_layout(const status_in_t *in, int cols, status_piece_t *out)
 {
     // Right side, from the edge inwards. Each item may be dropped (shown = false)

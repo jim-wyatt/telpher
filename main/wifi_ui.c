@@ -64,7 +64,7 @@ static void draw(const char *message)
     for (int i = s_top; i < s_n && i < s_top + room; i++) {
         const item_t *it = &s_items[i];
         const bool here = net.state == NET_UP && !strcmp(it->ap.ssid, net.ssid);
-        const char *bars = !it->in_range ? "    " : (const char *[]){"▂   ", "▂▄  ", "▂▄▆ ", "▂▄▆█"}[status_bars(it->ap.rssi) - 1]; // same thresholds as the status bar
+        const char *bars = !it->in_range ? "    " : status_bars_text(it->ap.rssi);
         con_printf("%s %s %s  %-32s  %-9s%s" C_0 "\x1b[K\n", i == s_pick ? "\x1b[7m >" : "  ", here ? "●" : " ", bars, it->ap.ssid,
                    !it->in_range ? "" : it->ap.open ? "open" : "password", it->saved ? it->in_range ? "remembered" : "remembered, not in range" : "");
     }
