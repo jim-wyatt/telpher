@@ -524,7 +524,7 @@ static void cmd_vpn(int argc, char **argv)
     if (!unlock()) return;
     if (argc >= 2 && !strcmp(argv[1], "set")) {
         if (argc != 6 || !vpn_set(argv[2], argv[3], argv[4], argv[5])) {
-            con_printf("That isn't right. Example:\n  vpn set 10.8.0.5 <the hub's public key> hub.example.com:51820 10.8.0.0/24\n"
+            con_printf("That isn't right. Example:\n  vpn set 192.0.2.5 <the hub's public key> hub.example.com:51820 192.0.2.0/24\n"
                        "The network has to contain our own address.\n");
             return;
         }

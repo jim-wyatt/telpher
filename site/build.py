@@ -33,7 +33,7 @@ from markdown_it import MarkdownIt
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 OUT = ROOT / "_site"
-STATUS = ("ssh me@192.168.1.20", "VPN", "12:00")  # as in player.js, drawStatus()
+STATUS = ("ssh me@pc.local", "VPN", "12:00")  # as in player.js, drawStatus()
 
 
 def fail(msg):

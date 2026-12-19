@@ -11,10 +11,10 @@
  *
  * Settings, in NVS namespace "vpn":
  *   priv      our private key, made here and never shown (see vault.c)
- *   addr      our address in the tunnel, e.g. 10.8.0.5
+ *   addr      our address in the tunnel, e.g. 192.0.2.5
  *   peer      the hub's public key
  *   endpoint  where the hub is, host:port
- *   net       what is reached through it, e.g. 10.8.0.0/24
+ *   net       what is reached through it, e.g. 192.0.2.0/24
  *
  * The library (esphome/wireguard) works inside lwIP, so its functions have to
  * run in the TCP/IP task: that is what esp_netif_tcpip_exec() is for.
@@ -78,7 +78,7 @@ bool vpn_public_key(char *out, size_t cap)
     return ok;
 }
 
-// "10.8.0.0/24" -> address and mask
+// "192.0.2.0/24" -> address and mask
 static bool parse_net(const char *text, char net[16], char mask[16])
 {
     unsigned a, b, c, d, bits;

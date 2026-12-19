@@ -75,7 +75,7 @@ about 2 seconds, until the green light blinks quickly.
 ```text
 tab5 > wifi                                  choose a network
 tab5 > tz EST5EDT,M3.2.0,M11.1.0             your time zone; until then the clock shows UTC
-tab5 > ssh me@192.168.1.20                   connect
+tab5 > ssh me@pc.local                   connect
 ```
 
 On the first connection you see the server's key fingerprint and decide
@@ -84,7 +84,7 @@ it prints to `~/.ssh/authorized_keys` on the server.
 
 | Command | What it does |
 |---|---|
-| `ssh user@host[:port]` | open a session; after `host add pc user@192.168.1.20`, just `ssh pc` |
+| `ssh user@host[:port]` | open a session; after `host add pc me@pc.local`, just `ssh pc` |
 | `host` | list, add and remove saved hosts |
 | `key` | this Tab5's public key |
 | `forget-host host` | accept a server's new identity, after its key has changed |
@@ -137,13 +137,13 @@ both times and asks whether to take the network's.
 
 You need a WireGuard server (a "hub") that you control. `vpn` shows this Tab5's
 public key: add it on the hub as a peer with an address of its own, for example
-`10.8.0.20/32`. Then tell the Tab5 its address, the hub's public key, where the
+`192.0.2.20/32`. Then tell the Tab5 its address, the hub's public key, where the
 hub is, and which network to reach through it:
 
 ```text
-tab5 > vpn set 10.8.0.20 <the hub's public key> hub.example.com:51820 10.8.0.0/24
-tab5 > ping 10.8.0.1
-tab5 > host add home me@10.8.0.1
+tab5 > vpn set 192.0.2.20 <the hub's public key> hub.example.com:51820 192.0.2.0/24
+tab5 > ping 192.0.2.1
+tab5 > host add home me@192.0.2.1
 tab5 > auto home
 ```
 

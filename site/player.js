@@ -91,7 +91,7 @@
     const put = (col, text, color) => [...text].forEach((ch, i) =>
       drawCell(f, x0 + (col + i) * f.w, y, { ch, fg: to565(color), bg, attr: 0 }, 0));
     fill(x0, y, cols * f.w, f.h, bg);
-    put(1, 'ssh me@192.168.1.20', '#ff7043');
+    put(1, 'ssh me@pc.local', '#ff7043');
     put(cols - 11, 'VPN', '#6fd88b');
     put(cols - 6, '12:00', '#ffffff');
   }
