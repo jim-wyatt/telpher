@@ -23,6 +23,8 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   anyone can build a release again and compare it ([how](docs/releasing.md#building-a-release-again)).
   The version is now the time of the last commit, not of the build, and the app no
   longer carries its build date.
+- A pre-commit hook runs clang-format 18 on the changed lines of C files, as CI's
+  `format` job does, so a pull request no longer fails there first.
 
 ## [0.1.0] - 2026-12-19
 
