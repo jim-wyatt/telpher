@@ -134,8 +134,14 @@ static void when(int64_t t, char *out, size_t cap)
 {
     const time_t tt = t;
     struct tm tm;
-    localtime_r(&tt, &tm);
-    strftime(out, cap, "%A %d %B %Y, %H:%M:%S %Z", &tm);
+    // strftime() leaves out undefined when the text doesn't fit (a long zone
+    // name from `tz`): then without the zone. No date at all for a time
+    // localtime_r() can't take (the network's may be anything).
+    if (!localtime_r(&tt, &tm))
+        snprintf(out, cap, "%lld seconds after 1970", (long long)t);
+    else if (!strftime(out, cap, "%A %d %B %Y, %H:%M:%S %Z", &tm) &&
+             !strftime(out, cap, "%A %d %B %Y, %H:%M:%S", &tm))
+        snprintf(out, cap, "?");
 }
 
 // How far apart two times are, in words ("3 days"), whatever the times are:
@@ -519,7 +525,11 @@ static void cmd_passphrase(int argc, char **argv)
     char a[8];
     if (argc == 2 && !strcmp(argv[1], "set")) { passphrase_set(); return; }
     if (argc == 2 && !strcmp(argv[1], "off")) {
-        if (vault_state() != VAULT_OFF && know_passphrase() && !vault_off()) con_printf(C_ERR "That did not work." C_0 "\n");
+        if (vault_state() != VAULT_OFF) {
+            // It said why. Asking once more below would ignore the Ctrl+C.
+            if (!know_passphrase()) return;
+            if (!vault_off()) con_printf(C_ERR "That did not work." C_0 "\n");
+        }
     } else if (argc == 2 && !strcmp(argv[1], "forget")) {
         if (vault_state() == VAULT_OFF) { con_printf("There is no passphrase.\n"); return; }
         con_printf("This deletes the passphrase and this Tab5's SSH and WireGuard keys. New ones are\n"
@@ -690,9 +700,12 @@ static void print_pin(const char *slot, const char *value)
 // A saved name or host[:port], without asking for a user name: for what concerns the server only
 static bool server_target(const char *arg, ssh_target_t *t)
 {
-    char with_user[100], saved[110];
-    snprintf(with_user, sizeof(with_user), "%s%s", strchr(arg, '@') ? "" : "x@", arg);
-    return parse_target(setting_get("hosts", arg, saved, sizeof(saved)) ? arg : with_user, t);
+    // Room for any word of a typed line: cut short, "user@host:2222" became port 2
+    char with_user[MAX_LINE + 2], saved[110];
+    if (strchr(arg, '@') || setting_get("hosts", arg, saved, sizeof(saved)))
+        return parse_target(arg, t);
+    snprintf(with_user, sizeof(with_user), "x@%s", arg);
+    return parse_target(with_user, t);
 }
 
 static void cmd_host(int argc, char **argv)
@@ -753,6 +766,11 @@ static void cmd_claude(int argc, char **argv)
 {
     char where[110], dir[100], command[640];
     if (argc >= 2) {
+        // What can't be read back below would be lost without a word: the folder would become ~
+        if (strlen(argv[1]) >= sizeof(where) || (argc >= 3 && strlen(argv[2]) >= sizeof(dir))) {
+            con_printf("That is too long.\n");
+            return;
+        }
         if (!owner()) return; // it decides which computer this Tab5 connects to
         if (!setting_set(MY_SETTINGS, "claude", argv[1]) || !setting_set(MY_SETTINGS, "claude_dir", argc >= 3 ? argv[2] : NULL)) {
             con_printf(C_ERR "Could not save that." C_0 "\n");

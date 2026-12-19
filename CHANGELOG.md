@@ -26,6 +26,19 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 - A pre-commit hook runs clang-format 18 on the changed lines of C files, as CI's
   `format` job does, so a pull request no longer fails there first.
 
+### Fixed
+
+- `host pin`, `host unpin` and `forget-host` with the longest `user@host:port` cut off the end of the port
+  (`:2222` became port 2) and acted on the wrong port.
+- `claude user@host FOLDER` with a folder of 100 characters or more saved it, but then started in `~`
+  without a word; a `user@host` too long to be read back showed the help as if nothing was set. Both
+  are now refused as too long.
+- `passphrase off`, while the keys were locked: Ctrl+C at the question for the passphrase asked for it
+  once more.
+- `date` and the clock's news with a time zone whose name doesn't fit in the line printed undefined
+  bytes; now the date is shown without the zone. A network time too far off for a date is shown in
+  seconds.
+
 ## [0.1.0] - 2026-12-19
 
 The first release.

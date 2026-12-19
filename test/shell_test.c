@@ -617,6 +617,13 @@ static bool saw(const char *text)
     return strstr(s_out, text) != NULL;
 }
 
+// next was printed after first
+static bool then_saw(const char *first, const char *next)
+{
+    const char *p = strstr(s_out, first);
+    return p && strstr(p + strlen(first), next);
+}
+
 // shell_unlock(), as update.c calls it, with these keys to answer
 static bool unlock_with(const char *keys)
 {
@@ -1238,6 +1245,11 @@ static void test_host(void)
     s_pin[0][0] = '\0';
     shell("host pin pc;x t k" ENTER "host pin pc.local:0 t k" ENTER);
     CHECK("host pin: a bad name or port", !pinned() && count("doesn't look like") == 2);
+    shell(line("host pin %s@%s:2222 t k" ENTER, rep('u', 32), rep('h', 64)));
+    CHECK("host pin: the longest user@host:port keeps its port", !strcmp(s_pin[1], "2222"));
+    s_forgot[0] = '\0';
+    shell(line("forget-host %s@%s:2222" ENTER, rep('u', 32), rep('h', 64)));
+    CHECK("forget-host: the longest user@host:port keeps its port", strstr(s_forgot, ":2222"));
     shell("host unpin pc" ENTER);
     CHECK("host unpin, not pinned", saw("pc.local port 22 wasn't pinned."));
     s_was_pinned = true;
@@ -1296,6 +1308,13 @@ static void test_claude(void)
     shell("claude u@pc.local" ENTER);
     CHECK("claude: no Wi-Fi", saw("No Wi-Fi.") && s_runs == 4);
     s_net.state = NET_UP;
+
+    // What is saved must be read back as it was: cut off, it would be another place
+    shell(line("claude u@pc.local %s" ENTER, rep('d', 120)));
+    CHECK("claude: a folder too long to keep is refused", saw("too long") && s_runs == 4);
+    shell(line("claude %s@%s" ENTER, rep('u', 30), rep('h', 90)));
+    CHECK("claude: user@host too long to keep is refused",
+          saw("too long") && s_runs == 4 && !strstr(get(MY_SETTINGS, "claude"), "hhhh"));
 }
 
 static void test_auto(void)
@@ -1462,10 +1481,16 @@ static void test_passphrase(void)
     CHECK("passphrase off: there is none", s_offs == 1 && !saw("you have now"));
     reset();
     s_vault = VAULT_LOCKED;
+    shell(CTRL_C "passphrase off" ENTER CTRL_C);
+    CHECK("passphrase off, locked: Ctrl+C asks nothing more",
+          s_offs == 0 && then_saw("Nothing has changed.", "tab5") &&
+              !then_saw("Nothing has changed.", "Passphrase: "));
+    reset();
+    s_vault = VAULT_LOCKED;
     s_damaged = true;
     shell("passphrase off" ENTER "passphrase set" ENTER);
-    CHECK("passphrase off and set, damaged: nothing done",
-          saw("is damaged") && s_offs == 0 && s_protects == 0);
+    CHECK("passphrase off and set, damaged: said once each",
+          count("is damaged") == 3 && s_offs == 0 && s_protects == 0);
 
     // Forget
     reset();
@@ -1689,6 +1714,14 @@ static void test_other_commands(void)
     shell("tz CET-1CEST,M3.5.0,M10.5.0/3" ENTER);
     CHECK("tz", !strcmp(s_tz, "CET-1CEST,M3.5.0,M10.5.0/3") && (saw(" CET") || saw(" CEST")) &&
                     !saw("The network says"));
+    // A zone name of any length: the date must still fit, or be left out
+    shell(line("tz <%s>-1" ENTER, rep('Z', 60)));
+    CHECK("tz with a long zone name: the date without it", then_saw(">-1", ", ") && !saw(" \r\n"));
+    s_news = CLOCK_TOO_EARLY;
+    s_news_net = INT64_MAX;
+    shell(NOKEY);
+    CHECK("a time too far off to be a date",
+          saw("The network's time, 9223372036854775807 seconds"));
     board_set_tz("UTC0");
 }
 
