@@ -160,6 +160,14 @@ static bool store(const uint8_t data_key[KEY], const char *ns, const char *key, 
     return setting_set("vault", name, b64);
 }
 
+// A secret setting_get() could not read. Only "none" if there is none: one it
+// can't read (flash trouble, too long) is damaged, or the caller would take it
+// for missing and make a new key in its place, which servers don't know.
+static secret_t missing(const char *ns, const char *key)
+{
+    return setting_exists(ns, key) ? SECRET_BAD : SECRET_NONE;
+}
+
 // The other way: reads and opens what store() wrote.
 static secret_t fetch(const uint8_t data_key[KEY], const char *ns, const char *key, char *out, size_t cap)
 {
@@ -169,7 +177,7 @@ static secret_t fetch(const uint8_t data_key[KEY], const char *ns, const char *k
     size_t n = 0;
     out[0] = '\0';
     name_of(ns, key, name);
-    if (!setting_get("vault", name, b64, sizeof(b64))) return SECRET_NONE;
+    if (!setting_get("vault", name, b64, sizeof(b64))) return missing("vault", name);
     if (sodium_base642bin(raw, sizeof(raw), b64, strlen(b64), NULL, &n, NULL, sodium_base64_VARIANT_ORIGINAL) != 0 ||
         n < NONCE + TAG || n - NONCE - TAG >= cap || !unseal(data_key, name, strlen(name), raw, n, out)) {
         out[0] = '\0';
@@ -222,10 +230,13 @@ secret_t secret_get(const char *ns, const char *key, char *out, size_t cap)
 {
     pthread_mutex_lock(&s_mutex);
     out[0] = '\0';
-    const secret_t r = !locked_away() ? setting_get(ns, key, out, cap) ? SECRET_OK : SECRET_NONE
-                       : s_open       ? fetch(s_data_key, ns, key, out, cap)
-                       : lock_damaged() ? SECRET_BAD
-                                      : SECRET_LOCKED;
+    secret_t r;
+    if (!locked_away())
+        r = setting_get(ns, key, out, cap) ? SECRET_OK : missing(ns, key);
+    else if (s_open)
+        r = fetch(s_data_key, ns, key, out, cap);
+    else
+        r = lock_damaged() ? SECRET_BAD : SECRET_LOCKED;
     pthread_mutex_unlock(&s_mutex);
     return r;
 }

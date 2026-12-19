@@ -30,6 +30,9 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 
 - After a server reset the connection during the login, the socket could be closed twice, and the
   second time it could hit a connection another part of the app had just opened.
+- A key that is in flash but can't be read (flash trouble) counted as missing, so a new SSH or
+  WireGuard key could be made in its place, which the servers and the hub don't know. Now it counts
+  as damaged, and nothing is replaced.
 - `host pin`, `host unpin` and `forget-host` with the longest `user@host:port` cut off the end of the port
   (`:2222` became port 2) and acted on the wrong port.
 - `claude user@host FOLDER` with a folder of 100 characters or more saved it, but then started in `~`
