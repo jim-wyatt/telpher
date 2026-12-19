@@ -7,8 +7,10 @@
  *   ssh_test run USER PORT ANSWERS KEYS CMD   ANSWERS: for questions, '|' between;
  *                                             a leading '*': that one answer to any number of questions
  * Environment: SSHLOG=1 lets libssh log everything it does (to stderr).
+ * After a run it prints how much memory it needed at most.
  */
 #include <dirent.h>
+#include <sys/resource.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -151,7 +153,9 @@ int main(int argc, char **argv)
     const int files = open_files();
     const int r = ssh_run(&t, argv[6][0] ? argv[6] : NULL);
     leaks(files);
-    printf("[result %d, asked %d]\n", r, s_asked);
+    struct rusage use;
+    getrusage(RUSAGE_SELF, &use); // the most memory it ever had, in KB on Linux
+    printf("[result %d, asked %d, peak memory %ld MB]\n", r, s_asked, use.ru_maxrss / 1024);
     term_dump_text(put, NULL);
     return 0;
 }

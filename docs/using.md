@@ -84,7 +84,8 @@ Central Europe), and you will find yours in lists of "POSIX time zone strings". 
 The Tab5 takes the time from the internet (pool.ntp.org) and keeps it in its clock chip, which has a
 battery of its own. Nobody vouches for that time, and a hostile Wi-Fi could send a wrong one; a time in the future would make
 a WireGuard hub refuse the Tab5 later. So the Tab5 never takes a time from before its app was built, and
-it moves a clock that already has the time by one day at most. If the network's time is further off, the
+it moves a clock that already has the time by one day at most, also over many restarts. A clock that has no time yet
+(the first start) takes one up to 30 days after the app was built. If the network's time is further off, the
 console says once `The network's time is ... than this Tab5's clock, so it was not used.`, and `date`
 shows both times and asks `Set the clock to the network's time? (yes/no)`.
 

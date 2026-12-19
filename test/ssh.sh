@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Test main/ssh.c on the PC: key, password and keyboard-interactive login (also with hostile
-# prompts, from test/ssh_server.c), host key checks, resizing, commands.
+# prompts, from test/ssh_server.c), host key checks, resizing, commands, a refused signature,
+# a flood of channels nobody asked for.
 # Needs libsodium (after a build), sshd and libssh's headers. Without installing them system-wide:
 #   apt-get download openssh-server libssh-dev; for d in *.deb; do dpkg -x $d DIR; done
 #   DEBROOT=DIR test/ssh.sh
@@ -112,6 +113,7 @@ c.sendall(struct.pack(">IB", len(p) + pad + 1, pad) + p + bytes(pad)); c.recv(40
 P
 sleep 0.5; o=$(timeout 30 "$b/t" run "$USER" "${PORT:-2299}" "" "" "" 2>&1)
 check "a stranger's message is shown" "trust me" "$o"; never $'\x1b[?1049h' "$o"; echo "ok   without its escape codes"
+check "  a key exchange that fails: lost (not our fault), worth retrying" "result 1," "$o"
 wait $!
 # Password and keyboard-interactive: OpenSSH can't check a password without root, and its prompts
 # are fixed, so our own server (test/ssh_server.c) takes the other side. It accepts "correct-horse-test".
@@ -131,13 +133,13 @@ for mode in password kbd; do
     o=$(runs "yes|wrong-guess" "" "echo hi");     check "$n: wrong password is refused" "Not logged in" "$o"; never "|greeting" "$o"; clean "$o"
     check "$n: ... and says so" "Permission denied" "$o"
     o=$(runs "yes|wrong-guess|wrong-guess|wrong-guess|wrong-guess|wrong-guess" "" "echo hi")
-    check "$n: gives up after three wrong ones" "asked 3\]" "$o"; clean "$o"
+    check "$n: gives up after three wrong ones" "asked 3," "$o"; clean "$o"
     o=$(runs "yes|wrong-guess|$pw" "" "echo hi"); check "$n: wrong, then right" "|greeting from the test server" "$o"; clean "$o"
     o=$(runs "yes" "" "echo hi");                 check "$n: Ctrl+C at the prompt" "(no answer)" "$o"; check "$n: ... ends the login" "Not logged in" "$o"; never "|greeting" "$o"
 done
 srv keypass
 o=$(runs "yes|$pw" "" "echo hi");                 check "key, then password" "|greeting from the test server" "$o"; clean "$o"
-check "key, then password: asked only for the password" "asked 2\]" "$o"
+check "key, then password: asked only for the password" "asked 2," "$o"
 o=$(runs "yes|wrong-guess" "" "echo hi");         check "key, then a wrong password" "Not logged in" "$o"; never "|greeting" "$o"; clean "$o"
 o=$(runs "yes" "" "echo hi");                     check "key, then Ctrl+C at the password" "(no answer)" "$o"; never "|greeting" "$o"
 # Hostile prompts: nothing in them may act on our screen, however many or long. The sanitizers watch for overflows.
@@ -166,7 +168,19 @@ if [ $((SECONDS - t0)) -le 8 ]; then echo "ok   silent server: ended in $((SECON
 o=$(runs "*yes" "~^c" "echo hi");                 check "silent server: Ctrl+C stops the login" "Stopped." "$o"
 check "silent server: Ctrl+C, not logged in" "Not logged in" "$o"; never "doesn.t go on" "$o"
 srv forever; o=$(runs "*yes" "" "echo hi")
-n=$(sed -n 's/.*asked \([0-9]*\)\].*/\1/p' <<<"$o") # $o: still the last one, "forever"
+n=$(sed -n 's/.*asked \([0-9]*\),.*/\1/p' <<<"$o") # $o: still the last one, "forever"
 if [ "${n:-999}" -lt 100 ]; then echo "ok   a server that asks again and again: stopped after $n questions"; else echo "FAIL asks $n times"; exit 1; fi
+# A server that takes our key but refuses its signature: the one failure the trial of a new version
+# counts against it (update.c), so it must not look like a lost connection
+srv badsig; o=$(runs "*yes" "" "echo hi")
+check "signature refused: says so" "takes this Tab5's key, but not its signature" "$o"; check "  and reports it as such" "result 5," "$o"
+never "|greeting" "$o"; clean "$o"
+# Channels we never asked for (forwarded ports), thousands with long addresses: refused at once,
+# not kept until the session ends. Unrefused they would take 160 MB; the Tab5 has 32.
+srv flood; o=$(timeout 60 "$b/t" run "$USER" "$P2" "yes|$pw" "" "echo hi" 2>&1 | sed 's/\x1b\[[0-9;]*m//g')
+check "flood of channel requests: the session still works" "|greeting from the test server" "$o"; check "  and ends normally" "result 0," "$o"
+never "flood stopped" "$(cat "$b/slog")"
+mb=$(sed -n 's/.*peak memory \([0-9]*\) MB.*/\1/p' <<<"$o")
+if [ "${mb:-999}" -lt 48 ]; then echo "ok   flood of channel requests: memory stays at $mb MB"; else echo "FAIL flood: $mb MB of memory"; exit 1; fi
 kill "$(cat "$b/spid")"
 echo "all passed"

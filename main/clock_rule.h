@@ -12,7 +12,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define CLOCK_STEP_MAX (24 * 60 * 60) // seconds a known clock may move without asking you
+#define CLOCK_STEP_MAX  (24 * 60 * 60)      // seconds a known clock may move without asking you
+#define CLOCK_FIRST_MAX (30 * 24 * 60 * 60) // an unknown clock: seconds after the build it may start at
 
 typedef enum {
     CLOCK_TAKE,      // set the clock to it
@@ -24,7 +25,21 @@ typedef enum {
 // since 1970. known: the clock has a time we trust (the clock chip had kept
 // it, or an earlier network time was taken). A clock earlier than floor counts
 // as unknown, because it is surely wrong.
-clock_verdict_t clock_judge(int64_t net, int64_t now, bool known, int64_t floor);
+//
+// moved: how far the network has moved the clock chip in all (clock_moved()),
+// since it last started from nothing or you said yes in `date`. The clock
+// chip keeps what the network set, and each start begins from it: without
+// this, a hostile network could move it a day further at every start.
+//
+// Known: at most a day from now, and at most a day from where the clock would
+// be had the network never moved it. Unknown: from the floor up to
+// CLOCK_FIRST_MAX after it. Anything else only if you say so.
+clock_verdict_t clock_judge(int64_t net, int64_t now, bool known, int64_t floor, int64_t moved);
+
+// The new moved after the clock took net where it would have been at now.
+// known false: the clock started from nothing, or you said yes to the time in
+// `date`. Then it begins again at 0.
+int64_t clock_moved(int64_t moved, int64_t net, int64_t now, bool known);
 
 // No time can be earlier than the build of the running app. version is its
 // version, "YYYYMMDD.HHMMSS" in UTC; date is __DATE__ from the build ("Dec 18

@@ -71,8 +71,13 @@ so that we can update or work around it.
   newer than the version it runs. The server only stores files and is not
   trusted.
 - A new version runs on trial. If the update server can be reached, the new
-  version must log in and check a signed manifest there, or it goes back to the
-  version before by itself.
+  version must log in and check a signed manifest there. It goes back to the
+  version before by itself only when the update server, after it has shown its
+  known key, refuses the Tab5's signature or sends something other than the
+  signed manifest. Failures before that (a key exchange that fails, a
+  connection that breaks off) don't count, so that others on the network can't
+  send a new version back. The update server itself can: whoever controls it
+  can keep a Tab5 on the version before, but not make it install anything.
 - CI builds without a key, or with a throw-away key made for that run, and
   publishes no image. A build without a key can't install updates.
 - If the signing key is lost or leaked, the Tab5 can no longer be updated over

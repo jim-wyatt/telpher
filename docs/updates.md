@@ -83,15 +83,25 @@ the account the Tab5 logs in to.
   connects. You see `Version ... is on trial: can it still fetch updates from
   builds?`, the usual `Connecting to ...` lines, and then one of:
   - `It can.` The version is kept.
-  - `It can't. Going back to the version before, restarting...` The server
-    answered three times in about half a minute, and each time something on
-    the Tab5's side failed: the key exchange, the signature of its key, the
-    connection, or what came was not the signed manifest. The Tab5 restarts
+  - `It can't. Going back to the version before, restarting...` Three times
+    in about half a minute, the update server, after it had shown its known
+    key, said that this version fails: it takes the Tab5's key but not its
+    signature, or what it sent is not the signed manifest. The Tab5 restarts
     into the old version, which installs this one again only if you ask it to.
   - `Could not try it out.` Nobody answered at the server's address, the
-    network went away, the server's identity is unknown or has changed, it
-    wants a password or other answer (the check never asks anything), or the
-    files aren't there. Then ten good seconds are enough, as before.
+    network went away, the key exchange failed or the connection broke off,
+    the server's identity is unknown or has changed, it wants a password or
+    other answer (the check never asks anything), or the files aren't there.
+    Then ten good seconds are enough, as before.
+
+  Why a failed key exchange or a lost connection doesn't count: until the
+  server has shown its key, anyone on the same network can make a connection
+  fail, and could otherwise send every new version back. Two things follow.
+  A new version whose key exchange is broken every time is kept after ten good
+  seconds: if `update` then fails with it, `update back`. And the update server
+  itself, or whoever has taken it over, can still send a new version back, by
+  refusing the signature or serving a wrong manifest. It can't make the Tab5
+  install anything, only keep the version before.
 
   While Wi-Fi or the tunnel are not up yet, the check waits for them for up to
   a minute and a half after the start; any key skips that, and the check runs

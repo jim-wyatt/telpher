@@ -35,7 +35,9 @@
 #include "app.h"
 #include "vault.h"
 
-int ssh_send_keepalive(ssh_session session); // declared in libssh/server.h, works for clients too
+// Declared in libssh/server.h, and work for clients too
+int ssh_send_keepalive(ssh_session session);
+void ssh_set_message_callback(ssh_session session, int (*callback)(ssh_session session, ssh_message msg, void *data), void *data);
 
 #ifndef QUIET_S
 #define QUIET_S 30  // nothing from the server for so long: ask if it is still there
@@ -82,12 +84,12 @@ static ssh_key load_key(bool create)
     static char pem[600];
     ssh_key key = NULL;
     const secret_t have = secret_get("ssh", "key", pem, sizeof(pem));
+    const bool imported = have == SECRET_OK && ssh_pki_import_privkey_base64(pem, NULL, NULL, NULL, &key) == SSH_OK;
+    // Whatever came of it: also a key libssh could not read, or part of one,
+    // must not stay in memory until the next login.
+    wipe(pem, sizeof(pem));
+    if (imported) return key;
     if (have == SECRET_LOCKED || have == SECRET_BAD) return NULL; // there is one: don't make another
-    if (have == SECRET_OK &&
-        ssh_pki_import_privkey_base64(pem, NULL, NULL, NULL, &key) == SSH_OK) {
-        wipe(pem, sizeof(pem));
-        return key;
-    }
     if (!create) return NULL;
     char *out = NULL;
     if (ssh_pki_generate(SSH_KEYTYPE_ED25519, 0, &key) != SSH_OK) return NULL;
@@ -324,10 +326,12 @@ static bool login(ssh_session s, const ssh_target_t *t, ssh_result_t *why)
                 // Ask first whether it would take this key. If it would and then
                 // refuses the signature, the fault is ours, not the server's:
                 // the trial of a new version (update.c) must see the difference.
+                // Only the server whose key we checked can say so: everything
+                // after the key exchange is protected by it.
                 rc = AUTH(s, ssh_userauth_try_publickey(s, NULL, key));
                 if (rc == SSH_AUTH_SUCCESS && (rc = AUTH(s, ssh_userauth_publickey(s, NULL, key))) == SSH_AUTH_DENIED) {
                     con_printf(C_ERR "The server takes this Tab5's key, but not its signature." C_0 "\n");
-                    *why = SSH_LOST;
+                    *why = SSH_SIGNATURE_REFUSED;
                     ssh_key_free(key);
                     return false;
                 }
@@ -395,6 +399,25 @@ static int open_connection(const char *host, int port, int timeout_s)
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on)); // send every key at once
     return fd;
 }
+
+/* ---- What the server may ask of us ----------------------------------------- */
+// Servers can ask a client to open channels to it (forwarded ports, X11, an
+// agent) or send requests we don't know. We offer none of that. Without a
+// callback libssh keeps each such message until the session ends, unanswered,
+// and a hostile server could fill all memory with them, also during the
+// unattended trial of a new version. 1: libssh answers "no" and frees it.
+static int refuse(ssh_session s, ssh_message m, void *data) { return 1; }
+
+// What libssh would offer by default and we don't want. A key exchange with
+// 8192-bit Diffie-Hellman (group18), which a server may choose, keeps the Tab5
+// busy for many seconds; only elliptic curves, and ML-KEM against future
+// quantum computers. Libssh leaves out what this build doesn't have (on the
+// PC: ML-KEM).
+#define KEY_EXCHANGES "mlkem768x25519-sha256,curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256"
+// Server keys: no certificates (we don't check them against an authority, so
+// they would only add parsing) and no RSA with SHA-1. In libssh's own order,
+// so that a server already trusted shows the same key as before.
+#define HOST_KEYS "ssh-ed25519,ecdsa-sha2-nistp521,ecdsa-sha2-nistp384,ecdsa-sha2-nistp256,rsa-sha2-512,rsa-sha2-256"
 
 /* ---- The session ---------------------------------------------------------- */
 enum { LOST = -1, LEFT = -2, KILLED = -3 }; // or the exit status of what ran there, 0 and up
@@ -479,9 +502,13 @@ static ssh_session log_in_to(const ssh_target_t *t, ssh_result_t *why)
     ssh_options_set(s, SSH_OPTIONS_USER, t->user);
     ssh_options_set(s, SSH_OPTIONS_TIMEOUT, &timeout_s);
     ssh_options_set(s, SSH_OPTIONS_FD, &fd); // ours to close: libssh leaves a socket it was given open
+    ssh_options_set(s, SSH_OPTIONS_KEY_EXCHANGE, KEY_EXCHANGES);
     char pin_type[32], pin_fp[64];
     if (pin_get(t->host, t->port, pin_type, pin_fp)) // offer only the pinned type: no falling back to another key
         ssh_options_set(s, SSH_OPTIONS_HOSTKEYS, strcmp(pin_type, "ssh-rsa") ? pin_type : "rsa-sha2-512,rsa-sha2-256");
+    else
+        ssh_options_set(s, SSH_OPTIONS_HOSTKEYS, HOST_KEYS);
+    ssh_set_message_callback(s, refuse, NULL);
 
     if (ssh_connect(s) != SSH_OK) {
         con_printf(C_ERR "%s" C_0 "\n", harmless(ssh_get_error(s)));

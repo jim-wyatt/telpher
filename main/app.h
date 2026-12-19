@@ -122,10 +122,12 @@ typedef struct {
 // Connect, log in and run until the session ends. command NULL: login shell.
 typedef enum {
     SSH_ENDED,       // finished, or you left
-    SSH_LOST,        // an SSH server answered, then it broke off or failed: try again later
+    SSH_LOST,        // an SSH server answered, then it broke off or failed (also its key exchange): try again later
     SSH_REFUSED,     // trying again makes no sense
     SSH_FAILED,      // what ran there broke off or ended with an error, e.g. tmux when its server was restarted
     SSH_UNREACHABLE, // no SSH server answered at all (name, network, firewall): try again later
+    SSH_SIGNATURE_REFUSED, // the server, whose key was checked, takes this board's key but refuses its
+                           // signature: our fault, not the network's (see update.c)
 } ssh_result_t;
 ssh_result_t ssh_run(const ssh_target_t *t, const char *command);
 // Run a command there without a terminal and hand over what it prints, piece by

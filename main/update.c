@@ -32,6 +32,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "manifest.h"
+#include "trial_rule.h"
 #include "vault.h"
 #include "vpn.h"
 
@@ -216,11 +217,11 @@ static bool install(const ssh_target_t *t, const manifest_t *m, const char *comm
 // This runs in the shell task between commands: there the key exchange has
 // the 40 KB of stack it needs, and nothing else uses ssh.c or the console.
 //
-// Only a server that answered and then failed us counts against this version,
-// and only if that happens every time. What may be the network's or the
-// server's doing leaves the old rule, ten good seconds: no answer at all, Wi-Fi
-// gone, a host key that has changed, a password nobody is there to type.
-typedef enum { WORKS, BROKEN, UNSURE, NO_PROOF } attempt_t;
+// Only what the right server itself says counts against this version (see
+// trial_rule.h), and only if it says so every time. What may be the network's
+// or the server's doing leaves the old rule, ten good seconds: no answer at
+// all, Wi-Fi gone, a key exchange that fails, a connection that breaks off, a
+// host key that has changed, a password nobody is there to type.
 
 static small_file_t s_file; // the manifest, also for `update`
 
@@ -244,9 +245,7 @@ static attempt_t attempt(const ssh_target_t *t)
     const bool genuine = r == SSH_ENDED && manifest_read(s_file.text, s_file.len, UPDATE_KEY, &m);
     ESP_LOGI(TAG, "Trial: fetching the manifest: %d%s", r, r != SSH_ENDED ? "" : genuine ? ", genuine" : ", not genuine");
     if (r == SSH_ENDED && !genuine) con_printf(C_ERR "What came is not the signed update information." C_0 "\n");
-    if (r == SSH_ENDED) return genuine ? WORKS : BROKEN;
-    if (r == SSH_LOST) return route_up(t) ? BROKEN : UNSURE;
-    return r == SSH_UNREACHABLE ? UNSURE : NO_PROOF; // refused: it would ask, or doesn't know us. failed: no files there
+    return trial_attempt(r, genuine);
 }
 
 void update_trial_check(void)

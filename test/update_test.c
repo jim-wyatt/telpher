@@ -1,10 +1,11 @@
-// PC test of main/manifest.c; run by test/update.sh.
+// PC test of main/manifest.c and main/trial_rule.h; run by test/update.sh.
 #include <sodium.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "manifest.h"
+#include "trial_rule.h"
 
 static int s_failed;
 static void check(const char *what, bool ok) { printf("%s %s\n", ok ? "ok  " : "FAIL", what); s_failed += !ok; }
@@ -76,6 +77,16 @@ int main(int argc, char **argv)
     check("newer, same, older", version_newer("20261218.204512", "20261218.204511") && version_newer("20270101.000000", "20261231.235959") &&
           !version_newer("20261218.204512", "20261218.204512") && !version_newer("20261218.204511", "20261218.204512"));
     check("nonsense is never newer", !version_newer("99999999", "20261218.204512") && !version_newer("9999999a.000000", "20261218.204512"));
+
+    // The trial of a new version: only the right server itself can send it back
+    check("trial: genuine manifest proves it", trial_attempt(SSH_ENDED, true) == WORKS);
+    check("trial: a manifest that is not genuine counts against it", trial_attempt(SSH_ENDED, false) == BROKEN);
+    check("trial: the checked server refuses our signature: counts against it", trial_attempt(SSH_SIGNATURE_REFUSED, false) == BROKEN);
+    check("trial: key exchange failed or connection lost (anyone on the network can do that): unsure",
+          trial_attempt(SSH_LOST, false) == UNSURE && trial_attempt(SSH_LOST, true) == UNSURE);
+    check("trial: nobody answered: unsure", trial_attempt(SSH_UNREACHABLE, false) == UNSURE);
+    check("trial: refused (unknown or changed host key, wants a password) or no files: no proof",
+          trial_attempt(SSH_REFUSED, false) == NO_PROOF && trial_attempt(SSH_FAILED, false) == NO_PROOF);
     printf(s_failed ? "%d FAILED\n" : "all passed\n", s_failed);
     return s_failed != 0;
 }

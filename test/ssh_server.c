@@ -12,6 +12,9 @@
  *   toomany    300 prompts at once: libssh drops them and never answers, the client must give up
  *   forever    asks again and again, never lets you in
  *   silent     never answers a keyboard-interactive login, and stays connected
+ *   badsig     would take the key in AUTHORIZED_KEY_FILE, then refuses its signature
+ *   flood      password login, then FLOOD_N requests to open forwarded ports with long
+ *              addresses, which the client never asked for, before the greeting
  * It accepts only the password PASSWORD below, and never prints what it was given.
  * After login it greets, and ends the session.
  */
@@ -23,6 +26,8 @@
 #include <string.h>
 
 #define PASSWORD "correct-horse-test"
+#define FLOOD_N    2000  // of 2 x FLOOD_TEXT bytes: 160 MB that a client must not keep
+#define FLOOD_TEXT 40000
 
 static const char *s_mode, *s_keyfile;
 
@@ -37,6 +42,23 @@ static const char *const HOSTILE[] = {
 #define N_HOSTILE (int)(sizeof(HOSTILE) / sizeof(*HOSTILE))
 
 static int s_round;
+
+// Channels the client never asked for, as fast as they go: sent without waiting
+// for its answers, which libssh takes in later.
+static void flood(ssh_session s)
+{
+    static char text[FLOOD_TEXT + 1];
+    memset(text, 'f', FLOOD_TEXT);
+    ssh_set_blocking(s, 0);
+    for (int i = 0; i < FLOOD_N; i++) {
+        ssh_channel c = ssh_channel_new(s);
+        if (!c || ssh_channel_open_reverse_forward(c, text, 80, text, 1000 + i) == SSH_ERROR) {
+            fprintf(stderr, "flood stopped at %d: %s\n", i, ssh_get_error(s));
+            break;
+        }
+    }
+    ssh_set_blocking(s, 1);
+}
 
 static int ask(ssh_message m)
 {
@@ -71,25 +93,27 @@ static int ask(ssh_message m)
 static void session(ssh_session s)
 {
     const int PW = SSH_AUTH_METHOD_PASSWORD, KB = SSH_AUTH_METHOD_INTERACTIVE, PK = SSH_AUTH_METHOD_PUBLICKEY;
-    const bool two = !strcmp(s_mode, "keypass");
+    const bool two = !strcmp(s_mode, "keypass"), badsig = !strcmp(s_mode, "badsig");
+    const bool by_password = !strcmp(s_mode, "password") || !strcmp(s_mode, "flood");
     bool key_ok = false, in = false;
-    ssh_set_auth_methods(s, two ? PK : !strcmp(s_mode, "password") ? PW : KB);
+    ssh_set_auth_methods(s, two || badsig ? PK : by_password ? PW : KB);
     if (ssh_handle_key_exchange(s) != SSH_OK) return;
     s_round = 0;
     ssh_channel ch = NULL;
     for (ssh_message m; (m = ssh_message_get(s)) != NULL; ssh_message_free(m)) {
         const int type = ssh_message_type(m), sub = ssh_message_subtype(m);
         if (type == SSH_REQUEST_AUTH && !in) {
-            if (sub == SSH_AUTH_METHOD_PASSWORD && (!strcmp(s_mode, "password") || (two && key_ok))) {
+            if (sub == SSH_AUTH_METHOD_PASSWORD && (by_password || (two && key_ok))) {
                 const char *p = ssh_message_auth_password(m);
                 if (p && !strcmp(p, PASSWORD)) { ssh_message_auth_reply_success(m, 0); in = true; continue; }
                 fprintf(stderr, "wrong password\n");
-            } else if (sub == SSH_AUTH_METHOD_PUBLICKEY && two && !key_ok) {
+            } else if (sub == SSH_AUTH_METHOD_PUBLICKEY && (two || badsig) && !key_ok) {
                 ssh_key k = ssh_message_auth_pubkey(m), want = NULL;
                 if (ssh_pki_import_pubkey_file(s_keyfile, &want) == SSH_OK && ssh_key_cmp(k, want, SSH_KEY_CMP_PUBLIC) == 0) {
                     if (ssh_message_auth_publickey_state(m) == SSH_PUBLICKEY_STATE_NONE) { // only asked
                         ssh_key_free(want); ssh_message_auth_reply_pk_ok_simple(m); continue;
                     }
+                    if (badsig) { ssh_key_free(want); ssh_message_reply_default(m); continue; } // as if it were wrong
                     key_ok = true;
                     ssh_set_auth_methods(s, PW);
                     ssh_key_free(want);
@@ -97,7 +121,7 @@ static void session(ssh_session s)
                     continue;
                 }
                 ssh_key_free(want);
-            } else if (sub == SSH_AUTH_METHOD_INTERACTIVE && !two && strcmp(s_mode, "password")) {
+            } else if (sub == SSH_AUTH_METHOD_INTERACTIVE && !two && !badsig && !by_password) {
                 if (!strcmp(s_mode, "silent")) continue; // no answer at all
                 if (!ssh_message_auth_kbdint_is_response(m)) { ask(m); continue; }
                 const int got = ssh_userauth_kbdint_getnanswers(s);
@@ -119,6 +143,7 @@ static void session(ssh_session s)
                 ssh_message_channel_request_reply_success(m);
             else ssh_message_reply_default(m);
             if (is_run) {
+                if (!strcmp(s_mode, "flood")) flood(s);
                 ssh_channel_write(ch, "greeting from the test server\r\n", 31);
                 ssh_channel_request_send_exit_status(ch, 0);
                 ssh_channel_send_eof(ch);

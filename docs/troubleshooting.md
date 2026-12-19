@@ -93,7 +93,7 @@ for an Ed25519 host key, and open an issue with the server's SSH version.
 |---|---|
 | `--:--` in the status bar | The network hasn't told the time yet (no Wi-Fi, or no internet). |
 | `UTC` next to the time | You haven't set a zone: `tz` with your zone (see `tz`). |
-| `The network's time is ... later/earlier than this Tab5's clock, so it was not used.` | The Tab5 doesn't jump more than one day. Look at `date`: if the network is right, say yes there. |
+| `The network's time is ... later/earlier than this Tab5's clock, so it was not used.` | The Tab5 doesn't move its clock more than one day, and on the first start not further than 30 days after the build. Look at `date`: if the network is right, say yes there. |
 | `The network's time, ..., is earlier than this version of the app, so it was not used.` | The time on offer is before the firmware was built. Something is wrong with it. |
 
 ## Passphrase

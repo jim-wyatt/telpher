@@ -12,11 +12,27 @@ static uint64_t distance(int64_t a, int64_t b)
     return a > b ? (uint64_t)a - (uint64_t)b : (uint64_t)b - (uint64_t)a;
 }
 
-clock_verdict_t clock_judge(int64_t net, int64_t now, bool known, int64_t floor)
+// From a, how far to b: positive forward. Only for distances that fit.
+static int64_t step(int64_t a, int64_t b) { return b >= a ? (int64_t)distance(b, a) : -(int64_t)distance(b, a); }
+
+// What was saved may have been damaged: never more than the rule allows.
+static int64_t limit(int64_t moved) { return moved > CLOCK_STEP_MAX ? CLOCK_STEP_MAX : moved < -CLOCK_STEP_MAX ? -CLOCK_STEP_MAX : moved; }
+
+clock_verdict_t clock_judge(int64_t net, int64_t now, bool known, int64_t floor, int64_t moved)
 {
     if (net < floor) return CLOCK_TOO_EARLY;
-    if (!known || now < floor) return CLOCK_TAKE; // first start, or the clock chip lost the time
-    return distance(net, now) <= CLOCK_STEP_MAX ? CLOCK_TAKE : CLOCK_JUMP;
+    if (!known || now < floor) // first start, or the clock chip lost the time: near the build
+        return distance(net, floor) <= CLOCK_FIRST_MAX ? CLOCK_TAKE : CLOCK_JUMP;
+    if (distance(net, now) > CLOCK_STEP_MAX) return CLOCK_JUMP;
+    return distance(step(now, net) + limit(moved), 0) <= CLOCK_STEP_MAX ? CLOCK_TAKE : CLOCK_JUMP;
+}
+
+int64_t clock_moved(int64_t moved, int64_t net, int64_t now, bool known)
+{
+    if (!known) return 0;
+    // clock_judge() allows no more than a day; this only keeps the sum in range
+    const int64_t by = distance(net, now) <= CLOCK_STEP_MAX ? step(now, net) : net > now ? CLOCK_STEP_MAX : -CLOCK_STEP_MAX;
+    return limit(limit(moved) + by);
 }
 
 /* ---- The floor ------------------------------------------------------------ */

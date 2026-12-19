@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Test main/manifest.c on the PC: a genuine update is accepted, and nothing else.
+# Test main/manifest.c on the PC: a genuine update is accepted, and nothing else. Also
+# main/trial_rule.h: which failures send a new version back.
 # Uses a throw-away key and tools/publish.py's own signing code.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; l="$here/.."; b="$(mktemp -d)"; trap 'rm -rf "$b"' EXIT

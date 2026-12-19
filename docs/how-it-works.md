@@ -20,7 +20,7 @@ Wi-Fi link to the ESP32-C6.
 | `main/ssh.c` | the SSH client |
 | `main/vpn.c` | the WireGuard tunnel |
 | `main/vault.c` | the SSH and WireGuard private keys, behind a passphrase if there is one |
-| `main/update.c`, `main/manifest.c` | updates: download and trial (a new version is kept only once it has worked); signature check |
+| `main/update.c`, `main/manifest.c`, `main/trial_rule.h` | updates: download and trial (a new version is kept only once it has worked); signature check; which failures count against a new version (tested on the PC) |
 | `main/net.c`, `main/wifi_ui.c` | Wi-Fi and network time; the Wi-Fi settings screen |
 | `main/clock_rule.c` | which network time the clock may take |
 | `main/board.c` | battery, clock, settings in flash (NVS: ESP-IDF's key-value store in its own flash area) |
@@ -73,6 +73,13 @@ cyan: `CONFIG_LCD_DSI_ISR_CACHE_SAFE`.
   `key`), then a password.
 - **Stack.** The key exchange includes a post-quantum part (ML-KEM) that needs
   about 40 KB of stack, so the shell task has 80 KB.
+- **What is offered.** Key exchanges with elliptic curves only (ML-KEM with
+  Curve25519, Curve25519, NIST P-256): no Diffie-Hellman over large primes,
+  which a server could choose to keep the Tab5 busy for seconds. Server keys
+  Ed25519, ECDSA or RSA with SHA-2: no certificates, no RSA with SHA-1.
+- **Nothing it didn't ask for.** A server can ask the client to open channels
+  (forwarded ports, X11, an agent). The client refuses each at once; libssh
+  would otherwise keep them, unanswered, until the session ends.
 
 ## WireGuard
 
@@ -101,10 +108,22 @@ that `net.c` replaces, so every answer passes `clock_rule.c` first:
 
 - Nothing earlier than the build of the running app. That is its version: the
   UTC time when the build was configured, or when `tools/publish.py` began.
+- If the clock had no time yet (the first start, or the clock chip lost it),
+  up to 30 days after that build.
 - If the clock already had the time (the clock chip kept it, or an earlier
-  answer set it), one day at most. That is measured from the time trusted
-  last plus how long the Tab5 has run since, so that small steps can't add up.
+  answer set it), one day at most. That is measured from the time trusted at
+  the start plus how long the Tab5 has run since, so that small steps can't
+  add up. The clock chip keeps what the network set, so `net.c` also saves how
+  far the network has moved it in all (setting `cyberdeck/clockmoved`): that,
+  too, stays within a day, or a hostile network could add a day at every start.
+  It begins again at zero when the clock starts from nothing or you say yes in
+  `date`.
 - Anything further only after you said yes to it in `date`.
+
+The SNTP client itself only takes an answer from the server it asked that
+repeats the time it sent with the question (lwIP's `SNTP_CHECK_RESPONSE` 2,
+set in `main/CMakeLists.txt`). Without that, anyone on the same Wi-Fi could
+send a time without even seeing the question.
 
 ## Passphrase
 

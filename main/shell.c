@@ -449,7 +449,7 @@ static void cmd_lock(int argc, char **argv)
             if (!setting_set("cyberdeck", "lock_after", t)) { con_printf(C_ERR "Could not save that." C_0 "\n"); return; }
             load_lock_after();
         }
-        if (s_lock_after) con_printf("Locks itself after %d minutes without a key press.\n", s_lock_after);
+        if (s_lock_after) con_printf("Locks itself after %d minute%s without a key press.\n", s_lock_after, s_lock_after == 1 ? "" : "s");
         else con_printf("Doesn't lock itself.\n");
         if (vault_state() == VAULT_OFF) con_printf(C_DIM "There is no passphrase yet, so this has no effect: " C_HI "passphrase set" C_0 "\n");
         return;
@@ -481,7 +481,7 @@ static void cmd_passphrase(int argc, char **argv)
     }
     if (!unlock()) return;
     if (vault_state() == VAULT_OFF) con_printf("No passphrase: whoever has this Tab5 can read its keys. " C_HI "passphrase set" C_0 " changes that.\n");
-    else if (lock_after_minutes()) con_printf("The SSH and WireGuard keys are protected, and unlocked until " C_HI "lock" C_0 ", or until %d minutes pass without a key press, or the next start.\n", lock_after_minutes());
+    else if (lock_after_minutes()) con_printf("The SSH and WireGuard keys are protected, and unlocked until " C_HI "lock" C_0 ", or after %d minute%s without a key press, or the next start.\n", lock_after_minutes(), lock_after_minutes() == 1 ? "" : "s");
     else con_printf("The SSH and WireGuard keys are protected, and unlocked until " C_HI "lock" C_0 " or the next start.\n");
 }
 
@@ -489,6 +489,16 @@ static void cmd_passphrase(int argc, char **argv)
 static bool safe_name(const char *s) // host and user names: nothing a shell could misread
 {
     for (; *s; s++) if (!isalnum((unsigned char)*s) && !strchr("._-:", *s)) return false;
+    return true;
+}
+
+// Says so if a name is too long. Cutting it short would connect to somebody
+// else, or log in as another user.
+static bool too_long(target_error_t bad)
+{
+    if (bad != TARGET_USER_TOO_LONG && bad != TARGET_HOST_TOO_LONG) return false;
+    con_printf(bad == TARGET_USER_TOO_LONG ? "The user name can have %d characters at most.\n" : "The host name can have %d characters at most.\n",
+               bad == TARGET_USER_TOO_LONG ? TARGET_USER_MAX : TARGET_HOST_MAX);
     return true;
 }
 
@@ -502,12 +512,7 @@ static bool parse_target(const char *arg, ssh_target_t *t)
     }
     memset(t, 0, sizeof(*t));
     const target_error_t bad = target_split(arg, t->user, t->host, &t->port);
-    if (bad == TARGET_USER_TOO_LONG || bad == TARGET_HOST_TOO_LONG) {
-        // cutting it short would connect to somebody else, or log in as another user
-        con_printf(bad == TARGET_USER_TOO_LONG ? "The user name can have %d characters at most.\n" : "The host name can have %d characters at most.\n",
-                   bad == TARGET_USER_TOO_LONG ? TARGET_USER_MAX : TARGET_HOST_MAX);
-        return false;
-    }
+    if (too_long(bad)) return false;
     if (bad == TARGET_OK && !t->user[0]) {
         char prompt[96];
         snprintf(prompt, sizeof(prompt), "User name on %.40s: ", t->host);
@@ -589,7 +594,8 @@ static void auto_session(void)
         update_trial_check(); // before the session, which may last for hours
         const ssh_result_t r = ssh_run(&t, NULL);
         board_log_stacks("after ssh");
-        if (r == SSH_ENDED || r == SSH_REFUSED) return;
+        // A refused signature won't change by trying again (see app.h): like a refusal
+        if (r == SSH_ENDED || r == SSH_REFUSED || r == SSH_SIGNATURE_REFUSED) return;
         if (esp_timer_get_time() - t0 > 60000000) wait = 2; // it had worked for a while: try again soon
         if (key_within(wait * 1000)) return;
     }
@@ -642,6 +648,7 @@ static void cmd_host(int argc, char **argv)
     }
     if (argc == 4 && !strcmp(argv[1], "add")) {
         if (strlen(argv[2]) > 15) { con_printf("The name can have 15 characters at most.\n"); return; }
+        if (too_long(target_split(argv[3], t.user, t.host, &t.port))) return; // better now than at its first use
         if (!owner()) return; // a saved name can stand for another computer
         if (strlen(argv[3]) > 105 || !setting_set("hosts", argv[2], argv[3])) con_printf(C_ERR "Could not save that." C_0 "\n");
         else con_printf("Saved. Connect with: ssh %s\n", argv[2]);

@@ -14,6 +14,14 @@ idf_component_register(
 idf_component_get_property(sodium esphome__libsodium COMPONENT_LIB)
 target_compile_definitions(${sodium} PRIVATE crypto_sign_ed25519_open=sodium_crypto_sign_ed25519_open)
 
+# lwIP's SNTP client takes any answer that arrives at its port unless told to
+# check it: then only from the server it asked, and only an answer that
+# repeats the time it sent with the question (CHECK_RESPONSE 2). It also allows
+# for the time the answer took (COMP_ROUNDTRIP). PUBLIC, so that net.c can make
+# sure it was built that way.
+idf_component_get_property(lwip lwip COMPONENT_LIB)
+target_compile_definitions(${lwip} PUBLIC SNTP_CHECK_RESPONSE=2 SNTP_COMP_ROUNDTRIP=1)
+
 # The public update key (main/update_key.h, ignored by git) is looked up here,
 # not with __has_include in update.c: ccache can't see a file appear or
 # vanish, so it served an app without the key after the key was made. A

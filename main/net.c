@@ -9,6 +9,7 @@
  * there is no connection, it scans and takes the strongest one it knows.
  */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/time.h>
 #include <time.h>
@@ -30,6 +31,7 @@
 #include "freertos/event_groups.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "lwip/apps/sntp_opts.h"
 
 static const char *TAG = "net";
 
@@ -301,10 +303,22 @@ static bool radio_start(void)
  * each answer to it (in the TCP/IP task, about once an hour), and only here is
  * the clock set. A refused time never reaches the clock.
  */
+// lwIP's SNTP client takes by default any answer that arrives at its port,
+// from anyone. main/CMakeLists.txt builds it so that it takes only one from
+// the server it asked, that repeats the time it sent: someone on the same
+// Wi-Fi then has to see our question to answer it. This makes sure it did.
+// (cppcheck doesn't see ESP-IDF's headers, so to it the check always fails.)
+#if !defined(SNTP_CHECK_RESPONSE) || SNTP_CHECK_RESPONSE < 2 || !SNTP_COMP_ROUNDTRIP
+// cppcheck-suppress preprocessorErrorDirective
+#error "lwIP's SNTP must check answers: SNTP_CHECK_RESPONSE=2 and SNTP_COMP_ROUNDTRIP=1 (main/CMakeLists.txt)"
+#endif
+#define MOVED_KEY "clockmoved" // where s_moved is kept (namespace "cyberdeck")
 static SemaphoreHandle_t s_time_lock;    // for what follows: the TCP/IP task and the console use it
 static volatile bool s_new_time;         // net_task should copy the clock into the clock chip
 static bool s_trusted;                   // we know where the clock should be:
 static int64_t s_offset;                 // that time minus esp_timer, in seconds
+static int64_t s_moved_before;           // how far the network had moved the clock chip at this start,
+static int64_t s_moved, s_moved_saved;   // and now (clock_rule.h); what is saved
 static bool s_refused;                   // a network time too far from it,
 static int64_t s_refused_us, s_refused_at; // and esp_timer when it came, in microseconds
 static int s_news;                       // CLOCK_JUMP or CLOCK_TOO_EARLY, for the console
@@ -325,12 +339,18 @@ void sntp_sync_time(struct timeval *tv)
         s_trusted = true;
         s_offset = was - up / 1000000;
     }
-    // Compared with the time we trusted last, not with the clock: corrections
-    // of a day each, an hour apart, would otherwise add up.
+    // Compared with the time we trusted at the start, not with the clock:
+    // corrections of a day each, an hour apart, would otherwise add up. And
+    // with what the network had moved the clock chip before this start, or
+    // they would add up from one start to the next.
     const int64_t expect = up / 1000000 + s_offset;
-    const clock_verdict_t v = clock_judge(tv->tv_sec, expect, s_trusted, floor);
+    const clock_verdict_t v = clock_judge(tv->tv_sec, expect, s_trusted, floor, s_moved_before);
     if (v == CLOCK_TAKE) {
-        if (!s_trusted) s_offset = tv->tv_sec - up / 1000000;
+        s_moved = clock_moved(s_moved_before, tv->tv_sec, expect, s_trusted);
+        if (!s_trusted) { // the clock begins here
+            s_offset = tv->tv_sec - up / 1000000;
+            s_moved_before = 0;
+        }
         s_trusted = true;
         s_refused = false;
     } else if (v == CLOCK_JUMP) {
@@ -345,7 +365,9 @@ void sntp_sync_time(struct timeval *tv)
         s_news_clock = was;
     }
     xSemaphoreGive(s_time_lock);
-    if (v == CLOCK_JUMP) {
+    if (v == CLOCK_TAKE) {
+        ESP_LOGI(TAG, "Network time taken: %+lld s from the clock", (long long)(tv->tv_sec - was));
+    } else if (v == CLOCK_JUMP) {
         ESP_LOGW(TAG, "Network time %lld not used: %+lld s from the clock", (long long)tv->tv_sec,
                  (long long)(tv->tv_sec - expect));
     } else if (v == CLOCK_TOO_EARLY) {
@@ -378,6 +400,7 @@ bool net_time_take(void)
         tv = (struct timeval){.tv_sec = t / 1000000, .tv_usec = t % 1000000};
         s_trusted = true;
         s_offset = tv.tv_sec - up / 1000000;
+        s_moved_before = s_moved = 0; // you vouched for it
         s_refused = false;
     }
     xSemaphoreGive(s_time_lock);
@@ -398,6 +421,21 @@ clock_verdict_t net_time_news(int64_t *net, int64_t *then)
     s_news = CLOCK_TAKE;
     xSemaphoreGive(s_time_lock);
     return v;
+}
+
+// Saved before the clock chip is set: a power cut in between then errs on the
+// side of asking you. Not for every second, to spare the flash: the clock is
+// read in whole seconds, so it seems to move by one now and then. What isn't
+// saved is less than 2 seconds per start.
+static void save_moved(void)
+{
+    xSemaphoreTake(s_time_lock, portMAX_DELAY);
+    const int64_t moved = s_moved, saved = s_moved_saved;
+    xSemaphoreGive(s_time_lock);
+    if (moved == saved || (moved != 0 && llabs(moved - saved) < 2)) return;
+    setting_set_int(MOVED_KEY, (int)moved);
+    s_moved_saved = moved;
+    ESP_LOGI(TAG, "The network has moved the clock chip by %+lld s in all", (long long)moved);
 }
 
 static void net_task(void *arg)
@@ -437,6 +475,7 @@ static void net_task(void *arg)
         }
         if (s_new_time) {
             s_new_time = false;
+            save_moved();
             board_clock_from_network();
         }
     }
@@ -447,6 +486,7 @@ void net_start(void)
     s_events = xEventGroupCreate();
     s_radio = xSemaphoreCreateMutex();
     s_time_lock = xSemaphoreCreateMutex();
+    s_moved_before = s_moved = s_moved_saved = setting_get_int(MOVED_KEY, 0); // clock_rule.c limits it
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     esp_netif_create_default_wifi_sta();

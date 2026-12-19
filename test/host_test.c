@@ -103,8 +103,11 @@ static void utf8_unit(void)
 }
 
 /* ---- Which network time the clock takes (clock_rule.c) ---------------------- */
-#define JUDGE(what, net, now, known, floor, want) do { assert(clock_judge(net, now, known, floor) == want); \
-        printf("ok   rule %s\n", what); } while (0)
+#define JUDGE(what, net, now, known, floor, want) MOVED_JUDGE(what, net, now, known, floor, 0, want)
+#define MOVED_JUDGE(what, net, now, known, floor, moved, want) do { \
+        assert(clock_judge(net, now, known, floor, moved) == want); printf("ok   rule %s\n", what); } while (0)
+#define MOVED(what, moved, net, now, known, want) do { assert(clock_moved(moved, net, now, known) == (want)); \
+        printf("ok   moved %s\n", what); } while (0)
 #define FLOOR(what, version, date, want) do { assert(clock_floor(version, date) == (want)); \
         printf("ok   floor %s\n", what); } while (0)
 #define SPAN(seconds, want) do { char t[40]; clock_span(seconds, t, sizeof(t)); \
@@ -113,7 +116,7 @@ static void utf8_unit(void)
 
 static void clock_unit(void)
 {
-    const int64_t F = 1800000000, D = CLOCK_STEP_MAX, MAX = INT64_MAX, MIN = INT64_MIN;
+    const int64_t F = 1800000000, D = CLOCK_STEP_MAX, FIRST = CLOCK_FIRST_MAX, MAX = INT64_MAX, MIN = INT64_MIN;
     JUDGE("same time", F + 100, F + 100, true, F, CLOCK_TAKE);
     JUDGE("exactly a day later", F + 5 + D, F + 5, true, F, CLOCK_TAKE);
     JUDGE("a day and a second later", F + 6 + D, F + 5, true, F, CLOCK_JUMP);
@@ -123,13 +126,16 @@ static void clock_unit(void)
     JUDGE("a second before the floor", F - 1, F, true, F, CLOCK_TOO_EARLY);
     JUDGE("before the floor, clock unknown", F - 1, 0, false, F, CLOCK_TOO_EARLY);
     JUDGE("clock unknown: the floor", F, 0, false, F, CLOCK_TAKE);
-    JUDGE("clock unknown: a century later", F + 100 * 365 * D, 0, false, F, CLOCK_TAKE);
+    JUDGE("clock unknown: a century later is a jump", F + 100 * 365 * D, 0, false, F, CLOCK_JUMP);
+    JUDGE("clock unknown: up to 30 days after the build", F + FIRST, 0, false, F, CLOCK_TAKE);
+    JUDGE("clock unknown: a second more is a jump", F + FIRST + 1, 0, false, F, CLOCK_JUMP);
+    MOVED_JUDGE("clock unknown: what the network moved before doesn't matter", F + 5, 0, false, F, D, CLOCK_TAKE);
     JUDGE("clock before the floor counts as unknown", F + 10 * D, F - 1, true, F, CLOCK_TAKE);
     JUDGE("negative clock counts as unknown", F + 10 * D, -1, true, F, CLOCK_TAKE);
     JUDGE("clock far ahead: going back is a jump", F, F + 10 * D, true, F, CLOCK_JUMP);
     JUDGE("largest NTP time (2106)", UINT32_MAX, F, true, F, CLOCK_JUMP);
     JUDGE("network at INT64_MAX", MAX, F, true, F, CLOCK_JUMP);
-    JUDGE("network at INT64_MAX, clock unknown", MAX, 0, false, F, CLOCK_TAKE);
+    JUDGE("network at INT64_MAX, clock unknown", MAX, 0, false, F, CLOCK_JUMP);
     JUDGE("network at INT64_MIN", MIN, F, true, F, CLOCK_TOO_EARLY);
     JUDGE("negative network time", -1, F, true, F, CLOCK_TOO_EARLY);
     JUDGE("clock at INT64_MAX", F, MAX, true, F, CLOCK_JUMP);
@@ -139,6 +145,41 @@ static void clock_unit(void)
     JUDGE("a day from INT64_MIN", MIN + D, MIN, true, MIN, CLOCK_TAKE);
     JUDGE("negative times a day apart", -5 - D, -5, true, MIN, CLOCK_TAKE);
     JUDGE("negative times further apart", -6 - D, -5, true, MIN, CLOCK_JUMP);
+
+    // What the network moved the clock chip before this start counts too
+    const int64_t T = F + 100 * D;
+    MOVED_JUDGE("moved a day ahead before: no further ahead", T + 1, T, true, F, D, CLOCK_JUMP);
+    MOVED_JUDGE("moved a day ahead before: back by a day", T - D, T, true, F, D, CLOCK_TAKE);
+    MOVED_JUDGE("moved a day back before: ahead by two is still a jump", T + D + 1, T, true, F, -D, CLOCK_JUMP);
+    MOVED_JUDGE("moved a day back before: ahead by a day", T + D, T, true, F, -D, CLOCK_TAKE);
+    MOVED_JUDGE("moved half a day, another half", T + D / 2, T, true, F, D / 2, CLOCK_TAKE);
+    MOVED_JUDGE("moved half a day, a half and a second", T + D / 2 + 1, T, true, F, D / 2, CLOCK_JUMP);
+    MOVED_JUDGE("moved a day: still never more than a day at once", T - D - 1, T, true, F, D, CLOCK_JUMP);
+    MOVED_JUDGE("saved value damaged (INT64_MAX): counts as a day", T, T, true, F, MAX, CLOCK_TAKE);
+    MOVED_JUDGE("saved value damaged (INT64_MAX): no further ahead", T + 1, T, true, F, MAX, CLOCK_JUMP);
+    MOVED_JUDGE("saved value damaged (INT64_MIN): back is a jump", T - 1, T, true, F, MIN, CLOCK_JUMP);
+    MOVED_JUDGE("network at INT64_MAX, moved before", MAX, T, true, F, -D, CLOCK_JUMP);
+    MOVED("a correction adds up", 100, T + 5, T, true, 105);
+    MOVED("back again", 100, T - 100, T, true, 0);
+    MOVED("clock started from nothing, or you said yes: 0", D, T + 5, T, false, 0);
+    MOVED("never more than a day", D, T + D, T, true, D);
+    MOVED("never more than a day back", -D, T - D, T, true, -D);
+    MOVED("extremes don't overflow", MAX, MAX, MIN, true, D);
+    MOVED("extremes don't overflow, back", MIN, MIN, MAX, true, -D);
+    // A hostile network answers a day ahead of the clock chip at every start, and the
+    // clock chip keeps what was taken: in all, it gets no more than a day ahead.
+    int64_t chip = T, moved = 0;
+    for (int start = 0; start < 50; start++) {
+        const int64_t net = chip + D;
+        if (clock_judge(net, chip, true, F, moved) != CLOCK_TAKE) continue;
+        moved = clock_moved(moved, net, chip, true);
+        chip = net;
+    }
+    assert(chip == T + D && moved == D);
+    printf("ok   rule a day ahead at each of 50 starts: a day ahead in all\n");
+    // the real time brings it back, and then it is free to correct a day again
+    assert(clock_judge(T, chip, true, F, moved) == CLOCK_TAKE && clock_moved(moved, T, chip, true) == 0);
+    printf("ok   rule then the right time is taken\n");
 
     struct tm tm = {.tm_year = 127, .tm_mon = 2, .tm_mday = 1, .tm_hour = 12, .tm_min = 34, .tm_sec = 56};
     const int64_t v = timegm(&tm), day = 86400, mar1 = v - 12 * 3600 - 34 * 60 - 56;
