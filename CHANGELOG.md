@@ -10,6 +10,8 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 
 - Locking no longer counts as a key press: when the Tab5 locked itself, `auto` stopped
   trying to connect again, and a session's "needs you" mark was cleared before the lock screen could show it.
+- The Tab5 now locks itself after the pause also when the passphrase was skipped at start: a session
+  logged in with a server's password stayed open on the screen for good.
 
 ## [0.2.0] - 2026-12-19
 

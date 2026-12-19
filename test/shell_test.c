@@ -1586,6 +1586,13 @@ static void test_lock(void)
     s_idle_ms = 99 * 60000;
     lock_task("", 26);
     CHECK("lock task: nothing to lock with", !s_covers[0] && s_locks == 1);
+    reset();
+    s_vault = VAULT_LOCKED; // the passphrase was skipped at start
+    shell("");
+    s_idle_ms = 15 * 60000 + 1;
+    lock_task(PASS ENTER, 2);
+    CHECK("lock task: also when the keys were never unlocked",
+          strstr(s_covers, "Locked|") && s_vault == VAULT_OPEN);
 
     // lock after
     reset();
