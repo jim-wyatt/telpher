@@ -121,6 +121,21 @@ o=$(run "" "" "echo hi");                         check "no server: says so, wor
 python3 -c 'import socket, sys
 s = socket.create_server(("127.0.0.1", int(sys.argv[1]))); s.accept()[0].close()' "${PORT:-2299}" &
 sleep 0.5; o=$(run "" "" "echo hi");              check "closed before the greeting: as if no server" "result 4" "$o"; wait
+# A server that resets the connection in the middle of the key exchange: libssh
+# closes the socket itself then, and it must not be closed a second time (check()
+# fails on that). Timing decides where exactly it happens, so several tries.
+python3 - "${PORT:-2299}" <<'P' &
+import socket, struct, sys
+s = socket.create_server(("127.0.0.1", int(sys.argv[1])))
+for _ in range(5):
+    c = s.accept()[0]
+    c.sendall(b"SSH-2.0-OpenSSH_9.6\r\n")
+    c.recv(4096)
+    c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    c.close()
+P
+sleep 0.5
+for i in 1 2 3 4 5; do o=$(run "" "" "echo hi"); check "reset during the key exchange ($i): socket closed once" "result" "$o"; done; wait
 # Someone on the way to the server, who sends escape codes instead of a greeting
 python3 - "${PORT:-2299}" <<'P' &
 import socket, struct, sys
