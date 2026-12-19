@@ -1,7 +1,7 @@
 /*
  * A small SSH server for test/ssh.sh, for what OpenSSH can't do: its prompts are
  * fixed, it needs the real password of a real user, and it never lies.
- *   ssh_server PORT HOSTKEY MODE [AUTHORIZED_KEY_FILE]
+ *   [SSH_SERVER_ADDR=ADDRESS] ssh_server PORT HOSTKEY MODE [AUTHORIZED_KEY_FILE]
  * Modes:
  *   password   password login
  *   kbd        keyboard-interactive, one hidden prompt (as OpenSSH/PAM would ask)
@@ -9,7 +9,9 @@
  *   hostile    keyboard-interactive with escape codes in name, instruction and prompts
  *   long       a prompt of 100000 bytes, and one with 256 prompts (libssh 0.11 refuses more and then never answers)
  *   empty      empty name, instruction, prompts, and a round without any prompt
+ *   toomany    300 prompts at once: libssh drops them and never answers, the client must give up
  *   forever    asks again and again, never lets you in
+ *   silent     never answers a keyboard-interactive login, and stays connected
  * It accepts only the password PASSWORD below, and never prints what it was given.
  * After login it greets, and ends the session.
  */
@@ -54,6 +56,8 @@ static int ask(ssh_message m)
         memcpy(big + sizeof(big) - 20, "\x1b[2J end", 9);
         if (s_round % 2 == 0) { n = 1; prompts[0] = big; echo[0] = 0; }
         else for (n = 0; n < 256; n++) { prompts[n] = "q: "; echo[n] = 0; }
+    } else if (!strcmp(s_mode, "toomany")) { // one more than libssh takes: it then waits for ever
+        for (n = 0; n < 300; n++) { prompts[n] = "q: "; echo[n] = 0; }
     } else if (!strcmp(s_mode, "empty")) {
         if (s_round % 2 == 0) { n = 3; for (int i = 0; i < 3; i++) { prompts[i] = ""; echo[i] = i & 1; } }
         else n = 0;
@@ -94,6 +98,7 @@ static void session(ssh_session s)
                 }
                 ssh_key_free(want);
             } else if (sub == SSH_AUTH_METHOD_INTERACTIVE && !two && strcmp(s_mode, "password")) {
+                if (!strcmp(s_mode, "silent")) continue; // no answer at all
                 if (!ssh_message_auth_kbdint_is_response(m)) { ask(m); continue; }
                 const int got = ssh_userauth_kbdint_getnanswers(s);
                 if (!strcmp(s_mode, "kbd")) {
@@ -130,7 +135,8 @@ int main(int argc, char **argv)
     s_keyfile = argc > 4 ? argv[4] : "";
     signal(SIGPIPE, SIG_IGN);
     ssh_bind b = ssh_bind_new();
-    ssh_bind_options_set(b, SSH_BIND_OPTIONS_BINDADDR, "127.0.0.1");
+    const char *addr = getenv("SSH_SERVER_ADDR"); // to try a real Tab5: an address it can reach
+    ssh_bind_options_set(b, SSH_BIND_OPTIONS_BINDADDR, addr ? addr : "127.0.0.1");
     ssh_bind_options_set(b, SSH_BIND_OPTIONS_BINDPORT_STR, argv[1]);
     ssh_bind_options_set(b, SSH_BIND_OPTIONS_HOSTKEY, argv[2]);
     if (ssh_bind_listen(b) != SSH_OK) { fprintf(stderr, "listen: %s\n", ssh_get_error(b)); return 1; }

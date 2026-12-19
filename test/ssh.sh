@@ -10,11 +10,11 @@ here="$(cd "$(dirname "$0")" && pwd)"; l="$here/.."; root="${DEBROOT:-}"; b="$(m
 USER="${USER:-$(id -un)}"   # unset in a container
 na="$l/managed_components/esphome__libsodium"
 trap 'kill $(cat "$b/pid" "$b/spid" 2>/dev/null) 2>/dev/null || true; rm -rf "$b"' EXIT
-gcc -O1 -g -w -I"$l/main" -I"$l/components/libvterm/include" -I"$l/components/libvterm/src" -I"$root/usr/include" \
+gcc -O1 -g -w -DLOGIN_S=3 -I"$l/main" -I"$l/components/libvterm/include" -I"$l/components/libvterm/src" -I"$root/usr/include" \
     -DQUIET_S=3 -I"$na/port_include" -I"$na/port_include/sodium" -I"$na/libsodium/src/libsodium/include" -I"$na/libsodium/src/libsodium/include/sodium" \
     "$here/ssh_test.c" "$l"/main/{ssh,term,vault}.c "$l"/components/libvterm/src/*.c -l:libssh.so.4 -l:libsodium.so.23 -lpthread -o "$b/t"
 # The same client and our own server again, with the sanitizers: for what servers send us
-gcc -O1 -g -w -fsanitize=address,undefined -fno-sanitize-recover=undefined -I"$l/main" -I"$l/components/libvterm/include" -I"$l/components/libvterm/src" -I"$root/usr/include" \
+gcc -O1 -g -w -DLOGIN_S=3 -fsanitize=address,undefined -fno-sanitize-recover=undefined -I"$l/main" -I"$l/components/libvterm/include" -I"$l/components/libvterm/src" -I"$root/usr/include" \
     -DQUIET_S=3 -I"$na/port_include" -I"$na/port_include/sodium" -I"$na/libsodium/src/libsodium/include" -I"$na/libsodium/src/libsodium/include/sodium" \
     "$here/ssh_test.c" "$l"/main/{ssh,term,vault}.c "$l"/components/libvterm/src/*.c -l:libssh.so.4 -l:libsodium.so.23 -lpthread -o "$b/ta" &
 gcc -O1 -g -Wall -Wno-deprecated-declarations -fsanitize=address,undefined -I"$root/usr/include" "$here/ssh_server.c" -l:libssh.so.4 -o "$b/srv" &
@@ -136,6 +136,19 @@ for mode in hostile long empty forever; do
         never "instruction" "$o"; never "line two" "$o"
     fi
 done
+# libssh waits for ever after 256+ prompts; the client must end it by itself, in a few seconds
+srv toomany; t0=$SECONDS
+o=$(runs "*yes" "" "echo hi");                    check "300 prompts: login ends" "Not logged in" "$o"; clean "$o"; never "|greeting" "$o"
+check "300 prompts: says why" "Too much prompts" "$o"
+if [ $((SECONDS - t0)) -le 5 ]; then echo "ok   300 prompts: ended in $((SECONDS - t0)) s"; else echo "FAIL took $((SECONDS - t0)) s"; exit 1; fi
+# A server that stops answering during the login: the time limit (3 s here, 30 on the Tab5) or Ctrl+C ends it
+srv silent; t0=$SECONDS
+o=$(runs "*yes" "" "echo hi");                    check "silent server: the time limit ends the login" "doesn.t go on with the login" "$o"
+check "silent server: not logged in" "Not logged in" "$o"; never "|greeting" "$o"
+if [ $((SECONDS - t0)) -le 8 ]; then echo "ok   silent server: ended in $((SECONDS - t0)) s"; else echo "FAIL took $((SECONDS - t0)) s"; exit 1; fi
+o=$(runs "*yes" "~^c" "echo hi");                 check "silent server: Ctrl+C stops the login" "Stopped." "$o"
+check "silent server: Ctrl+C, not logged in" "Not logged in" "$o"; never "doesn.t go on" "$o"
+srv forever; o=$(runs "*yes" "" "echo hi")
 n=$(sed -n 's/.*asked \([0-9]*\)\].*/\1/p' <<<"$o") # $o: still the last one, "forever"
 if [ "${n:-999}" -lt 100 ]; then echo "ok   a server that asks again and again: stopped after $n questions"; else echo "FAIL asks $n times"; exit 1; fi
 kill "$(cat "$b/spid")"

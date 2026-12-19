@@ -179,11 +179,42 @@ static bool check_host(ssh_session s, const ssh_target_t *t)
 }
 
 /* ---- Log in -------------------------------------------------------------- */
+// The login runs in libssh's non-blocking mode, and we call again while it says
+// SSH_AUTH_AGAIN. In blocking mode a hostile server can hang us for good: with
+// more than 256 prompts libssh drops the packet and goes on waiting for it, and
+// neither Ctrl+C nor the timeout would end that. Here we can stop by ourselves.
+#ifndef LOGIN_S // test/ssh.sh makes it shorter
+#define LOGIN_S 30 // for one step of the login, not counting the time the user takes to type
+#endif
+
+// Waits a little. False (after saying why) when the login has to stop.
+static bool login_wait(ssh_session s, int64_t since)
+{
+    const char *why = NULL;
+    if (ssh_get_error_code(s) == SSH_FATAL) why = harmless(ssh_get_error(s));
+    else if (now_ms() - since > LOGIN_S * 1000) why = "The server doesn't go on with the login.";
+    else {
+        key_event_t k; // sleeps up to 20 ms, which keeps the processor free
+        if (keys_get(&k, 20) && k.code == KEY_CHAR && (k.mods & MOD_CTRL) && (k.cp | 32) == 'c') why = "Stopped.";
+        else return true;
+    }
+    con_printf(C_ERR "%s" C_0 "\n", why);
+    return false;
+}
+
+// One libssh login call, repeated while it is not done. Stopped: SSH_AUTH_ERROR.
+#define AUTH(s, call) ({ \
+    const int64_t since_ = now_ms(); \
+    int rc_; \
+    while ((rc_ = (call)) == SSH_AUTH_AGAIN) \
+        if (!login_wait(s, since_)) { rc_ = SSH_AUTH_ERROR; break; } \
+    rc_; })
+
 // The server asks, we answer: usually one question for a password or a code.
 static int ask_interactive(ssh_session s)
 {
     char secret[128];
-    int rc = ssh_userauth_kbdint(s, NULL, NULL);
+    int rc = AUTH(s, ssh_userauth_kbdint(s, NULL, NULL));
     for (int round = 0; rc == SSH_AUTH_INFO && round < 20; round++) {
         const int n = ssh_userauth_kbdint_getnprompts(s);
         for (int i = 0; i < n; i++) {
@@ -193,7 +224,7 @@ static int ask_interactive(ssh_session s)
             ssh_userauth_kbdint_setanswer(s, i, secret);
             wipe(secret, sizeof(secret));
         }
-        rc = ssh_userauth_kbdint(s, NULL, NULL);
+        rc = AUTH(s, ssh_userauth_kbdint(s, NULL, NULL));
     }
     return rc == SSH_AUTH_INFO ? SSH_AUTH_ERROR : rc;
 }
@@ -202,7 +233,7 @@ static int ask_interactive(ssh_session s)
 // the list of what they accept next has changed. *why is set when it fails.
 static bool login(ssh_session s, const ssh_target_t *t, ssh_result_t *why)
 {
-    int rc = ssh_userauth_none(s, NULL); // also tells us which methods the server accepts
+    int rc = AUTH(s, ssh_userauth_none(s, NULL)); // also tells us which methods the server accepts
     bool key_tried = false;
     *why = SSH_REFUSED;
     for (int wrong = 0, steps = 0; wrong < 3 && steps < 12; steps++) {
@@ -216,8 +247,8 @@ static bool login(ssh_session s, const ssh_target_t *t, ssh_result_t *why)
                 // Ask first whether it would take this key. If it would and then
                 // refuses the signature, the fault is ours, not the server's:
                 // the trial of a new version (update.c) must see the difference.
-                rc = ssh_userauth_try_publickey(s, NULL, key);
-                if (rc == SSH_AUTH_SUCCESS && (rc = ssh_userauth_publickey(s, NULL, key)) == SSH_AUTH_DENIED) {
+                rc = AUTH(s, ssh_userauth_try_publickey(s, NULL, key));
+                if (rc == SSH_AUTH_SUCCESS && (rc = AUTH(s, ssh_userauth_publickey(s, NULL, key))) == SSH_AUTH_DENIED) {
                     con_printf(C_ERR "The server takes this Tab5's key, but not its signature." C_0 "\n");
                     *why = SSH_LOST;
                     ssh_key_free(key);
@@ -233,7 +264,7 @@ static bool login(ssh_session s, const ssh_target_t *t, ssh_result_t *why)
             char prompt[128], secret[128];
             snprintf(prompt, sizeof(prompt), "%s@%s's password: ", t->user, t->host);
             if (!con_ask(prompt, secret, sizeof(secret), true)) return false;
-            rc = ssh_userauth_password(s, NULL, secret);
+            rc = AUTH(s, ssh_userauth_password(s, NULL, secret));
             wipe(secret, sizeof(secret));
         } else if (methods & SSH_AUTH_METHOD_INTERACTIVE) {
             rc = ask_interactive(s);
@@ -380,10 +411,11 @@ static ssh_session log_in_to(const ssh_target_t *t, ssh_result_t *why)
         if (!ssh_get_serverbanner(s)) *why = SSH_UNREACHABLE;
     } else if (!check_host(s, t)) {
         *why = SSH_REFUSED;
-    } else if (!login(s, t, why)) {
+    } else if (ssh_set_blocking(s, 0), !login(s, t, why)) {
         if (!ssh_is_connected(s)) *why = SSH_LOST;
         con_printf(C_ERR "Not logged in." C_0 "\n");
     } else {
+        ssh_set_blocking(s, 1); // the rest relies on blocking calls
         const long answer_s = ANSWER_S;
         ssh_options_set(s, SSH_OPTIONS_TIMEOUT, &answer_s);
         return s;
