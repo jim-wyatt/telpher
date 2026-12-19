@@ -67,8 +67,10 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 ### Security
 
 - Wi-Fi names from the air must be proper UTF-8 without control codes, now also without C1 codes
-  (U+0080 to U+009F, or the same as raw bytes). The screen dump over USB carries the name of the
-  network, and some terminals on the computer act on C1 codes as they do on ESC [.
+  (U+0080 to U+009F, or the same as raw bytes), halves of UTF-16 pairs or numbers past U+10FFFF.
+  The screen dump over USB carries the name of the network, and some terminals on the computer act
+  on C1 codes as they do on ESC [. A new fuzz target checks the rule against Unicode's table of
+  well-formed bytes; another fuzzes what is typed over USB.
 - A server's saved key is now kept with the server's name, and only counts for that
   name. Before, it was filed under a short hash of the name alone, so a name made to
   share that hash could stand in for another server. Keys saved by older versions

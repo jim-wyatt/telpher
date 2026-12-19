@@ -241,7 +241,7 @@ jobs:
       fail-fast: false # a crash in one target says nothing about the others
       matrix:
         # random is test/fuzz.c; the others are the files of test/libfuzzer/.
-        target: [random, term, manifest, clock, statusbar, target]
+        target: [random, term, manifest, clock, statusbar, target, ssid, usbkeys]
         event: ['${{ github.event_name }}']
         exclude: # ci.yml runs test/fuzz.c on these already
           - target: random

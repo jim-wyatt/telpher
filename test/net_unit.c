@@ -982,6 +982,8 @@ static void t_scan(void)
     air("over\xc1\x9b", "", -38); // overlong: "[" in two bytes
     air("cut\xc3", "", -39);      // a character broken off at the end
     air("bad\xff", "", -41);      // a byte no UTF-8 has
+    air("half\xed\xa0\x80", "", -42);    // U+D800, half of a UTF-16 pair
+    air("big\xf4\x90\x80\x80", "", -43); // U+110000, past the last character
     air("strong", "", -35); // the same name again, weaker
     air("caf\xc3\xa9\xf0\x9f\x90\x88", "", -40)->ax = true;
     air(full, "pw-1", -60)->auth = WIFI_AUTH_WPA3_PSK;

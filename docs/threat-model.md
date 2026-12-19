@@ -221,9 +221,12 @@ would make the hub refuse the Tab5's handshakes until its tunnel is reset.
 - Stops it: there is little to reach. IPv6 is switched off
   (`sdkconfig.defaults`). The Tab5 runs no server and has no open TCP port. The
   one UDP port is WireGuard's, while a tunnel is set, and WireGuard drops
-  packets not made for the Tab5's key. Wi-Fi names with control characters are
-  left out of the scan (`scan()` in `net.c`), and the Wi-Fi screen shows the
-  others as text, whatever else they hold (tested in `test/wifi_unit.c`).
+  packets not made for the Tab5's key. Wi-Fi names that aren't proper UTF-8,
+  or hold control codes, are left out of the scan (`ssid_fits()` in `ssid.h`;
+  tested in `test/net_unit.c` and the libFuzzer target `test/libfuzzer/ssid.c`,
+  which checks it against Unicode's table of well-formed bytes), and the Wi-Fi
+  screen shows the others as text, whatever else they hold (tested in
+  `test/wifi_unit.c`).
 - Remains: lwIP and the Wi-Fi driver are ESP-IDF's and Espressif's code.
 
 **Making things slow or impossible** (D).
@@ -400,7 +403,7 @@ The principles of Saltzer and Schroeder (1975), and where the code follows them.
 - **Economy of mechanism** (keep it small). The update manifest is six lines in
   a fixed order (`manifest.c`); one signing key, no certificates, no TLS. SSH
   host certificates are not accepted, IPv6 is off. The rules that matter most
-  (`clock_rule.c`, `manifest.c`, `trial_rule.h`, `statusbar.c`) are plain C with
+  (`clock_rule.c`, `manifest.c`, `trial_rule.h`, `statusbar.c`, `ssid.h`) are plain C with
   no ESP-IDF in them, tested on a PC.
 - **Fail-safe defaults** (when in doubt, no). A server key that changed:
   refused. A damaged lock: locked for good, and no key is ever stored readable
@@ -451,7 +454,7 @@ for C firmware that talks to a network.
 
 | Weakness | Where it is countered | How it is tested |
 |---|---|---|
-| Out-of-bounds write or read, buffer overflow (CWE-787, 125, 120) | sizes checked before copying: `manifest_read()`, `take_manifest()`, `take_image()`, `fetch()` in `vault.c`, `cb_pushline()`, `target_split()`; `snprintf`/`strlcpy` with the buffer's size; libvterm `HARDENED` | ASan and UBSan in `test/run.sh fuzz` (CI on every pull request, 10 minutes weekly) and in five libFuzzer targets (term, manifest, clock, statusbar, target; 60 s per push, 10 minutes weekly); cppcheck; CodeQL |
+| Out-of-bounds write or read, buffer overflow (CWE-787, 125, 120) | sizes checked before copying: `manifest_read()`, `take_manifest()`, `take_image()`, `fetch()` in `vault.c`, `cb_pushline()`, `target_split()`; `snprintf`/`strlcpy` with the buffer's size; libvterm `HARDENED` | ASan and UBSan in `test/run.sh fuzz` (CI on every pull request, 10 minutes weekly) and in seven libFuzzer targets (term, manifest, clock, statusbar, target, ssid, usbkeys; 60 s per push, 10 minutes weekly); cppcheck; CodeQL |
 | Stack overflow at run time (CWE-121) | stack canaries in every function with a buffer (`-fstack-protector-strong`, `CONFIG_COMPILER_STACK_CHECK_MODE_STRONG` in `sdkconfig.defaults`); on the board, ESP-IDF's defaults: the hardware stack guard (`CONFIG_ESP_SYSTEM_HW_STACK_GUARD`), FreeRTOS's stack canary check, memory protection with the CPU's PMP (`CONFIG_ESP_SYSTEM_MEMPROT`); stack sizes logged (`board_log_stacks()`) | the log after each SSH session |
 | Integer overflow or wrap (CWE-190, 191) | libvterm: numbers in CSI and OSC stop growing, sizes as `size_t`, no negative string length; `distance()` and `limit()` in `clock_rule.c`; `__builtin_sub_overflow` in `gap_text()`; manifest size only digits, at most 16 MB; the stored Argon2 cost bounded (`read_lock()`) | UBSan in the fuzzers; the clock target across restarts; the OSC overflow was found this way |
 | Endless loops, resource exhaustion (CWE-835, 400) | libvterm width-0 loop; 16 combining characters; `refuse()`; login limits; elliptic curves only; manifest and image sizes; the trial ends a check that hangs (`CHECK_LIMIT_S`); full key queues drop keys | `test/ssh.sh`: channel flood, 300 prompts; fuzzers |
