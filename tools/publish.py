@@ -26,8 +26,7 @@ version.
 
 sdkconfig, the build's settings, is not in git: ESP-IDF makes it from
 sdkconfig.defaults only when it is missing, and later changes there don't reach
-it. So publish.py refuses an sdkconfig that is older than sdkconfig.defaults or
-doesn't carry out every line of it.
+it. So publish.py refuses an sdkconfig that doesn't carry out every line of it.
 
 How it fits: this runs on your computer, never on the Tab5. The Tab5's
 `update` command (main/update.c) fetches both files over SSH, main/manifest.c
@@ -205,16 +204,15 @@ def sdkconfig_differences(defaults, sdkconfig):
 
 
 def check_sdkconfig():
-    """Exits unless sdkconfig is newer than sdkconfig.defaults and carries out every line of it.
+    """Exits unless sdkconfig carries out every line of sdkconfig.defaults.
+
+    Its age says nothing: switching branches touches sdkconfig.defaults without changing it.
 
     Without sdkconfig there is nothing to check yet: the build makes it from sdkconfig.defaults.
     """
     if not SDKCONFIG.exists():
         return
     fresh = "Remove sdkconfig and run publish.py again: the build then makes it anew from sdkconfig.defaults."
-    if SDKCONFIG.stat().st_mtime < DEFAULTS.stat().st_mtime:
-        sys.exit("sdkconfig is older than sdkconfig.defaults, so changes there may be missing from it.\n"
-                 + fresh + " A setting you changed by hand (idf.py menuconfig) belongs in sdkconfig.defaults.")
     wrong = sdkconfig_differences(DEFAULTS.read_text(), SDKCONFIG.read_text())
     if wrong:
         sys.exit("sdkconfig doesn't have these lines of sdkconfig.defaults:\n  " + "\n  ".join(wrong) + "\n"

@@ -34,21 +34,19 @@ publish.HEADER = b / "key.h/update_key.h"; publish.write_header((b / "pub").read
 image = b"IMG 20261219.093000\n" + bytes((i * 7 + i // 251) & 255 for i in range(70000 - 20))
 (b / "new.img").write_bytes(image)
 (b / "new.man").write_bytes(publish.signed_manifest(image, "20261219.093000", "faster screen", b / "key"))
-# publish.py refuses an sdkconfig that is older than sdkconfig.defaults, or that
-# doesn't carry out one of its lines (a value, a "not set", an option ESP-IDF dropped)
-import os
+# publish.py refuses an sdkconfig that doesn't carry out one of the lines of
+# sdkconfig.defaults (a value, a "not set", an option ESP-IDF dropped)
 publish.SDKCONFIG, publish.DEFAULTS = b / "sdkconfig", b / "sdkconfig.defaults"
 publish.DEFAULTS.write_text("# a comment\nCONFIG_A=y\nCONFIG_S=\"x=y\"\n# CONFIG_B is not set\n")
 publish.check_sdkconfig()  # no sdkconfig yet: the build makes it
-def refused(sdkconfig, mtime=2000):
-    publish.SDKCONFIG.write_text(sdkconfig); os.utime(publish.DEFAULTS, (1000, 1000)); os.utime(publish.SDKCONFIG, (mtime, mtime))
+def refused(sdkconfig):
+    publish.SDKCONFIG.write_text(sdkconfig)
     try:
         publish.check_sdkconfig()
     except SystemExit as e:
         return str(e)
 good = "CONFIG_A=y\nCONFIG_S=\"x=y\"\n# CONFIG_B is not set\nCONFIG_C=1\n"
 assert refused(good) is None
-assert "older" in refused(good, mtime=500)
 assert "CONFIG_A=y" in refused(good.replace("CONFIG_A=y", "# CONFIG_A is not set"))
 assert "CONFIG_A=y" in refused(good.replace("CONFIG_A=y\n", ""))
 assert "CONFIG_S" in refused(good.replace("x=y", "x"))

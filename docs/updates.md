@@ -50,8 +50,8 @@ tools/publish.py "what is new"
 
 The note is up to 80 plain characters; the Tab5 shows it. The script needs a **clean git tree** (commit your
 changes first; files git doesn't know don't count), so that what the Tab5 runs is what a commit contains.
-It also refuses an `sdkconfig` (the build's settings, which git ignores) that is older than
-`sdkconfig.defaults` or lacks one of its lines: remove `sdkconfig`, and the build makes it anew.
+It also refuses an `sdkconfig` (the build's settings, which git ignores) that lacks a line of
+`sdkconfig.defaults`: remove `sdkconfig`, and the build makes it anew.
 It builds the firmware (the version is the UTC time, such as `20261218.204512`), then asks for the key's passphrase (only
 after the build, so that nothing the build runs can see it), signs, and uploads both files. It ends with
 `Published <version>, <size> KB, from commit <hash> (clean tree). On the Tab5: update` and adds a line
