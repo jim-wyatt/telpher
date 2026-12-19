@@ -303,7 +303,12 @@ skipped with Ctrl+C).
   - Saying yes to a refused network time in `date`, and `tz`, need no
     passphrase. A wrong time can lock the Tab5 out of the hub.
   - `passphrase forget` deletes the keys without the passphrase. That is what
-    forgetting it means, but it also lets a stranger destroy them.
+    forgetting it means, but it also lets a stranger destroy them. Afterwards
+    there is no passphrase, so nothing asks for one. So that this can't be used
+    to send a saved name quietly to another server, `forget` also deletes the
+    saved hosts, their known and pinned keys, and `auto`: what is left plainly
+    starts over, and the owner notices. Other settings stay (`usb keys`,
+    `lock after`, Wi-Fi networks, the update host).
   - Logging in to a server with a password works, as it should.
 
 **(c) Unlocked.**
@@ -490,7 +495,8 @@ What this document found missing, in one place. None of them is a secret.
    tunnel stays up, and the terminal's history stays in RAM.
 5. **Not behind the passphrase**: Wi-Fi networks, accepting a new server's key
    on first use, taking a refused network time in `date`, the time zone,
-   `passphrase forget` (5.4 b).
+   `passphrase forget`, which deletes the keys and the saved hosts with their
+   known and pinned keys (5.4 b).
 6. **The clock** can be moved by up to a day (30 days after it lost its time) by
    someone who sees the NTP requests (5.2).
 7. **The ESP32-C6's firmware** is never updated (5.6).

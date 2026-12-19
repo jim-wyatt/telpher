@@ -85,6 +85,18 @@ void setting_purge(const char *ns)
     if (err != ESP_OK) ESP_LOGE(TAG, "Purging %s: %s", ns, esp_err_to_name(err));
 }
 
+bool setting_clear(const char *ns)
+{
+    nvs_handle_t h;
+    if (nvs_open(ns, NVS_READWRITE_PURGE, &h) != ESP_OK) return false;
+    esp_err_t err = nvs_erase_all(h);
+    if (err == ESP_OK) err = nvs_purge_all(h); // erased is not yet overwritten
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    if (err != ESP_OK) ESP_LOGE(TAG, "Clearing %s: %s", ns, esp_err_to_name(err));
+    return err == ESP_OK;
+}
+
 // Numbers are stored as text, like every other setting.
 int setting_get_int(const char *key, int fallback)
 {

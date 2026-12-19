@@ -111,7 +111,7 @@ for an Ed25519 host key, and open an issue with the server's SSH version.
 | `Nothing has changed.` after Ctrl+C at `Passphrase:` | `host add`, `host rm`, `forget-host`, `auto`, `update from` and `update back` need the passphrase first (with one set). |
 | `It needs 8 characters at least.` | Choose a longer one. |
 | `That is short. ...` | A passphrase of less than 12 characters is accepted, but can be guessed on a fast computer. `passphrase set` again with a longer one. |
-| You forgot it | `passphrase forget` deletes the passphrase **and** the Tab5's SSH and WireGuard keys. New ones are made on demand (`key`, `vpn`); tell your servers and the hub. |
+| You forgot it | `passphrase forget` deletes the passphrase **and** the Tab5's SSH and WireGuard keys, the saved hosts with their known and pinned keys, and `auto`. New keys are made on demand (`key`, `vpn`); tell your servers and the hub, and add the hosts again. |
 
 ## Updates
 
