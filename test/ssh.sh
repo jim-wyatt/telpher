@@ -93,6 +93,10 @@ for c in open(sys.argv[1], "rb").read(): s = (s * 31 + c) & 0xffffffff
 print(f"{s:08x}")' "$b/blob")
 o=$(fetch 9999999 "cat $b/blob");                 check "fetch: 3 MB of data arrive unchanged" "fetch 1, 3000000 bytes, sum $sum" "$o"
 o=$(fetch 9999999 "cat $b/nothing");              check "fetch: a command that fails" "fetch 0, 0 bytes" "$o"; check "  says that the command failed" "result 3" "$o"
+# The trial of a new version (update.c) sees a hang only when no step got somewhere for a while:
+# name, connection, key exchange, each login step, the channel, the command, the end.
+steps=$(sed -n 's/^\[progress \([0-9]*\)\]$/\1/p' <<<"$o")
+if [ "${steps:-0}" -ge 9 ]; then echo "ok   fetch: $steps steps counted as progress"; else echo "FAIL fetch: only '${steps}' steps counted as progress"; exit 1; fi
 o=$(fetch 9999999 "cat $b/blob; exit 3");         check "fetch: fails after sending everything" "fetch 0, 3000000" "$o"
 o=$(fetch 100000 "cat $b/blob");                  check "fetch: stops when told to" "fetch 0, 1" "$o"
 t0=$SECONDS; o=$(KEYS='~^c' fetch 9999999 "sleep 20; cat $b/blob")
