@@ -15,11 +15,17 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   for a minute, once. It comes again only after the battery was charged above 10%.
 - Four libFuzzer targets (`test/fuzz.sh`): the vault, the tunnel's settings, and known and pinned server keys,
   as read back from flash, which whoever holds the Tab5 can change; and the clock chip's time.
+- `info` shows the power as a USB power meter does: `7.42 V, 0.52 A in, 3.9 W, 80 %, charging` (`in` while the
+  battery charges, `out` while it gives; `full, on USB` when the charger is done).
 - `info` shows how much of the settings memory is in use (`settings  412 of 630 entries used`), and says
   when it is nearly full: then nothing new can be saved ([what to do](docs/troubleshooting.md#settings-memory-full)).
 
 ### Changed
 
+- The battery percent follows the cells' resting voltage, corrected for the current (a guessed 0.15 ohm inside the
+  pack), instead of a straight line from 6.0 to 8.4 V. On a charger it no longer reads high and stalls: once the
+  charge current has tapered under 50 mA near the top, it says 100%. The `+` comes on at 30 mA into the battery and
+  goes off under 10 mA, so a trickle no longer makes it flicker.
 - The lock screen dims the backlight to a tenth of your brightness (5% at the least). A key lights it for
   10 seconds; unlocking brings your brightness back. Your brightness setting is not changed by this.
 - `host known` lists every server key the Tab5 has saved, known and pinned: the server's address and
