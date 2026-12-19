@@ -8,6 +8,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include "vault.h"
+
 // not set up / our key needs the passphrase / no handshake / connected / broken
 typedef enum { VPN_NONE, VPN_LOCKED, VPN_WAITING, VPN_UP, VPN_FAILED } vpn_state_t;
 
@@ -21,4 +23,10 @@ bool vpn_public_key(char *out, size_t cap); // makes this board's key the first 
 // and the network behind it ("192.0.2.0/24"), which must hold our address.
 // False: something is not valid, nothing was changed; or saving failed.
 bool vpn_set(const char *address, const char *peer_key, const char *endpoint, const char *network);
+// Saves the preshared key (32 bytes in base64, as `wg genpsk` prints it) and
+// restarts the tunnel; NULL removes it. False: not such a key, nothing was
+// changed; or the keys are locked, or saving failed.
+bool vpn_set_psk(const char *psk);
+// Is there one? SECRET_BAD: damaged, and the tunnel waits for a new one.
+secret_t vpn_psk(void);
 void vpn_restart(void);                     // use changed settings

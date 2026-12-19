@@ -14,9 +14,10 @@
  *
  * What matters most: vpn_set() refuses anything not valid and then saves
  * nothing, and what it accepts can be used; our private key is made once, never
- * replaced while it can't be read, and never shown or logged; the tunnel is
- * only started with everything in place, and always taken down before it is
- * started again.
+ * replaced while it can't be read, and never shown or logged; the preshared
+ * key, if there is one, reaches the library, and a damaged one stops the
+ * tunnel instead of being left out; the tunnel is only started with
+ * everything in place, and always taken down before it is started again.
  *
  * Each test runs in a process of its own (fork): vpn.c keeps its state in
  * static variables.
@@ -46,6 +47,8 @@
 #define NOW 1797000000 // December 2026: the clock is set
 // The hub's public key: bytes 0 to 31, in base64 as `wg pubkey` prints a key.
 #define PEER "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+// A preshared key: bytes 32 to 63, as `wg genpsk` would print them.
+#define PSK "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8="
 
 /* ---- Checks ------------------------------------------------------------------ */
 static const char *s_test;
@@ -113,28 +116,35 @@ static const char *setting(const char *key) // in "vpn"; NULL: not set
     return s ? s->value : NULL;
 }
 
-/* ---- The vault: our private key ------------------------------------------------ */
-static char s_priv[128];             // as stored, base64; "": none
+/* ---- The vault: our private key and the preshared key ---------------------------- */
+static char s_priv[128], s_psk[128]; // as stored, base64; "": none
 static secret_t s_vault = SECRET_OK; // LOCKED or BAD: what secret_get() says instead
 static int s_secret_sets;
 static bool s_secret_set_fails; // the flash is full
 
+static char *secret(const char *ns, const char *key) // vpn.c has these two only
+{
+    CHECK(!strcmp(ns, "vpn") && (!strcmp(key, "priv") || !strcmp(key, "psk")));
+    return !strcmp(key, "psk") ? s_psk : s_priv;
+}
 secret_t secret_get(const char *ns, const char *key, char *out, size_t cap)
 {
-    CHECK(!strcmp(ns, "vpn") && !strcmp(key, "priv"));
+    const char *stored = secret(ns, key);
     out[0] = '\0';
     if (s_vault != SECRET_OK) return s_vault;
-    if (!s_priv[0]) return SECRET_NONE;
-    if (strlen(s_priv) >= cap) return SECRET_BAD;
-    strcpy(out, s_priv);
+    if (!stored[0]) return SECRET_NONE;
+    if (strlen(stored) >= cap) return SECRET_BAD;
+    strcpy(out, stored);
     return SECRET_OK;
 }
+// NULL erases, as vault.c does; the private key is never erased by vpn.c.
 bool secret_set(const char *ns, const char *key, const char *value)
 {
-    CHECK(!strcmp(ns, "vpn") && !strcmp(key, "priv"));
+    char *stored = secret(ns, key);
+    CHECK(value || stored == s_psk);
     s_secret_sets++;
-    if (s_vault != SECRET_OK || !value || s_secret_set_fails) return false;
-    snprintf(s_priv, sizeof(s_priv), "%s", value);
+    if (s_vault != SECRET_OK || s_secret_set_fails) return false;
+    snprintf(stored, 128, "%s", value ? value : "");
     return true;
 }
 void esp_fill_random(void *buf, size_t len)
@@ -196,7 +206,7 @@ esp_err_t esp_netif_tcpip_exec(esp_netif_callback_fn fn, void *ctx)
 }
 
 static struct {
-    char priv[64], peer[64], addr[32], mask[32], host[80];
+    char priv[64], psk[64], peer[64], addr[32], mask[32], host[80];
     uint16_t port, keepalive;
 } s_given; // what the last init was given
 static esp_err_t s_init_err, s_allowed_err, s_peer_up = ESP_FAIL;
@@ -219,6 +229,7 @@ esp_err_t esp_wireguard_init(wireguard_config_t *config, wireguard_ctx_t *ctx)
     if (s_init_err) return s_init_err;
     copy(s_given.priv, sizeof(s_given.priv), config->private_key);
     copy(s_given.peer, sizeof(s_given.peer), config->public_key);
+    copy(s_given.psk, sizeof(s_given.psk), config->preshared_key);
     copy(s_given.addr, sizeof(s_given.addr), config->address);
     copy(s_given.mask, sizeof(s_given.mask), config->netmask);
     copy(s_given.host, sizeof(s_given.host), config->endpoint);
@@ -705,6 +716,110 @@ static void t_covers(void)
     CHECK(!vpn_covers("192.0.2.9"));
 }
 
+/* ---- The preshared key ------------------------------------------------------------ */
+static void psk_refused(const char *psk, int line)
+{
+    s_setting_writes = s_secret_sets = 0;
+    if (vpn_set_psk(psk) || s_secret_sets != 0 || s_setting_writes != 0 || s_psk[0]) {
+        printf("     %s, line %d: vpn_set_psk(\"%s\") was taken\n", s_test, line, psk);
+        s_failed++;
+    }
+}
+#define PSK_REFUSED(k) psk_refused(k, __LINE__)
+
+// Only a key of 32 bytes in WireGuard's base64 is taken.
+static void t_psk_refuses(void)
+{
+    const char *bad[] = {
+        "",
+        "off",
+        "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",   // 43: the = is missing
+        "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8==", // 45
+        "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj9=",  // bits left over
+        "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=\n",
+        "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9P-8=", // URL-safe base64
+        "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9 j8=", // a space
+        "not base64 at all, 44 characters of it!!!!!!",
+        "\x1b[2JIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=", // would clear the screen
+        "AAAA",                                            // base64, 3 bytes
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); i++)
+        PSK_REFUSED(bad[i]);
+    unsigned char raw[33] = {1}; // 31 and 33 bytes in good base64
+    char b64[64];
+    sodium_bin2base64(b64, sizeof(b64), raw, 31, sodium_base64_VARIANT_ORIGINAL);
+    PSK_REFUSED(b64);
+    sodium_bin2base64(b64, sizeof(b64), raw, 33, sodium_base64_VARIANT_ORIGINAL);
+    PSK_REFUSED(b64);
+}
+
+static char s_psk_given_at[10][64]; // what the library was given, by round
+static void psk_on_and_off(int round)
+{
+    if (round < 10)
+        snprintf(s_psk_given_at[round], sizeof(s_psk_given_at[round]), "%s", s_given.psk);
+    if (round == 3) {
+        CHECK(vpn_psk() == SECRET_NONE);
+        CHECK(vpn_set_psk(PSK) && !strcmp(s_psk, PSK) && s_setting_writes == 0 && !setting("psk"));
+        CHECK(vpn_psk() == SECRET_OK);
+    }
+    if (round == 6) CHECK(vpn_set_psk(NULL) && !s_psk[0] && vpn_psk() == SECRET_NONE);
+}
+// Saved as a secret (never as a plain setting), and the tunnel starts again
+// with it; off, and again without it.
+static void t_psk_set_and_off(void)
+{
+    configured();
+    s_peer_up = ESP_OK;
+    s_meanwhile = psk_on_and_off;
+    vpn_start();
+    run_task(9);
+    CHECK(!strcmp(s_psk_given_at[2], "(null)")); // none: as it always was
+    CHECK(!strcmp(s_psk_given_at[5], PSK) && s_inits_at[5] == 2 && s_disconnects_at[5] == 1);
+    CHECK(!strcmp(s_psk_given_at[8], "(null)") && s_inits_at[8] == 3 && s_disconnects_at[8] == 2);
+    CHECK(s_state_at[8] == VPN_UP && s_tunnels == 1 && !strstr(s_log, PSK));
+}
+
+// Locked, or the flash full: false, and nothing changes.
+static void t_psk_not_saved(void)
+{
+    s_vault = SECRET_LOCKED;
+    CHECK(!vpn_set_psk(PSK) && !s_psk[0] && vpn_psk() == SECRET_LOCKED);
+    s_vault = SECRET_OK;
+    s_secret_set_fails = true;
+    CHECK(!vpn_set_psk(PSK) && !s_psk[0]);
+}
+
+// One that can't be read, or isn't a key: the tunnel doesn't start without it.
+static void t_psk_damaged(void)
+{
+    configured();
+    vpn_start();
+    strcpy(s_psk, "AAAA");
+    CHECK(vpn_psk() == SECRET_BAD);
+    run_task(2);
+    CHECK(vpn_state() == VPN_NONE && s_inits == 0);
+    memset(s_psk, 'A', 100); // too long to be read
+    s_psk[100] = '\0';
+    CHECK(vpn_psk() == SECRET_BAD);
+    run_task(2);
+    CHECK(vpn_state() == VPN_NONE && s_inits == 0);
+    CHECK(vpn_set_psk(PSK)); // a new one, and it starts
+    run_task(2);
+    CHECK(s_inits == 1 && !strcmp(s_given.psk, PSK));
+}
+
+// Behind the passphrase like our private key: locked, the tunnel waits.
+static void t_psk_locked(void)
+{
+    configured();
+    strcpy(s_psk, PSK);
+    s_vault = SECRET_LOCKED;
+    vpn_start();
+    run_task(2);
+    CHECK(vpn_state() == VPN_LOCKED && s_inits == 0);
+}
+
 /* ---- Running them ------------------------------------------------------------- */
 static int run(const char *name, void (*test)(void))
 {
@@ -717,6 +832,7 @@ static int run(const char *name, void (*test)(void))
         test();
         CHECK(!s_in_tcpip);
         if (s_priv[0]) CHECK(!strstr(s_log, s_priv)); // our private key is never logged
+        CHECK(!strstr(s_log, PSK));                   // nor the preshared key
         exit(s_failed != 0);
     }
     int status;
@@ -755,6 +871,11 @@ int main(void)
     RUN(t_hub_silent);
     RUN(t_wait_up);
     RUN(t_covers);
+    RUN(t_psk_refuses);
+    RUN(t_psk_set_and_off);
+    RUN(t_psk_not_saved);
+    RUN(t_psk_damaged);
+    RUN(t_psk_locked);
     printf(failed ? "%d test(s) of vpn.c failed\n" : "vpn.c: all tests passed\n", failed);
     return failed != 0;
 }

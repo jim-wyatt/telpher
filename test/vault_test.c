@@ -88,11 +88,23 @@ static bool patient_unlock(const char *p) { s_now += 100; return vault_unlock(p)
 
 #define PEM  "-----BEGIN OPENSSH PRIVATE KEY-----\nc2VjcmV0LXNzaA==\n-----END OPENSSH PRIVATE KEY-----\n"
 #define WG   "d2lyZWd1YXJkLXNlY3JldC0wMTIzNDU2Nzg5MDEyMzQ="
+#define PSK  "cHJlc2hhcmVkLWtleS0wMTIzNDU2Nzg5MDEyMzQ1Njc="
 #define PASS "five random words are good"
 static char s_out[SECRET_MAX + 1];
 static bool is(const char *ns, const char *key, const char *want) { return secret_get(ns, key, s_out, sizeof(s_out)) == SECRET_OK && !strcmp(s_out, want); }
-static bool both(void) { return is("ssh", "key", PEM) && is("vpn", "priv", WG); }
-static void fresh(void) { memset(s_flash, 0, sizeof(s_flash)); restart(); secret_set("ssh", "key", PEM); secret_set("vpn", "priv", WG); }
+// Both keys, and the WireGuard preshared key: every secret there is
+static bool both(void)
+{
+    return is("ssh", "key", PEM) && is("vpn", "priv", WG) && is("vpn", "psk", PSK);
+}
+static void fresh(void)
+{
+    memset(s_flash, 0, sizeof(s_flash));
+    restart();
+    secret_set("ssh", "key", PEM);
+    secret_set("vpn", "priv", WG);
+    secret_set("vpn", "psk", PSK);
+}
 // A stored lock made of these bytes, in flash slot `i`
 static void store_lock(int i, const uint8_t *bytes, size_t n)
 {
@@ -126,7 +138,10 @@ static bool power_cuts(bool (*step)(void), bool starts_protected)
         restart();
         if (vault_state() == VAULT_LOCKED && !vault_unlock(PASS) && !vault_unlock("another passphrase")) return false;
         if (!both()) { printf("     lost after %d writes\n", n); return false; }
-        if (vault_state() == VAULT_OPEN && (flash_has(PEM) || flash_has(WG))) { printf("     readable after %d writes\n", n); return false; }
+        if (vault_state() == VAULT_OPEN && (flash_has(PEM) || flash_has(WG) || flash_has(PSK))) {
+            printf("     readable after %d writes\n", n);
+            return false;
+        }
         if (done) return n > 0;
     }
     return false;
@@ -154,7 +169,8 @@ int main(int argc, char **argv)
           secret_get("ssh", "nothing", s_out, sizeof(s_out)) == SECRET_NONE);
     check("too short: refused, nothing changes", !vault_protect("1234567") && vault_state() == VAULT_OFF && both());
     check("set it", vault_protect(PASS) && vault_state() == VAULT_OPEN && both());
-    check("no readable key is left", !flash_has(PEM) && !flash_has(WG) && !flash_has("OPENSSH"));
+    check("no readable key is left",
+          !flash_has(PEM) && !flash_has(WG) && !flash_has(PSK) && !flash_has("OPENSSH"));
     restart();
     check("after a restart: locked", vault_state() == VAULT_LOCKED && secret_get("ssh", "key", s_out, sizeof(s_out)) == SECRET_LOCKED && !s_out[0]);
     check("locked: no new key in its place", !secret_set("ssh", "key", "x") && !secret_set("vpn", "priv", "x") && !secret_set("ssh", "key", NULL));
@@ -178,7 +194,8 @@ int main(int argc, char **argv)
     check("change it", vault_protect("another passphrase") && both());
     restart();
     check("only the new one opens", !vault_unlock(PASS) && vault_unlock("another passphrase") && both());
-    check("off: readable again", vault_off() && vault_state() == VAULT_OFF && both() && flash_has(WG) && slot("vault", "lock") < 0);
+    check("off: readable again", vault_off() && vault_state() == VAULT_OFF && both() &&
+                                     flash_has(WG) && flash_has(PSK) && slot("vault", "lock") < 0);
 
     fresh();
     vault_protect(PASS);

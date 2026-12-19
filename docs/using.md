@@ -224,13 +224,40 @@ Only that network goes through the tunnel (and it has to contain the Tab5's own 
 green. `ping` shows `answer from ... in N ms` when it works. The tunnel starts when Wi-Fi is up and waits until the clock is set,
 because WireGuard handshakes carry the time.
 
+### A preshared key (optional)
+
+A preshared key is a second, shared secret that WireGuard mixes into each handshake. With one, traffic recorded
+today stays unreadable even if the public keys' cryptography (Curve25519) is broken one day, for example by a quantum
+computer. SSH has this margin already (ML-KEM). Both sides need the same key, or none at all.
+
+1. On the hub, make one: `wg genpsk` prints 44 characters ending in `=`.
+2. Put it in the hub's config, in the Tab5's `[Peer]` section, next to its `PublicKey`:
+
+   ```text
+   [Peer]
+   PublicKey = <the Tab5's public key>
+   PresharedKey = <what wg genpsk printed>
+   AllowedIPs = 192.0.2.20/32
+   ```
+
+   and reload it (with `wg syncconf`, or by restarting the interface).
+3. Give the Tab5 the same key:
+
+```text
+tab5 > vpn psk <what wg genpsk printed>
+```
+
+`vpn` then says `With a preshared key.`; the key itself is never shown. It is kept like the Tab5's private key: behind
+the passphrase, if there is one, and `vpn psk` asks for it. `vpn psk off` removes it (remove `PresharedKey` on the
+hub too). If the two keys differ, the tunnel doesn't come up: `vpn` says `no answer`, as with a wrong public key.
+
 ## 5. The passphrase
 
 ```text
 tab5 > passphrase set
 ```
 
-encrypts this Tab5's SSH and WireGuard private keys. From then on it asks for the passphrase at every
+encrypts this Tab5's SSH and WireGuard private keys (and the WireGuard preshared key, if there is one). From then on it asks for the passphrase at every
 start, before `auto` connects. Ctrl+C skips it: the console works, and the question comes back when a key is needed.
 Passwords for `ssh` are never stored. Other commands: `passphrase` (unlock, or see if there is one),
 `passphrase off` (store the keys without one again; asks for the passphrase), `passphrase forget`.
