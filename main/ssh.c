@@ -420,9 +420,12 @@ static ssh_session log_in_to(const ssh_target_t *t, ssh_result_t *why)
         ssh_options_set(s, SSH_OPTIONS_TIMEOUT, &answer_s);
         return s;
     }
+    // libssh closes the socket itself when it fails to write: close it only if it is still open,
+    // or we might close a socket that another task has opened since under the same number.
+    const socket_t still = ssh_get_fd(s);
     ssh_disconnect(s);
     ssh_free(s);
-    close(fd);
+    if (still >= 0) close(still);
     return NULL;
 }
 
