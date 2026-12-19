@@ -203,6 +203,9 @@ router sends your SSH connection elsewhere.
   as well as it is kept, on the hub and in the vault on the Tab5. Network time
   (NTP), name lookups (DNS), ping, and which servers you connect to, when and
   how much, can be seen. Open Wi-Fi networks are allowed
+  The ciphers and MACs are a fixed list (`CIPHERS`, `MACS`: ChaCha20-Poly1305,
+  AES-GCM, AES-CTR, HMAC with SHA-2), so a newer libssh can't bring back CBC or
+  SHA-1; a server that offers none of them is refused (`test/ssh.sh`).
   (`join()` in `net.c`); anyone who knows a WPA2 password can pretend to be
   that access point. That gives them A2's position, nothing more.
 

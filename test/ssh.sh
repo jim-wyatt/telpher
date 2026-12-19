@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Test main/ssh.c on the PC: key, password and keyboard-interactive login (also with hostile
-# prompts, from test/ssh_server.c), host key checks, resizing, commands, a refused signature,
+# prompts, from test/ssh_server.c), host key checks, ciphers and MACs, resizing, commands, a refused signature,
 # a flood of channels nobody asked for, the end of a long output.
 # Needs libsodium (after a build), sshd and libssh's headers. Without installing them system-wide:
 #   apt-get download openssh-server libssh-dev; for d in *.deb; do dpkg -x $d DIR; done
@@ -29,7 +29,7 @@ wait %1 %2
 mkdir -m700 "$b/set"; export SETTINGS="$b/set"
 ssh-keygen -q -t ed25519 -N "" -f "$b/host1"; ssh-keygen -q -t ed25519 -N "" -f "$b/host2"
 "$b/t" key | grep -ao 'ssh-ed25519 .* tab5' > "$b/auth"; chmod 600 "$b/auth"
-server() { # host key file
+server() { # host key file [more sshd_config lines]
     kill "$(cat "$b/pid" 2>/dev/null)" 2>/dev/null || true
     cat > "$b/conf" <<C
 Port ${PORT:-2299}
@@ -43,6 +43,7 @@ UsePAM no
 StrictModes no
 SshdSessionPath $root/usr/lib/openssh/sshd-session
 SshdAuthPath $root/usr/lib/openssh/sshd-auth
+${2:-}
 C
     "$root/usr/sbin/sshd" -f "$b/conf" -E "$b/log"; sleep 0.5
 }
@@ -151,6 +152,22 @@ printf '%s' "$saved" > "${kh[0]}"; pt=$("$b/t" forget 127.0.0.1 "${PORT:-2299}")
 same "  and removes its own" "$(ls "${kh[0]}" 2>/dev/null)" ""; check "  ... and says so" "\[removal 0\]" "$pt"
 pt=$("$b/t" forget 127.0.0.1 "${PORT:-2299}");    check "  then there is none" "\[removal 1\]" "$pt"
 printf '%s' "$saved" > "${kh[0]}"
+# Ciphers and MACs: each one we offer works, and a server that has none of them is refused
+# (CBC, SHA-1; aes192-ctr, which libssh would offer by default).
+for c in chacha20-poly1305@openssh.com aes256-gcm@openssh.com aes128-gcm@openssh.com aes256-ctr aes128-ctr; do
+    server "$b/host1" "Ciphers $c"; o=$(run "" "" "echo cipher-ok"); check "cipher $c: connects" "|cipher-ok" "$o"
+done
+for m in hmac-sha2-256-etm@openssh.com hmac-sha2-512-etm@openssh.com hmac-sha2-256 hmac-sha2-512; do
+    server "$b/host1" $'Ciphers aes128-ctr\nMACs '"$m"; o=$(run "" "" "echo mac-ok"); check "MAC $m: connects" "|mac-ok" "$o"
+done
+for c in aes192-ctr aes128-cbc aes256-cbc 3des-cbc; do
+    server "$b/host1" "Ciphers $c"; o=$(run "" "" "echo cipher-ok")
+    check "server with only $c: refused" "no match for method encryption" "$o"; never "|cipher-ok" "$o"
+done
+for m in hmac-sha1 hmac-sha1-etm@openssh.com umac-128-etm@openssh.com hmac-md5; do
+    server "$b/host1" $'Ciphers aes128-ctr\nMACs '"$m"; o=$(run "" "" "echo mac-ok")
+    check "server with only $m: refused" "no match for method mac" "$o"; never "|mac-ok" "$o"
+done
 kill "$(cat "$b/pid")"; sleep 0.3
 o=$(run "" "" "echo hi");                         check "no server: says so, worth retrying" "result 4" "$o"
 python3 -c 'import socket, sys

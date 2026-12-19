@@ -94,6 +94,12 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 - An SSH session no longer ends as "Connection lost." when a key is typed, or the terminal answers a
   question in the text, just as a long output ends: the rest of the output is shown and the session ends normally.
 
+### Security
+
+- The SSH client offers a fixed list of ciphers (ChaCha20-Poly1305, AES-GCM, AES-CTR) and MACs (HMAC with
+  SHA-2) instead of libssh's defaults, so a newer libssh can't widen it; aes192-ctr is no longer offered.
+  If libssh refuses one of the lists, the login stops instead of going on with its defaults.
+
 ## [0.2.0] - 2026-12-19
 
 ### Added
