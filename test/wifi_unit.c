@@ -11,7 +11,7 @@
  *
  * What matters most: a password is asked with nothing shown while typing, is
  * never printed, and is wiped from wifi_ui.c's buffer as soon as it is no
- * longer needed; names from strangers' routers (which
+ * longer needed, also when you cancel; names from strangers' routers (which
  * net.c lets through only without control codes) are shown as text, whatever
  * else is in them, and can't change the rest of the screen.
  */
@@ -41,7 +41,7 @@ static void check(const char *what, bool ok, int line)
 
 /* ---- The password's buffer ---------------------------------------------------- */
 // con_ask() remembers where it put a password. From the moment wifi_ui.c no
-// longer needs it (net_join() has had it), the next thing it
+// longer needs it (net_join() has had it, or you cancelled), the next thing it
 // prints must find the buffer wiped: its stack frame is still there then.
 static char *s_pass_buf;
 static size_t s_pass_cap;
@@ -136,6 +136,7 @@ bool con_ask(const char *prompt, char *out, size_t cap, bool mask)
     if (mask) {
         s_pass_buf = out;
         s_pass_cap = cap;
+        s_expect_wiped = !a->ok; // cancelled: no longer needed
     }
     return a->ok;
 }
@@ -416,7 +417,8 @@ static void t_wrong_password(void)
     CHECK(s_wipe_checks == 1 && !printed("guess"));
 }
 
-// Ctrl+C in the middle of typing it, or an empty one: nothing joined.
+// Ctrl+C in the middle of typing it, or an empty one: nothing joined, and what
+// was typed so far is wiped all the same.
 static void t_password_cancelled(void)
 {
     neighbourhood();
@@ -425,7 +427,7 @@ static void t_password_cancelled(void)
     KEYS(K(KEY_DOWN), K(KEY_DOWN), K(KEY_ENTER), WAIT, K(KEY_ENTER), WAIT, K(KEY_ESC));
     open_screen();
     CHECK(s_njoins == 0 && strstr(s_last, "Cancelled."));
-    CHECK(!printed("their"));
+    CHECK(s_wipe_checks == 1 && !printed("their"));
 }
 
 // F forgets a remembered network; on one that isn't, it does nothing.

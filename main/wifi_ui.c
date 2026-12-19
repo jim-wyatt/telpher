@@ -88,7 +88,11 @@ static void connect_to(const char *ssid, bool open, bool saved, bool hidden)
     if (!ok && !open) {
         con_printf("\x1b[%d;1H\x1b[J", rows - 1);
         snprintf(prompt, sizeof(prompt), "  %sPassword for %s%s: ", saved ? "That didn't work. " : "", ssid, hidden ? " (empty: none)" : "");
-        if (!con_ask(prompt, pass, sizeof(pass), true) || (!pass[0] && !hidden)) { draw("Cancelled."); return; }
+        if (!con_ask(prompt, pass, sizeof(pass), true) || (!pass[0] && !hidden)) {
+            memset(pass, 0, sizeof(pass)); // Ctrl+C leaves what was typed so far in it
+            draw("Cancelled.");
+            return;
+        }
     }
     if (!ok) {
         snprintf(msg, sizeof(msg), "Connecting to %s...", ssid);
