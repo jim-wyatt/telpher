@@ -1,7 +1,8 @@
 # Checks before a commit (and, for the slow tests, before a push).
 # Run: uvx pre-commit run --all-files     Install: uvx pre-commit install
 # Hook revisions are pinned by commit; the version is in the comment.
-# clang-format is not here: it runs on changed lines only, elsewhere.
+# clang-format is not here: it runs on changed lines only, in CI (ci.yml, job
+# "format", clang-format 18). Locally: git clang-format-18 <base> with the same major version.
 minimum_pre_commit_version: "3.2.0"
 default_install_hook_types: [pre-commit, commit-msg, pre-push]
 default_stages: [pre-commit]

@@ -16,3 +16,11 @@ copyright:
 # library. Its upstream, smartalock's wireguard-lwip, has CVEs by name.
 cve-keywords:
   - wireguard-lwip
+# Two CVEs of wireguard-lwip, both Deferred in NVD (so not reported today).
+cve-exclude-list:
+  - cve: CVE-2026-133201
+    reason: Out-of-bounds write in mul() of src/crypto/refc/x25519.c. This fork has no x25519.c; X25519 comes from libsodium (crypto_scalarmult_curve25519).
+    justification: vulnerable_code_not_present
+  - cve: CVE-2026-133413
+    reason: wireguard_generate_unique_index() is present, but NVD's description needs local access, and nothing but this firmware runs on the Tab5; it draws random 32-bit indexes for one peer.
+    justification: vulnerable_code_cannot_be_controlled_by_adversary

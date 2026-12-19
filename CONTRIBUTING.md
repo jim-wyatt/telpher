@@ -67,7 +67,9 @@ uvx pre-commit run --all-files  # everything, without committing
   contain one. Without the list, the hook does nothing.
 
 CI runs the same kinds of checks, so a pull request that skipped the hooks is
-caught there, only later.
+caught there, only later. clang-format is the exception: CI's `format` job runs
+it (version 18, from Ubuntu's apt) on the lines your pull request changes;
+`git clang-format-18 <base>` does the same on your computer.
 
 ## Style
 
@@ -147,6 +149,11 @@ In plain words: you wrote it or have the right to pass it on, and you accept tha
 it comes under this project's [MIT licence](LICENSE). There is no other
 agreement to sign. Forgot it? `git commit --amend -s` for the last commit, or
 `git rebase --signoff main` for several.
+
+The `dco` job of CI checks every commit of a pull request for a line that matches
+its author's name and address (Dependabot's commits are exempt). Like the `format`
+job, it is not a required check: only `ok` is. The maintainer still won't merge
+a pull request without sign-offs.
 
 ## Pull requests
 

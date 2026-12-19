@@ -16,6 +16,15 @@ precedence = "override"
 SPDX-FileCopyrightText = "2008 Paul Evans <leonerd@leonerd.org.uk>"
 SPDX-License-Identifier = "MIT"
 
+# CODE_OF_CONDUCT.md: the Contributor Covenant 2.1 (first written by Coraline
+# Ada Ehmke, now kept by the Organization for Ethical Source). CC BY 4.0 is the
+# licence it is usually shared under; its site names none for the text itself.
+[[annotations]]
+path = "CODE_OF_CONDUCT.md"
+precedence = "override"
+SPDX-FileCopyrightText = "Coraline Ada Ehmke and the Organization for Ethical Source"
+SPDX-License-Identifier = "CC-BY-4.0"
+
 # Terminal fonts: glyphs drawn from DejaVu Sans Mono and DejaVu Sans.
 # Licence text: main/fonts/LICENSE-DejaVu.txt
 [[annotations]]

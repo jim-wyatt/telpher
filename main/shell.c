@@ -138,6 +138,15 @@ static void when(int64_t t, char *out, size_t cap)
     strftime(out, cap, "%A %d %B %Y, %H:%M:%S %Z", &tm);
 }
 
+// How far apart two times are, in words ("3 days"), whatever the times are:
+// the network's time may be wildly off, and a plain subtraction could overflow.
+static void gap_text(int64_t net, int64_t then, char *out, size_t cap)
+{
+    int64_t d;
+    if (__builtin_sub_overflow(net, then, &d)) d = net > then ? INT64_MAX : INT64_MIN;
+    clock_span(d, out, cap);
+}
+
 // Why the clock did not take the network's time, once, above the prompt.
 // net.c decides (with clock_rule.c); this only tells. true: it printed something.
 static bool time_news(int *drawn_row)
@@ -150,7 +159,7 @@ static bool time_news(int *drawn_row)
     con_printf("\r\x1b[J");
     *drawn_row = 0;
     if (v == CLOCK_JUMP) {
-        clock_span(net - then, text, sizeof(text));
+        gap_text(net, then, text, sizeof(text));
         con_printf("The network's time is %s %s than this Tab5's clock, so it was not used. "
                    "See: " C_HI "date" C_0 "\n", text, net > then ? "later" : "earlier");
     } else {
@@ -852,7 +861,7 @@ static void cmd_date(int argc, char **argv)
     int64_t net;
     if (!argv || !net_time_refused(&net)) return; // tz shows the time only
     when(net, text, sizeof(text));
-    clock_span(net - now, span, sizeof(span));
+    gap_text(net, now, span, sizeof(span));
     con_printf("The network says %s: %s %s.\n", text, span, net > now ? "later" : "earlier");
     if (con_ask("Set the clock to the network's time? (yes/no) ", a, sizeof(a), false) &&
         (a[0] | 32) == 'y' && net_time_take()) {
@@ -943,17 +952,18 @@ static const command_t COMMANDS[] = {
     {"wifi", "", "Wi-Fi settings", cmd_wifi},
     {"vpn", "[set ADDRESS KEY HOST:PORT NET]", "WireGuard tunnel", cmd_vpn},
     {"auto", "[NAME | off]", "connect to a saved host by itself", cmd_auto},
-    {"update", "[from NAME | keep | back]", "new version of this app, over the network", cmd_update},
+    {"update", "[from NAME | keep | back]", "new version of this app, over the network",
+     cmd_update},
     {"ping", "host", "is it reachable?", cmd_ping},
     {"info", "", "about this machine", cmd_info},
-    {"date", "", "", cmd_date},
+    {"date", "", "the time, and the network's if it differs", cmd_date},
     {"tz", "ZONE", "time zone", cmd_tz},
     {"font", "+ | -", "text size", cmd_font},
     {"flip", "", "turn the picture upside down", cmd_flip},
     {"keys", "", "what the special keys do", cmd_keys},
-    {"clear", "", "", cmd_clear},
-    {"restart", "", "", cmd_restart},
-    {"help", "", "", cmd_help},
+    {"clear", "", "empty the screen", cmd_clear},
+    {"restart", "", "start the Tab5 again", cmd_restart},
+    {"help", "", "this list", cmd_help},
     {0},
 };
 

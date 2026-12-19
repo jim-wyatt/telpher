@@ -1,7 +1,7 @@
 # libvterm
 
 Copy of <https://github.com/neovim/libvterm> (commit
-934bc2f), MIT licensed (`LICENSE`). Only the sources needed
+`934bc2fbf21800ac3458a499df8820ca5fb45fd3`), MIT licensed (`LICENSE`). Only the sources needed
 for the library are included; `CMakeLists.txt` makes it an ESP-IDF component.
 
 Five changes:

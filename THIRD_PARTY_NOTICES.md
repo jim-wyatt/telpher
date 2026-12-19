@@ -10,6 +10,7 @@ and ends up in the firmware, but is not part of this repository.
 |---|---|---|
 | libvterm, Neovim's version, with changes: [neovim/libvterm](https://github.com/neovim/libvterm) commit `934bc2fbf21800ac3458a499df8820ca5fb45fd3` | MIT, © 2008 Paul Evans | [components/libvterm](components/libvterm/README.md) |
 | Terminal fonts, drawn from DejaVu Sans Mono and DejaVu Sans | Bitstream Vera and Arev licences, © Bitstream, Inc. and Tavmjong Bah | [main/fonts/LICENSE-DejaVu.txt](main/fonts/LICENSE-DejaVu.txt) |
+| Code of conduct, adapted from the [Contributor Covenant](https://www.contributor-covenant.org) 2.1 | CC BY 4.0, © Organization for Ethical Source | [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) |
 | Board settings in `sdkconfig.defaults`, based on [M5Tab5-UserDemo](https://github.com/m5stack/M5Tab5-UserDemo) | MIT, © 2025 M5Stack Technology CO LTD | `sdkconfig.defaults` |
 
 ## Our own work

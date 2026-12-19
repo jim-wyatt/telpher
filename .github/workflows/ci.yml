@@ -92,6 +92,79 @@ jobs:
       - run: uv run site/build.py
       - run: python3 site/check.py
       - run: python3 site/demo/check_casts.py
+  # Not behind `ok`: the one required check stays `ok` (decisions.md), and the
+  # format check is advisory at first. A red cross here is a request, not a block.
+  format:
+    name: format
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # clang-format 18 is the version of Ubuntu 24.04 (apt: clang-format-18).
+      # Use the same major version on your computer, or the lines it wants to
+      # change may differ from CI's.
+      - name: Install clang-format 18
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-format-18
+      # Only the lines this pull request changed (.clang-format says nobody
+      # reformats a whole file). libvterm is Neovim's, managed_components is downloaded.
+      - name: Changed lines follow .clang-format
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          mapfile -t files < <(git diff --name-only --diff-filter=ACMR "$BASE" -- '*.c' '*.h' \
+            ':!components/libvterm' ':!managed_components')
+          if [ "${#files[@]}" -eq 0 ]; then echo "no C files changed"; exit 0; fi
+          out=$(git clang-format-18 --binary clang-format-18 --diff "$BASE" -- "${files[@]}") || true
+          case "$out" in
+            "no modified files to format" | "clang-format did not modify any files") echo "$out"; exit 0 ;;
+          esac
+          echo "$out"
+          echo "::error::These changed lines are not formatted as .clang-format says. Fix them by hand or with: git clang-format-18 origin/main"
+          exit 1
+  # Every commit of a pull request needs a Signed-off-by line of its author
+  # (CONTRIBUTING.md). Also not behind `ok` (decisions.md: one required check).
+  dco:
+    name: dco
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Every commit is signed off by its author
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          bad=()
+          while read -r sha; do
+            name=$(git show -s --format=%an "$sha")
+            mail=$(git show -s --format=%ae "$sha")
+            # Dependabot can't sign off: exempt its exact login and e-mail address
+            if [ "$PR_AUTHOR" = "dependabot[bot]" ] && [ "$name" = "dependabot[bot]" ] &&
+               [ "$mail" = "49699333+dependabot[bot]@users.noreply.github.com" ]; then
+              continue
+            fi
+            if ! git show -s --format=%B "$sha" | grep -qxF "Signed-off-by: $name <$mail>"; then
+              bad+=("$sha $name <$mail>: $(git show -s --format=%s "$sha")")
+            fi
+          done < <(git rev-list --no-merges "$BASE..$HEAD")
+          if [ "${#bad[@]}" -gt 0 ]; then
+            printf 'No matching Signed-off-by line in:\n'
+            printf '  %s\n' "${bad[@]}"
+            echo "::error::Commits without a sign-off by their author. Fix: git rebase --signoff origin/main, then git push --force-with-lease"
+            exit 1
+          fi
+          echo "all commits are signed off"
   ok:
     name: ok
     if: always()

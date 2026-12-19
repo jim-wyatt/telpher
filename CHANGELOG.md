@@ -35,6 +35,8 @@ There is no release yet.
 - Checks and automation: pre-commit hooks, CI (unit tests, firmware build, PC tests,
   site), CodeQL, OpenSSF Scorecard, a supply-chain workflow, Dependabot, an SBOM,
   licence data in REUSE form, and a security policy.
+- Pull request checks in CI: a sign-off (DCO) check of every commit, and a
+  clang-format check of the changed lines (neither is required to merge).
 - Contribution files: contributing guide, code of conduct, issue and pull request
   templates, third-party notices and release rules.
 - docs/debugging.md: the log, crashes, the screen as text, and a debugger on the Tab5.
@@ -47,6 +49,9 @@ There is no release yet.
   already set up has to change. The firmware file is now `build/telpher.bin`.
 - The SSH client closes its socket after every session, applies a time limit to the
   login, and no longer closes the login socket twice.
+- `help` describes `date`, `clear`, `restart` and `help`; a network time that was
+  refused is described plainly ("3 days later than this Tab5's clock"), also for
+  very large differences.
 - Examples in the documentation use names and documentation addresses only.
 - The ESP-IDF container in CI is pinned by digest, and workflows run with the
   least permissions they need.

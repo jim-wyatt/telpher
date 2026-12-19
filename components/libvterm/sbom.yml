@@ -5,7 +5,7 @@ url: https://github.com/neovim/libvterm
 repository: https://github.com/neovim/libvterm
 supplier: 'Organization: Neovim'
 originator: 'Person: Paul Evans'
-description: Terminal emulator core, Neovim's copy of libvterm (commit 934bc2f) with local changes
+description: Terminal emulator core, Neovim's copy of libvterm (commit 934bc2fbf21800ac3458a499df8820ca5fb45fd3) with local changes
 license: MIT
 copyright:
   - Copyright (c) 2008 Paul Evans

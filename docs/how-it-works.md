@@ -108,7 +108,10 @@ cyan: `CONFIG_LCD_DSI_ISR_CACHE_SAFE`.
 
 - **Identity.** The server's key is saved on the first connection, after you
   said yes. If it ever changes, the client refuses to connect until you type
-  `forget-host`.
+  `forget-host`. `host pin` ties a server to one key you give in advance
+  (settings group `sshpins`): then there is no first-use question, only that
+  key type is offered to the server, any other key is refused, and
+  `forget-host` doesn't change that; `host unpin` does.
 - **Login.** This board's Ed25519 key first (made the first time you type
   `key`), then a password.
 - **Stack.** The key exchange includes a post-quantum part (ML-KEM) that needs
