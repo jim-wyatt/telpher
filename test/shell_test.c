@@ -852,7 +852,8 @@ static void test_line_editor(void)
     s_news_net = INT64_MIN;
     s_news_then = INT64_MAX;
     shell(NOKEY);
-    CHECK("time news: times far apart don't overflow", saw("earlier than this Tab5's clock"));
+    CHECK("time news: times far apart don't overflow",
+          saw("292471208677 years earlier than this Tab5's clock"));
     s_news = CLOCK_TOO_EARLY;
     s_news_net = 1700000000;
     shell("he" NOKEY "lp" ENTER);
