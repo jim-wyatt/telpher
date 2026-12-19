@@ -35,6 +35,10 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 
 ### Fixed
 
+- Docs: using.md, troubleshooting.md, updates.md, how-it-works.md, the README and the web page now say what the
+  Tab5 does (messages at the end of a session, which commands ask for the passphrase, the status bar, `auto`,
+  updates on trial).
+- `keys` now lists Sym + Backspace (Insert).
 - Locking no longer counts as a key press: when the Tab5 locked itself, `auto` stopped
   trying to connect again, and a session's "needs you" mark was cleared before the lock screen could show it.
 - The Tab5 now locks itself after the pause also when the passphrase was skipped at start: a session
