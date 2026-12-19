@@ -8,6 +8,7 @@
 #include <stdlib.h>
 
 #include "esp_chip_info.h"
+#include "esp_err.h"
 #include "esp_heap_caps.h"
 #include "esp_private/esp_clk.h"
 #include "esp_system.h"
@@ -16,6 +17,7 @@
 int64_t stub_now_us;
 void (*stub_on_delay)(TickType_t ticks);
 void (*stub_on_restart)(void);
+void (*stub_on_task_end)(void);
 TaskFunction_t stub_task_fn;
 const char *stub_task_name;
 uint32_t stub_task_stack;
@@ -43,6 +45,12 @@ BaseType_t xTaskCreate(TaskFunction_t fn, const char *name, uint32_t stack, void
     return pdPASS;
 }
 
+void vTaskDelete(TaskHandle_t task)
+{
+    if (task == NULL && stub_on_task_end) stub_on_task_end();
+    if (task == NULL) abort(); // a task that ends itself doesn't come back
+}
+
 void esp_restart(void)
 {
     if (stub_on_restart) stub_on_restart();
@@ -67,4 +75,20 @@ int esp_clk_cpu_freq(void)
 size_t heap_caps_get_free_size(uint32_t caps)
 {
     return caps & MALLOC_CAP_SPIRAM ? 30u << 20 : 400u << 10;
+}
+
+const char *esp_err_to_name(esp_err_t code)
+{
+    switch (code) {
+    case ESP_OK:                      return "ESP_OK";
+    case ESP_FAIL:                    return "ESP_FAIL";
+    case ESP_ERR_NO_MEM:              return "ESP_ERR_NO_MEM";
+    case ESP_ERR_INVALID_ARG:         return "ESP_ERR_INVALID_ARG";
+    case ESP_ERR_INVALID_STATE:       return "ESP_ERR_INVALID_STATE";
+    case ESP_ERR_INVALID_SIZE:        return "ESP_ERR_INVALID_SIZE";
+    case ESP_ERR_NOT_FOUND:           return "ESP_ERR_NOT_FOUND";
+    case ESP_ERR_INVALID_VERSION:     return "ESP_ERR_INVALID_VERSION";
+    case ESP_ERR_OTA_VALIDATE_FAILED: return "ESP_ERR_OTA_VALIDATE_FAILED";
+    default:                          return "UNKNOWN ERROR";
+    }
 }

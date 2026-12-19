@@ -25,6 +25,10 @@ extern void (*stub_on_delay)(TickType_t ticks);
 // esp_restart() calls this, which must not return (longjmp). Without one it aborts.
 extern void (*stub_on_restart)(void);
 
+// vTaskDelete(NULL) calls this: a task that ends itself never returns from it,
+// so this must not either (longjmp). Without one it aborts.
+extern void (*stub_on_task_end)(void);
+
 // The last task that xTaskCreate() was asked for. It is not started: the test
 // runs it itself, if it wants to.
 extern TaskFunction_t stub_task_fn;

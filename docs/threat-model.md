@@ -237,8 +237,10 @@ would make the hub refuse the Tab5's handshakes until its tunnel is reset.
   its own version must be the signed one (`take_image()`, `install()` in
   `update.c`). Only then is it made the one to start. A firmware built without
   an update key installs nothing (`HAVE_KEY`). Tested in `test/update.sh` (other
-  key, one bit changed, cut off, lines added or moved, control characters) and
-  by the libFuzzer target `test/libfuzzer/manifest.c`.
+  key, one bit changed, cut off, lines added or moved, control characters; and
+  `update.c` itself: a download that is short, long, changed, too big, of
+  another version or not newer is never made the one to start) and by the
+  libFuzzer target `test/libfuzzer/manifest.c`.
 
 **Installing an older version with known holes** (T).
 - Stops it: only a strictly newer version is installed (`version_newer()`).

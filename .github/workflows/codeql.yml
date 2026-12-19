@@ -2,8 +2,8 @@ name: CodeQL
 # Static analysis by GitHub. C is read twice: once without a build (build-mode
 # none), which covers every file but has to guess how they fit together, and
 # once from a real build on the PC of the files that also build there (the SSH
-# client, the terminal, the vault, the update manifest, the console with
-# test/stubs standing in for ESP-IDF, libvterm). That one can
+# client, the terminal, the vault, the update manifest, the console and
+# installing updates with test/stubs standing in for ESP-IDF, libvterm). That one can
 # follow data from a server through the code. The ESP-IDF toolchain is not used.
 on:
   push:
@@ -58,7 +58,7 @@ jobs:
                -I"$na/port_include" -I"$na/port_include/sodium"
                -I"$na/libsodium/src/libsodium/include" -I"$na/libsodium/src/libsodium/include/sodium")
           mkdir -p "$RUNNER_TEMP/o"
-          for f in main/{term,render,keymap,clock_rule,statusbar,gesture,usbkeys,manifest,ssh,vault,shell}.c components/rx8130/rx8130_decode.c components/libvterm/src/*.c; do
+          for f in main/{term,render,keymap,clock_rule,statusbar,gesture,usbkeys,manifest,ssh,vault,shell,update}.c components/rx8130/rx8130_decode.c components/libvterm/src/*.c; do
             gcc -funsigned-char -O1 -g -w "${inc[@]}" -c "$f" -o "$RUNNER_TEMP/o/$(basename "$f").o"
           done
       - name: Analyze

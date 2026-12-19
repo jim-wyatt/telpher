@@ -119,7 +119,7 @@ repos:
         entry: test/update.sh
         language: system
         stages: [pre-push]
-        files: ^(main/(manifest|update).*\.[ch]|tools/publish\.py|test/update)
+        files: ^(main/(manifest|update|trial_rule|app|vault|vpn)\.[ch]|tools/publish\.py|test/(update|stubs/))
         pass_filenames: false
       - id: vault-test
         name: vault passphrase (test/vault.sh)

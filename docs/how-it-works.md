@@ -21,7 +21,7 @@ Wi-Fi link to the ESP32-C6.
 | `main/ssh.c` | the SSH client |
 | `main/vpn.c` | the WireGuard tunnel |
 | `main/vault.c` | the SSH and WireGuard private keys, behind a passphrase if there is one |
-| `main/update.c`, `main/manifest.c`, `main/trial_rule.h` | updates: download and trial (a new version is kept only once it has worked); signature check; which failures count against a new version (tested on the PC) |
+| `main/update.c`, `main/manifest.c`, `main/trial_rule.h` | updates: download and trial (a new version is kept only once it has worked); signature check; which failures count against a new version (all tested on the PC; `update.c` with stand-ins for ESP-IDF and a fake flash) |
 | `main/net.c`, `main/wifi_ui.c` | Wi-Fi and network time; the Wi-Fi settings screen |
 | `main/clock_rule.c` | which network time the clock may take |
 | `main/board.c` | battery, clock, settings in flash (NVS: ESP-IDF's key-value store in its own flash area) |
