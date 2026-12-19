@@ -13,3 +13,16 @@ idf_component_register(
 # only have one. Nobody calls libsodium's: give it another name.
 idf_component_get_property(sodium esphome__libsodium COMPONENT_LIB)
 target_compile_definitions(${sodium} PRIVATE crypto_sign_ed25519_open=sodium_crypto_sign_ed25519_open)
+
+# The public update key (main/update_key.h, ignored by git) is looked up here,
+# not with __has_include in update.c: ccache can't see a file appear or
+# vanish, so it served an app without the key after the key was made. A
+# definition changes the compiler command line, which ccache does notice.
+# CONFIGURE_DEPENDS makes the build check the folder each time and run CMake
+# again when the file is added or removed (a plain configure dependency on a
+# file that doesn't exist yet is not noticed). A changed key is an ordinary
+# header change.
+file(GLOB update_key CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/update_key.h)
+if(update_key)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE CYBERDECK_UPDATE_KEY=1)
+endif()

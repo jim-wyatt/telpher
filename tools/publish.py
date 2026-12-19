@@ -52,7 +52,6 @@ def write_header():
         "static const uint8_t UPDATE_KEY[32] = {\n    " + ",\n    ".join(rows) + ",\n};\n"
     )
     HEADER.chmod(0o644)
-    (PROJECT / "main/update.c").touch()  # it looks for the file only when compiled
 
 
 def make_key():

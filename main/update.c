@@ -38,7 +38,8 @@
 // The public half of your signing key, made by `tools/publish.py --key`. It is
 // not in the repository: nobody should install what somebody else has signed
 // just because they didn't choose. Without it this app installs no updates.
-#if __has_include("update_key.h")
+// main/CMakeLists.txt sets CYBERDECK_UPDATE_KEY when the file exists.
+#ifdef CYBERDECK_UPDATE_KEY
 #include "update_key.h"
 static const bool HAVE_KEY = true;
 #else
