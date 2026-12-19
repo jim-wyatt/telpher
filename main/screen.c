@@ -232,7 +232,8 @@ static void draw(bool terminal_changed)
             for (int i = 0; i < s_rows * s_cols; i++) s_next[i] = blank;
             int lines = 1;
             for (const char *p = s_cover; *p; p++) lines += *p == '\n';
-            int row = (s_rows - lines) / 2;
+            // More lines than rows: the first ones, from the top row, not from above it.
+            int row = lines < s_rows ? (s_rows - lines) / 2 : 0;
             for (const char *p = s_cover; *p && row < s_rows; row++) {
                 const char *end = strchr(p, '\n');
                 const int len = end ? (int)(end - p) : (int)strlen(p);

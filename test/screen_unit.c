@@ -583,6 +583,26 @@ static void t_lock_screen_wide(void)
     rounds(1);
 }
 
+// More lines than the screen has rows: the first ones are shown, from the top.
+// The text used to start above the first row, which wrote in front of the
+// cell grid.
+static void t_lock_screen_tall(void)
+{
+    s_font_saved = 2; // large: 21 rows
+    CHECK(start());
+    char text[256] = "";
+    for (int i = 0; i < 40; i++)
+        snprintf(text + strlen(text), sizeof(text) - strlen(text), "line %02d\n", i);
+    screen_cover(text);
+    rounds(1);
+    uint16_t *tall = copy_fb();
+    text[21 * 8 - 1] = '\0'; // the 21 that fit
+    screen_cover(text);
+    rounds(1);
+    CHECK(fb_is(tall));
+    free(tall);
+}
+
 // Turned by 180 degrees: the same picture, each pixel where its opposite was.
 // The pushed-out lines are checked after every round as always, so a flip that
 // pushed the wrong lines would show here.
@@ -762,6 +782,7 @@ int main(void)
     RUN(t_only_changes);
     RUN(t_lock_screen);
     RUN(t_lock_screen_wide);
+    RUN(t_lock_screen_tall);
     RUN(t_flip);
     RUN(t_flip_saved);
     RUN(t_status_text);
