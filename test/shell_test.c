@@ -1726,6 +1726,10 @@ static void test_passphrase(void)
     setting_set("sshhosts", "0011223344556677", "ssh-ed25519 SHA256:x hub:22");
     setting_set("sshpins", "0011223344556677", "ssh-ed25519 SHA256:x hub:22");
     setting_set(MY_SETTINGS, "auto", "hub");
+    setting_set(MY_SETTINGS, "claude", "me@hub");
+    setting_set(MY_SETTINGS, "claude_dir", "src");
+    setting_set(MY_SETTINGS, "update", "hub");
+    setting_set("vpn", "endpoint", "192.0.2.1:51820");
     setting_set(MY_SETTINGS, "font", "2");
     shell("passphrase forget" ENTER "Yes" ENTER);
     CHECK("passphrase forget: yes, also when damaged", s_forgets_all == 1 && s_vault == VAULT_OFF &&
@@ -1734,7 +1738,11 @@ static void test_passphrase(void)
     CHECK("passphrase forget: hosts, known and pinned keys, auto deleted; the rest stays",
           !get("hosts", "hub") && !get("sshhosts", "0011223344556677") &&
               !get("sshpins", "0011223344556677") && !get(MY_SETTINGS, "auto") &&
-              get(MY_SETTINGS, "font") && saw("auto" C_0 " go too"));
+              get(MY_SETTINGS, "font") && saw("auto" C_0 ", the "));
+    CHECK("passphrase forget: claude host and folder, update host deleted; the VPN stays",
+          !get(MY_SETTINGS, "claude") && !get(MY_SETTINGS, "claude_dir") &&
+              !get(MY_SETTINGS, "update") && get("vpn", "endpoint") &&
+              saw("claude" C_0 " host and folder") && saw("update from" C_0 ") go too"));
 
     reset();
     shell("passphrase x" ENTER "passphrase set now" ENTER);
