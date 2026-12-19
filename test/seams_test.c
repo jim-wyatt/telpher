@@ -518,6 +518,14 @@ bool vpn_set(const char *address, const char *peer_key, const char *endpoint, co
 {
     return false;
 }
+bool vpn_set_psk(const char *psk)
+{
+    return false;
+}
+secret_t vpn_psk(void)
+{
+    return SECRET_NONE;
+}
 void vpn_restart(void)
 {
 }
