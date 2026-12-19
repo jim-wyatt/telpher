@@ -746,6 +746,18 @@ static void t_usb_off(void)
     CHECK(!strcmp(keys(), "ok"));
 }
 
+// Switched off while an Esc waits for its 30 ms: it doesn't come out afterwards.
+static void usb_off(void)
+{
+    keys_usb(false);
+}
+static void t_usb_off_during_esc(void)
+{
+    keyboard_start();
+    RUN_USB(TEXT("x\x1b"), {"", 0, usb_off});
+    CHECK(!strcmp(keys(), "x"));
+}
+
 // Pasted text: the queue holds 64 keys. When it is full the USB task waits for
 // the shell to take some, and none is lost or out of order.
 static char s_taken[256];
@@ -833,6 +845,7 @@ int main(void)
     RUN(t_usb_dump);
     RUN(t_usb_locked);
     RUN(t_usb_off);
+    RUN(t_usb_off_during_esc);
     RUN(t_usb_paste);
     RUN(t_usb_paste_nobody_reads);
     printf(failed ? "%d test(s) of keyboard.c failed\n" : "keyboard.c: all tests passed\n", failed);
