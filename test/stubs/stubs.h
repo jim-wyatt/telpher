@@ -46,6 +46,7 @@ extern struct stub_task {
     const char *name;
     uint32_t stack;
     UBaseType_t priority;
+    int core; // xTaskCreatePinnedToCore()'s; -1: any
 } stub_tasks[STUB_TASKS];
 extern int stub_ntasks;
 
@@ -66,3 +67,10 @@ extern bool stub_queue_create_fails;
 #define STUB_MUTEXES 8
 extern SemaphoreHandle_t stub_mutexes[STUB_MUTEXES];
 extern int stub_nmutexes;
+
+// true: the next heap_caps_calloc() fails (no memory), and only that one.
+extern bool stub_heap_fails;
+
+// How often a critical section was entered (taskENTER_CRITICAL), and how many
+// are open now: 0 whenever a test looks, or one was not left.
+extern int stub_critical_entries, stub_critical_open;

@@ -202,7 +202,8 @@ void board_log_stacks(const char *when)
     for (UBaseType_t i = 0; i < n; i++) {
         // several lines rather than one cut short: the tasks at the end matter as much
         if (len > (int)sizeof(line) - 40) { ESP_LOGI("stack", "%s", line); len = 0; }
-        if (!len) len = snprintf(line, sizeof(line), "Stack never used (bytes), %s:", when);
+        // when cut short: a header that filled the line would leave len past its end
+        if (!len) len = snprintf(line, sizeof(line), "Stack never used (bytes), %.40s:", when);
         len += snprintf(line + len, sizeof(line) - len, " %.16s=%u", t[i].pcTaskName, (unsigned)t[i].usStackHighWaterMark * (unsigned)sizeof(StackType_t));
     }
     if (len) ESP_LOGI("stack", "%s", line);

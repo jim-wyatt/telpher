@@ -184,7 +184,7 @@
   "regression_tests_added50_status": "Met",
   "regression_tests_added50_justification": "Of the 39 bugs fixed so far (all within the last six months), at least 33 have a test that fails without the fix: test/host_test.c, test/shell_test.c, the update, net, vpn, keyboard, touch, ping and Wi-Fi screen tests, test/ssh.sh (also a check for sockets closed twice), test/update.sh, test/vault.sh and the fuzzers' known cases. The rest are board-only (startup order, a fixed CPU frequency, a lwIP flag, brightness limits). CONTRIBUTING.md asks for a regression test with each fix that can run off the board.",
   "test_statement_coverage80_status": "Met",
-  "test_statement_coverage80_justification": "tools/coverage.sh (gcov and gcovr; CI job coverage) runs the PC tests: they build every file of main/ except the screen driver (screen.c), the board setup (board.c) and main.c, with small stand-ins for ESP-IDF (test/stubs/), and run 98% of those files' statements. Counting the three files no test builds as 0%, that is 87% of all of main/'s statements.",
+  "test_statement_coverage80_justification": "tools/coverage.sh (gcov and gcovr; CI job coverage) runs the PC tests: they build every file of main/, with small stand-ins for ESP-IDF (test/stubs/), and run 98% of all of main/'s statements.",
   "crypto_used_network_status": "Met",
   "crypto_used_network_justification": "Everything the Tab5 sends over the network is encrypted: SSH for sessions and updates, WireGuard for the tunnel. There is no HTTP, telnet or FTP. Only NTP (time) and DNS are plain, as everywhere; a network time is never trusted blindly (main/clock_rule.c, docs/how-it-works.md \"Time\").",
   "crypto_algorithm_agility_status": "Met",

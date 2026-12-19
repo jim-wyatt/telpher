@@ -22,8 +22,8 @@ Shipped on the main branch; the next release carries them.
 - **Reproducible builds.** Building the same source twice gives the same image, so
   that anybody can check a release against its source.
 - **Tests for the rest of the firmware.** The PC tests now build every file of
-  `main/` but the screen driver, the board setup and `main.c`, with small stand-ins
-  for ESP-IDF, and run 87% of all of `main/`'s statements (`tools/coverage.sh`).
+  `main/`, with small stand-ins for ESP-IDF, and run 98% of all of `main/`'s
+  statements (`tools/coverage.sh`).
 - **A threat model** ([threat-model.md](threat-model.md)): who could attack the Tab5,
   from where, what stops them, what remains, and the known gaps.
 

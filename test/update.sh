@@ -2,7 +2,8 @@
 # Test main/manifest.c on the PC: a genuine update is accepted, and nothing else. Also
 # main/trial_rule.h: which failures send a new version back. And main/update.c,
 # which fetches, checks and installs updates and runs the trial (test/update_unit.c).
-# And main/vpn.c, the WireGuard tunnel (test/vpn_unit.c), which needs libsodium too.
+# And main/vpn.c, the WireGuard tunnel (test/vpn_unit.c), and main/main.c, the start-up
+# order (test/main_unit.c), which need libsodium too.
 # Uses a throw-away key and tools/publish.py's own signing code.
 # So the same manifest text that publishing makes is what the test checks: the
 # PC signs as publish.py would, and test/update_test.c reads it with main/manifest.c.
@@ -50,3 +51,7 @@ done
 "${cc[@]}" -fno-sanitize-recover=all -Wno-unused-parameter -I"$here/stubs" -I"$l/main" "${sodium[@]}" "$here/vpn_unit.c" "$here/stubs/stubs.c" \
     "$l/main/vpn.c" -l:libsodium.so.23 -o "$b/vpn"
 "$b/vpn"
+# main.c: the start-up order. The linker hands its two libsodium calls to the test first.
+"${cc[@]}" -fno-sanitize-recover=all -Wno-unused-parameter -I"$here/stubs" -I"$l/main" "${sodium[@]}" "$here/main_unit.c" "$here/stubs/stubs.c" \
+    "$l/main/main.c" -Wl,--wrap=sodium_init,--wrap=randombytes_set_implementation -l:libsodium.so.23 -o "$b/main"
+"$b/main"
