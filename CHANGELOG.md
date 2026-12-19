@@ -27,9 +27,6 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   the update server behind the tunnel it can't fetch an update either. `vpn` and the docs say it too.
 - Scrolling inside full-screen programs that read the mouse: there touch and Sym + Aa + up/down turn the
   mouse wheel, so tmux with `set -g mouse on` scrolls back through Claude Code's output, pane by pane.
-
-### Changed
-
 - The terminal bell sets the "needs you" mark too, when nobody has typed for two seconds. tmux passes
   bells on, so Claude Code in tmux can call with its terminal-bell notifications.
 
@@ -94,6 +91,16 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   another network's password, or with none. Now such a network is not remembered at all, and the others are kept.
 - A slow network, or someone on it who held back each answer, could make the check of a new version on trial
   take over three minutes and send the version back. Now only a check in which nothing moved for a minute counts as hanging.
+- An SSH session no longer ends as "Connection lost." when a key is typed, or the terminal answers a
+  question in the text, just as a long output ends: the rest of the output is shown and the session ends normally.
+- An SSH session shows the server's error output (stderr) when the server sends it apart from the rest. Unread,
+  it kept the session open after the server had ended it.
+
+### Security
+
+- The SSH client offers a fixed list of ciphers (ChaCha20-Poly1305, AES-GCM, AES-CTR) and MACs (HMAC with
+  SHA-2) instead of libssh's defaults, so a newer libssh can't widen it; aes192-ctr is no longer offered.
+  If libssh refuses one of the lists, the login stops instead of going on with its defaults.
 
 ## [0.2.0] - 2026-12-19
 

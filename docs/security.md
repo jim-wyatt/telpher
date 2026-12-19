@@ -27,7 +27,8 @@ The SSH client saves a server's key on first use, after you said yes, and
 refuses to connect if it changes (`forget-host` accepts a new one).
 `host pin` ties a server to one key you give in advance, so there is not even a
 first-use question. The key exchange uses elliptic curves only, with a
-post-quantum part (ML-KEM) first; no RSA with SHA-1, no certificates.
+post-quantum part (ML-KEM) first; no RSA with SHA-1, no certificates. Ciphers
+and MACs are a fixed list: no CBC, no SHA-1.
 
 **Your keys are encrypted, if you set a passphrase.**
 With `passphrase set`, the SSH and WireGuard private keys are stored encrypted

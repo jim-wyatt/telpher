@@ -150,6 +150,8 @@ shells and vim ring it while you type, and that is no request.
   Curve25519, Curve25519, NIST P-256): no Diffie-Hellman over large primes,
   which a server could choose to keep the Tab5 busy for seconds. Server keys
   Ed25519, ECDSA or RSA with SHA-2: no certificates, no RSA with SHA-1.
+  Ciphers ChaCha20-Poly1305, AES-GCM or AES-CTR, MACs HMAC with SHA-2: written
+  out, so that a newer libssh can't offer more.
 - **Nothing it didn't ask for.** A server can ask the client to open channels
   (forwarded ports, X11, an agent). The client refuses each at once; libssh
   would otherwise keep them, unanswered, until the session ends.
