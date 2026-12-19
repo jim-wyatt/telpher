@@ -49,6 +49,8 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   private key stayed while the preshared key was damaged.
 - Switching Wi-Fi networks no longer fails when the old network's goodbye comes late: it made the Tab5 try the
   old network again, and the Wi-Fi chip then refused the new one as "already connecting".
+- A Wi-Fi network saved while the settings memory was full, or while the power went, could be remembered with
+  another network's password, or with none. Now such a network is not remembered at all, and the others are kept.
 
 ## [0.2.0] - 2026-12-19
 

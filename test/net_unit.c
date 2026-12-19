@@ -95,6 +95,10 @@ typedef struct {
 } setting_t;
 static setting_t s_settings[64];
 static int s_nsettings, s_setting_writes;
+// Room for so many more values; -1: no limit. As in NVS, a new value is
+// written before the old one is erased, so even replacing one needs room;
+// the same value again and erasing need none.
+static int s_room = -1;
 
 static setting_t *find_setting(const char *ns, const char *key)
 {
@@ -116,9 +120,13 @@ bool setting_set(const char *ns, const char *key, const char *value)
     setting_t *s = find_setting(ns, key);
     s_setting_writes++;
     if (!value) {
+        if (s && s_room >= 0) s_room++;
         if (s) *s = s_settings[--s_nsettings];
         return true;
     }
+    if (s && !strcmp(s->value, value)) return true;
+    if (s_room == 0) return false;
+    if (!s && s_room > 0) s_room--;
     if (!s) {
         if (s_nsettings == 64) abort();
         s = &s_settings[s_nsettings++];
@@ -965,6 +973,61 @@ static void t_saved_full(void)
           saved_is(7, "net1", "pw-net-1"));
 }
 
+// Each saved name has its own password, or neither is saved.
+static bool saved_pairs_right(void)
+{
+    char s[14], p[14];
+    bool right = true;
+    for (int i = 0; i < NET_MAX_SAVED; i++) {
+        snprintf(s, sizeof(s), "s%d", i);
+        snprintf(p, sizeof(p), "p%d", i);
+        const char *name = setting("wifi", s), *pass = setting("wifi", p);
+        if (!name || !pass) {
+            right &= !name && !pass;
+            continue;
+        }
+        bool its_own = false;
+        for (int a = 0; a < s_nair; a++)
+            its_own |= !strcmp((char *)s_air[a].ssid, name) && !strcmp(s_air[a].pass, pass);
+        right &= its_own;
+    }
+    return right;
+}
+
+// The settings are full while a network is added: no name is left with
+// another network's password, nor without one.
+static void t_saved_settings_full(void)
+{
+    save(0, "home", "pw-home-1");
+    save(1, "cafe", "pw-cafe-1");
+    air("home", "pw-home-1", -50);
+    air("cafe", "pw-cafe-1", -60);
+    air("attic", "pw-attic-1", -70);
+    start(2);
+    CHECK(net_info().state == NET_UP && !strcmp(net_info().ssid, "home"));
+    for (int room = 0; room < 4; room++) {
+        s_room = room;
+        CHECK(net_join("attic", "pw-attic-1") && net_join("cafe", NULL));
+        CHECK(saved_pairs_right());
+    }
+}
+
+// What a save cut short leaves behind: a name without a password, an empty
+// slot, a name twice. Only whole slots count, each name once, newest first.
+static void t_saved_cut_short(void)
+{
+    save(0, "home", "pw-home-1");
+    set("wifi", "s1", "cafe"); // its password never came
+    save(3, "attic", "pw-attic-1");
+    save(4, "home", "pw-home-0");
+    set("wifi", "s5", "loft"); // open: its password is empty
+    set("wifi", "p5", "");
+    start(1);
+    char names[NET_MAX_SAVED][33];
+    CHECK(net_saved(names) == 3);
+    CHECK(!strcmp(names[0], "home") && !strcmp(names[1], "attic") && !strcmp(names[2], "loft"));
+}
+
 static void t_forget(void)
 {
     save(0, "home", "pw-home-1");
@@ -1324,6 +1387,8 @@ int main(void)
     RUN(t_late_goodbye_before_config);
     RUN(t_flaky_router);
     RUN(t_saved_full);
+    RUN(t_saved_settings_full);
+    RUN(t_saved_cut_short);
     RUN(t_forget);
     RUN(t_scan);
     RUN(t_scan_name_without_end);

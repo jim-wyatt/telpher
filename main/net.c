@@ -150,33 +150,47 @@ static bool join(const char *ssid, const char *pass) // with s_radio held
 
 /* ---- Remembered networks (call with s_radio held) ------------------------------ */
 // Settings "s0".."s7" hold the names, "p0".."p7" the passwords, newest first.
+// A slot counts only with both. The two are written one after the other, and
+// the second can fail (the settings are full) or never come (a power cut).
+// So when a slot gets another name, its password is erased first: the slot is
+// then empty for a moment, never a name with another network's password.
+// Erasing needs no room in the settings.
 static void known_save(void)
 {
-    char key[14];
+    char s[14], p[14], had[33];
     for (int i = 0; i < NET_MAX_SAVED; i++) {
-        snprintf(key, sizeof(key), "s%d", i);
-        setting_set("wifi", key, i < s_nknown ? s_known[i].ssid : NULL);
-        key[0] = 'p';
-        setting_set("wifi", key, i < s_nknown ? s_known[i].pass : NULL);
-    }
-}
-
-static void known_load(void)
-{
-    char key[14];
-    for (s_nknown = 0; s_nknown < NET_MAX_SAVED; s_nknown++) {
-        known_t *k = &s_known[s_nknown];
-        snprintf(key, sizeof(key), "s%d", s_nknown);
-        if (!setting_get("wifi", key, k->ssid, sizeof(k->ssid))) break;
-        key[0] = 'p';
-        setting_get("wifi", key, k->pass, sizeof(k->pass));
+        snprintf(s, sizeof(s), "s%d", i);
+        snprintf(p, sizeof(p), "p%d", i);
+        const known_t *k = i < s_nknown ? &s_known[i] : NULL;
+        const bool same = k && setting_get("wifi", s, had, sizeof(had)) && !strcmp(had, k->ssid);
+        if (!same) setting_set("wifi", p, NULL);
+        if (k && setting_set("wifi", s, k->ssid) && setting_set("wifi", p, k->pass)) continue;
+        if (!same) setting_set("wifi", s, NULL); // the same name keeps its old password
     }
 }
 
 static int known_find(const char *ssid)
 {
-    for (int i = 0; i < s_nknown; i++) if (!strcmp(s_known[i].ssid, ssid)) return i;
+    for (int i = 0; i < s_nknown; i++)
+        if (!strcmp(s_known[i].ssid, ssid)) return i;
     return -1;
+}
+
+// Skips empty slots, and a name a newer slot has already: a save cut short
+// can leave both.
+static void known_load(void)
+{
+    char key[14];
+    s_nknown = 0;
+    for (int i = 0; i < NET_MAX_SAVED; i++) {
+        known_t *k = &s_known[s_nknown];
+        snprintf(key, sizeof(key), "s%d", i);
+        const bool named = setting_get("wifi", key, k->ssid, sizeof(k->ssid));
+        key[0] = 'p';
+        const bool whole = named && setting_get("wifi", key, k->pass, sizeof(k->pass));
+        if (whole && known_find(k->ssid) < 0) s_nknown++;
+    }
+    if (s_nknown < NET_MAX_SAVED) memset(&s_known[s_nknown], 0, sizeof(known_t));
 }
 
 static void known_remove(int i)
