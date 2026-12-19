@@ -20,7 +20,8 @@
  * onto the glass, whatever the terminal holds (only the "needs you" mark may
  * show); a flipped screen is the same picture turned by 180 degrees, and what
  * changed is still pushed out; brightness stays within 5..100 %, whatever was
- * saved; the status bar's text copy is always a whole string, however small
+ * saved, and the lock screen dims it without changing what was saved; the
+ * status bar's text copy is always a whole string, however small
  * the buffer, and is only touched under its lock.
  *
  * Each test runs in a process of its own (fork): screen.c keeps its state in
@@ -189,9 +190,23 @@ int setting_get_int(const char *key, int fallback)
     const int *v = saved(key);
     return *v == -1 ? fallback : *v;
 }
+static int s_bright_writes; // how often the brightness setting was written
 void setting_set_int(const char *key, int value)
 {
     *saved(key) = value;
+    s_bright_writes += !strcmp(key, "bright");
+}
+
+/* ---- The keyboard ----------------------------------------------------------- */
+static uint32_t s_key_ms; // when the last key was pressed, on the clock of esp_timer_get_time()
+uint32_t keys_idle_ms(void)
+{
+    return (uint32_t)(stub_now_us / 1000) - s_key_ms;
+}
+static void press_key(void)
+{
+    s_key_ms = (uint32_t)(stub_now_us / 1000);
+    stub_now_us += 1000; // the key is handled a little later
 }
 
 /* ---- The terminal --------------------------------------------------------------- */
@@ -353,6 +368,8 @@ static char *status(void)
     return t;
 }
 
+#define LIT_ROUNDS (10000 / 16) // the lock screen stays lit 10 s after a key; a round is 16 ms
+
 /* ---- Tests ----------------------------------------------------------------------- */
 static void t_start(void)
 {
@@ -424,7 +441,8 @@ static void t_brightness(void)
     CHECK(screen_brightness(-30) == 70 && s_brightness == 70 && s_bright_saved == 70);
     CHECK(screen_brightness(-1000) == 5 && s_brightness == 5 && s_bright_saved == 5);
     CHECK(screen_brightness(-5) == 5);
-    CHECK(screen_brightness(0) == 5 && s_brightness_sets == 6);
+    // The backlight is set only when it changes: at the start, 70 and 5.
+    CHECK(screen_brightness(0) == 5 && s_brightness_sets == 3);
 }
 static void t_brightness_saved_low(void)
 {
@@ -438,6 +456,104 @@ static void t_brightness_saved_negative(void)
     CHECK(start());
     CHECK(s_brightness == 5);
     CHECK(screen_brightness(2147483647 - 5) == 100); // no overflow on the way
+}
+
+// The lock screen dims the backlight to a tenth of the user's brightness, and
+// the user's brightness comes back as it goes. The saved setting is never
+// touched by that.
+static void t_lock_dims(void)
+{
+    s_bright_saved = 70;
+    CHECK(start());
+    CHECK(s_brightness == 70);
+    const int writes = s_bright_writes;
+    rounds(3); // nobody typed for a while: the Tab5 locked itself
+    screen_cover("Locked");
+    CHECK(s_brightness == 7); // at once, not a round later
+    rounds(5);
+    screen_cover("Locked\n\nPassphrase: ________"); // a new text is no key press
+    rounds(1);
+    CHECK(s_brightness == 7);
+    // A key on the lock screen: the user's brightness, for typing the passphrase.
+    press_key();
+    rounds(1);
+    CHECK(s_brightness == 70);
+    screen_cover("Locked\n\nPassphrase: *_______");
+    rounds(LIT_ROUNDS - 10);
+    CHECK(s_brightness == 70);
+    rounds(20); // ten seconds without a key: dim again
+    CHECK(s_brightness == 7);
+    press_key();
+    rounds(1);
+    CHECK(s_brightness == 70);
+    rounds(LIT_ROUNDS + 10);
+    CHECK(s_brightness == 7);
+    // Unlocked: the user's brightness at once, and it stays.
+    screen_cover(NULL);
+    CHECK(s_brightness == 70);
+    rounds(LIT_ROUNDS + 10);
+    CHECK(s_brightness == 70);
+    CHECK(s_bright_writes == writes && s_bright_saved == 70);
+}
+
+// `lock` is typed: its Enter came just before the lock screen. That key was
+// for the console, not for the lock screen, so it dims at once.
+static void t_lock_dims_after_lock_command(void)
+{
+    CHECK(start());
+    rounds(2);
+    press_key();
+    screen_cover("Locked");
+    CHECK(s_brightness == 7);
+    rounds(2);
+    CHECK(s_brightness == 7);
+}
+
+// Never darker than 5 %, the lowest the keys allow: "Locked" stays readable.
+static void t_lock_dim_minimum(void)
+{
+    s_bright_saved = 30;
+    CHECK(start());
+    screen_cover("Locked");
+    CHECK(s_brightness == 5);
+    screen_cover(NULL);
+    CHECK(s_brightness == 30);
+    screen_brightness(70);
+    screen_cover("Locked");
+    CHECK(s_brightness == 10);
+    screen_cover(NULL);
+    // At 5 % there is nothing to dim: the backlight is not even set.
+    screen_brightness(-100);
+    const int sets = s_brightness_sets;
+    screen_cover("Locked");
+    rounds(2);
+    screen_cover(NULL);
+    CHECK(s_brightness == 5 && s_brightness_sets == sets);
+}
+
+// The brightness keys work on the lock screen, as before. Such a key is a key
+// press too (keyboard.c counts it before it acts on it), so the screen is lit
+// and shows the new brightness, which is saved; it then dims to a tenth of it.
+static void t_lock_brightness_keys(void)
+{
+    s_bright_saved = 70;
+    CHECK(start());
+    screen_cover("Locked");
+    CHECK(s_brightness == 7);
+    rounds(2);
+    press_key();
+    CHECK(screen_brightness(10) == 80);
+    CHECK(s_brightness == 80 && s_bright_saved == 80);
+    rounds(LIT_ROUNDS + 10);
+    CHECK(s_brightness == 8);
+    press_key();
+    CHECK(screen_brightness(-1000) == 5 && s_brightness == 5 && s_bright_saved == 5);
+    rounds(LIT_ROUNDS + 10);
+    CHECK(s_brightness == 5);
+    press_key();
+    CHECK(screen_brightness(30) == 35 && s_brightness == 35);
+    screen_cover(NULL);
+    CHECK(s_brightness == 35 && s_bright_saved == 35);
 }
 
 // Fonts: the saved one if it is one of the three, else medium.
@@ -785,6 +901,10 @@ int main(void)
     RUN(t_brightness);
     RUN(t_brightness_saved_low);
     RUN(t_brightness_saved_negative);
+    RUN(t_lock_dims);
+    RUN(t_lock_dims_after_lock_command);
+    RUN(t_lock_dim_minimum);
+    RUN(t_lock_brightness_keys);
     RUN(t_fonts);
     RUN(t_font_saved_wrong);
     RUN(t_font_saved_negative);

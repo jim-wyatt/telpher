@@ -75,6 +75,8 @@ static bool s_cover_changed;
 static char s_status_text[320];
 static portMUX_TYPE s_status_lock = portMUX_INITIALIZER_UNLOCKED;
 static bool s_wanted, s_cover_wanted; // the "needs you" mark (term_attention()): now, and on the lock screen
+static int s_backlight = -1;          // what the backlight was last set to, in percent
+static uint32_t s_cover_since_ms;     // when the lock screen came up
 
 #define CURSOR_SHIFT 4                // the cursor shape is kept in the cell's attr
 
@@ -95,6 +97,39 @@ static void use_font(int index)
     s_cols = SCREEN_W / s_font.w;
     s_rows = SCREEN_H / s_font.h - 1; // the last row is the status bar
     s_redraw_all = true;
+}
+
+/* ---- Backlight ------------------------------------------------------------ */
+// The lock screen dims the backlight: nobody is reading it, and a Tab5 left
+// locked on a desk runs longer. A tenth of the user's brightness, but not
+// below the lowest the keys allow, so "Locked" can still be read. A key
+// pressed on the lock screen lights it at the user's brightness for LIT_MS,
+// which is enough to type the passphrase. The user's brightness itself is
+// never changed by this: only what the backlight is set to.
+#define DIM_MIN 5 // percent, as low as screen_brightness() goes
+#define LIT_MS  10000
+
+// Milliseconds since the start: the same clock as keys_idle_ms().
+static uint32_t now_ms(void)
+{
+    return esp_timer_get_time() / 1000;
+}
+
+// Set the backlight to what it should be now, if that changed. Called with
+// s_lock held, or before the drawing task runs.
+static void set_backlight(void)
+{
+    int want = s_brightness;
+    if (s_cover[0]) {
+        const uint32_t idle = keys_idle_ms();
+        // Only keys pressed while the lock screen was up count: the Enter of
+        // `lock` must not keep it lit.
+        const bool typed = idle < now_ms() - s_cover_since_ms && idle < LIT_MS;
+        if (!typed) want = s_brightness / 10 > DIM_MIN ? s_brightness / 10 : DIM_MIN;
+    }
+    if (want == s_backlight) return;
+    s_backlight = want;
+    bsp_display_brightness_set(want);
 }
 
 /* ---- Status bar ----------------------------------------------------------- */
@@ -295,6 +330,7 @@ static void screen_task(void *arg)
         const int64_t t0 = esp_timer_get_time();
         draw(gen != seen);
         const int64_t us = esp_timer_get_time() - t0;
+        set_backlight(); // the lock screen dims after a while without keys
         xSemaphoreGive(s_lock);
         seen = gen;
         if (us > slowest) {
@@ -345,7 +381,7 @@ bool screen_start(void)
     use_font(f >= 0 && f < N_FONTS ? f : 1);
     if (!s_lock || !s_next || !s_shown || !term_init(s_rows, s_cols)) return false;
     draw(true);
-    bsp_display_brightness_set(s_brightness);
+    set_backlight();
     ESP_LOGI(TAG, "%d x %d characters, %s panel", s_cols, s_rows, st7121 ? "ST7121" : "other");
     // The drawing task: 6 KB of stack (in ESP-IDF stack sizes are in bytes),
     // priority 6 (higher runs first: above the shell's 5, below the keyboard's
@@ -375,6 +411,8 @@ void screen_cover(const char *text)
     snprintf(s_cover, sizeof(s_cover), "%s", text ? text : "");
     s_cover_changed = true;
     if (was && !s_cover[0]) s_redraw_all = true; // the terminal's picture is drawn from scratch
+    if (!was && s_cover[0]) s_cover_since_ms = now_ms();
+    set_backlight(); // dimmed as the lock screen comes up, the user's brightness again as it goes
     xSemaphoreGive(s_lock);
 }
 
@@ -399,15 +437,20 @@ void screen_flip(void)
 }
 
 // Called from the keyboard task (Ctrl+Alt+Up/Down). Kept between 5 and 100 %,
-// the same limits screen_start() applies to the saved value.
+// the same limits screen_start() applies to the saved value. On the lock
+// screen the key itself counts as a key press, so the screen is lit and shows
+// the new brightness; it dims to a tenth of that later.
 int screen_brightness(int delta)
 {
+    xSemaphoreTake(s_lock, portMAX_DELAY); // the drawing task sets the backlight too
     s_brightness += delta;
     if (s_brightness > 100) s_brightness = 100;
     if (s_brightness < 5) s_brightness = 5;
-    bsp_display_brightness_set(s_brightness);
-    setting_set_int("bright", s_brightness);
-    return s_brightness;
+    const int b = s_brightness;
+    set_backlight();
+    xSemaphoreGive(s_lock);
+    setting_set_int("bright", b);
+    return b;
 }
 
 // The label at the left of the status bar: ssh.c sets the session's, and ""

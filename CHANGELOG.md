@@ -12,6 +12,11 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   tunnel traffic safe even if Curve25519 is broken later. Kept behind the passphrase like the private key; `vpn`
   says whether there is one, never what it is.
 
+### Changed
+
+- The lock screen dims the backlight to a tenth of your brightness (5% at the least). A key lights it for
+  10 seconds; unlocking brings your brightness back. Your brightness setting is not changed by this.
+
 ### Fixed
 
 - Locking no longer counts as a key press: when the Tab5 locked itself, `auto` stopped

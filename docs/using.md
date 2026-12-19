@@ -302,7 +302,10 @@ What goes on while it is locked:
 - **An SSH session that is open keeps running underneath** (a Claude Code session, too), but no key reaches it and
   its picture is not drawn. After you unlock you are back in it. It is not ended, so that it survives a pause.
   If it ends or drops while locked, the Tab5 can't log in again with its key until you unlock: `auto` waits for that.
-- The text size and brightness keys still work. Touch does nothing.
+- The screen dims to a tenth of your brightness (5% at the least), so it saves the battery. A key lights it
+  again for 10 seconds, enough to type the passphrase; it is at your brightness again once unlocked.
+- The text size and brightness keys still work: the brightness you choose is kept, and the lock screen dims to a
+  tenth of that. Touch does nothing.
 - If the session asks for you, the lock screen shows the orange ` ✻ ` above `Locked`, without anything of the session.
 - The **WireGuard tunnel keeps running**: its key stays in the Tab5's memory. `lock` removes the means of
   unlocking the keys again (the SSH key, a new tunnel), not the tunnel that is up.
