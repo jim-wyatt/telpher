@@ -7,8 +7,12 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   build:
+    name: build the site
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -23,13 +27,14 @@ jobs:
         with:
           path: _site
   deploy:
+    name: deploy to Pages
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # The only job that may write to Pages.
     permissions:
-      pages: write
-      id-token: write
+      pages: write # publish the site
+      id-token: write # prove to Pages which workflow run the site comes from
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

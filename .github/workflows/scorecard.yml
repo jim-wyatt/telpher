@@ -9,7 +9,7 @@ on:
   schedule:
     - cron: '23 5 * * 2'
   workflow_dispatch:
-permissions: read-all
+permissions: {} # the job below asks for what it needs
 concurrency:
   group: scorecard-${{ github.ref }}
   cancel-in-progress: true

@@ -29,7 +29,7 @@ jobs:
     name: firmware
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    container: espressif/idf:v6.1.1
+    container: espressif/idf:v6.1.1@sha256:2b4f966c37eaedc19542b0637a5f850b2eff9478d8e858192aa0073d92c2dc91 # the tag can move, the digest can't
     env:
       # ccache can't see that main/update_key.h appeared; off until the cache is set up on purpose
       IDF_CCACHE_ENABLE: 0
