@@ -10,3 +10,13 @@ void __attribute__((format(printf, 2, 3))) esp_log_stub(const char *tag, const c
 #define ESP_LOGW(tag, ...) esp_log_stub(tag, __VA_ARGS__)
 #define ESP_LOGI(tag, ...) esp_log_stub(tag, __VA_ARGS__)
 #define ESP_LOGD(tag, ...) esp_log_stub(tag, __VA_ARGS__)
+
+typedef enum {
+    ESP_LOG_NONE,
+    ESP_LOG_ERROR,
+    ESP_LOG_WARN,
+    ESP_LOG_INFO,
+    ESP_LOG_DEBUG,
+    ESP_LOG_VERBOSE
+} esp_log_level_t;
+void esp_log_level_set(const char *tag, esp_log_level_t level); // does nothing

@@ -8,6 +8,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "esp_chip_info.h"
 #include "esp_err.h"
@@ -26,6 +27,11 @@ bool stub_task_create_fails;
 TaskFunction_t stub_task_fn;
 const char *stub_task_name;
 uint32_t stub_task_stack;
+struct stub_task stub_tasks[STUB_TASKS];
+int stub_ntasks;
+QueueHandle_t stub_queues[STUB_QUEUES];
+int stub_nqueues;
+bool stub_queue_create_fails;
 bool (*stub_on_wait)(void);
 SemaphoreHandle_t stub_mutexes[STUB_MUTEXES];
 int stub_nmutexes;
@@ -40,6 +46,12 @@ void esp_log_stub(const char *tag, const char *fmt, ...)
     vsnprintf(line, sizeof(line), fmt, ap);
     va_end(ap);
     stub_on_log(tag, line);
+}
+
+void esp_log_level_set(const char *tag, esp_log_level_t level)
+{
+    (void)tag;
+    (void)level;
 }
 
 void stub_error_check_failed(esp_err_t code, const char *what)
@@ -63,7 +75,6 @@ BaseType_t xTaskCreate(TaskFunction_t fn, const char *name, uint32_t stack, void
                        UBaseType_t priority, TaskHandle_t *handle)
 {
     (void)arg;
-    (void)priority;
     if (stub_task_create_fails) {
         stub_task_create_fails = false;
         return pdFALSE;
@@ -71,6 +82,8 @@ BaseType_t xTaskCreate(TaskFunction_t fn, const char *name, uint32_t stack, void
     stub_task_fn = fn;
     stub_task_name = name;
     stub_task_stack = stack;
+    if (stub_ntasks < STUB_TASKS)
+        stub_tasks[stub_ntasks++] = (struct stub_task){fn, name, stack, priority};
     if (handle) *handle = NULL;
     return pdPASS;
 }
@@ -199,4 +212,71 @@ BaseType_t xSemaphoreGive(SemaphoreHandle_t m)
     }
     m->held = 0;
     return pdTRUE;
+}
+
+/* ---- Queues ------------------------------------------------------------------ */
+QueueHandle_t xQueueCreate(UBaseType_t length, UBaseType_t item_size)
+{
+    if (stub_queue_create_fails) {
+        stub_queue_create_fails = false;
+        return NULL;
+    }
+    QueueHandle_t q = calloc(1, sizeof(*q));
+    q->length = length;
+    q->item_size = item_size;
+    q->storage = calloc(length, item_size);
+    if (stub_nqueues < STUB_QUEUES) stub_queues[stub_nqueues++] = q;
+    return q;
+}
+BaseType_t xQueueSend(QueueHandle_t q, const void *item, TickType_t ticks)
+{
+    if (q->count == q->length) {
+        if (ticks) {
+            fprintf(stderr, "xQueueSend: waits for room in a full queue that nothing empties\n");
+            abort();
+        }
+        q->dropped++;
+        return pdFALSE;
+    }
+    memcpy(q->storage + (q->read + q->count) % q->length * q->item_size, item, q->item_size);
+    q->count++;
+    q->sends++;
+    return pdTRUE;
+}
+BaseType_t xQueueReceive(QueueHandle_t q, void *item, TickType_t ticks)
+{
+    while (!q->count) {
+        if (ticks && stub_on_wait && stub_on_wait()) continue;
+        if (ticks == portMAX_DELAY) {
+            fprintf(stderr, "xQueueReceive: waits for ever for an item nothing sends\n");
+            abort();
+        }
+        stub_now_us += (int64_t)ticks * 1000;
+        return pdFALSE;
+    }
+    memcpy(item, q->storage + q->read * q->item_size, q->item_size); // the slot keeps its copy
+    q->read = (q->read + 1) % q->length;
+    q->count--;
+    return pdTRUE;
+}
+// FreeRTOS's xQueueReset() puts both positions back to the start and clears nothing.
+BaseType_t xQueueReset(QueueHandle_t q)
+{
+    q->read = q->count = 0;
+    return pdPASS;
+}
+UBaseType_t uxQueueSpacesAvailable(QueueHandle_t q)
+{
+    return q->length - q->count;
+}
+UBaseType_t uxQueueMessagesWaiting(QueueHandle_t q)
+{
+    return q->count;
+}
+void vQueueDelete(QueueHandle_t q)
+{
+    for (int i = 0; i < stub_nqueues; i++)
+        if (stub_queues[i] == q) stub_queues[i] = NULL;
+    free(q->storage);
+    free(q);
 }

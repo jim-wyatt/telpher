@@ -222,7 +222,8 @@ would make the hub refuse the Tab5's handshakes until its tunnel is reset.
   (`sdkconfig.defaults`). The Tab5 runs no server and has no open TCP port. The
   one UDP port is WireGuard's, while a tunnel is set, and WireGuard drops
   packets not made for the Tab5's key. Wi-Fi names with control characters are
-  left out of the scan (`scan()` in `net.c`).
+  left out of the scan (`scan()` in `net.c`), and the Wi-Fi screen shows the
+  others as text, whatever else they hold (tested in `test/wifi_unit.c`).
 - Remains: lwIP and the Wi-Fi driver are ESP-IDF's and Espressif's code.
 
 **Making things slow or impossible** (D).
@@ -274,7 +275,9 @@ would make the hub refuse the Tab5's handshakes until its tunnel is reset.
   the data key is wiped (`vault_lock()`). Each wrong passphrase makes the next
   guess wait 2, 4, 8 ... 60 seconds, counted in flash **before** it is checked,
   so pulling the power gives no free guess (`vault_unlock()`,
-  `vault_wait_seconds()`). Tested in `test/vault.sh`.
+  `vault_wait_seconds()`). Tested in `test/vault.sh`, and in `test/run.sh`:
+  `test/keyboard_unit.c` (keys while locked, typed-ahead keys wiped from the
+  queue's memory) and `test/touch_unit.c` (touch while locked).
 - Remains: an open SSH session goes on running, and a program in it can go on
   doing things. The WireGuard tunnel goes on, with its key in RAM. The terminal's
   history stays in RAM. The "needs you" mark is shown on the lock screen.
@@ -312,7 +315,8 @@ and it is on by default.
 - Stops it: `usb keys off` makes `serial_task()` in `keyboard.c` throw away
   everything (and wipe it), and stops the screen dump (Ctrl+T). Switching it on
   again has to be typed on the Tab5's keyboard, with the passphrase. While
-  locked, typed keys go to the lock screen, and the dump is silent.
+  locked, typed keys go to the lock screen, and the dump is silent. Tested in
+  `test/run.sh` (`test/keyboard_unit.c`).
 - Remains: with `usb keys on` (the default), a computer on the cable is someone
   at the keyboard: at an unlocked console it can log in to your servers.
 
@@ -458,7 +462,7 @@ for C firmware that talks to a network.
 | Weak password hashing (CWE-916) | Argon2id, 16 MB, three passes, about 3 s on the Tab5; a weaker lock from an older version is made new at unlock | `test/vault.sh` |
 | Unlimited guessing (CWE-307) | 2 ... 60 s wait, counted before the check, kept in flash | `test/vault.sh` ("a restart doesn't start over", "counted before it is checked") |
 | Keys in the source or in clear (CWE-798, 312, 256) | no key in the repository (git ignore, hook, gitleaks); SSH passwords never stored or logged; the keys encrypted with a passphrase. **Not** countered: Wi-Fi passwords and settings are stored in clear | gitleaks in pre-commit and CI |
-| Secrets left in memory (CWE-226, 244) | `wipe()` loops the compiler can't drop, `sodium_memzero()`; the passphrase in the console's buffers, the key queues (`keys_scrub()`) and the USB buffer is overwritten; libssh burns a freed Ed25519 key; the data key is wiped at `lock`. **Not** countered: the WireGuard key stays in RAM; the USB driver's own buffer | review |
+| Secrets left in memory (CWE-226, 244) | `wipe()` loops the compiler can't drop, `sodium_memzero()`; the passphrase in the console's buffers, the key queues (`keys_scrub()`) and the USB buffer is overwritten; libssh burns a freed Ed25519 key; the data key is wiped at `lock`. **Not** countered: the WireGuard key stays in RAM; the USB driver's own buffer | `test/run.sh` (the key queues' slots and the USB buffer: `test/keyboard_unit.c`); review |
 | Time of check to time of use (CWE-367) | the image is fetched in a second connection, but bound by the signed hash and checked before it is made bootable; a guess is counted before it is checked; `engage_lock()` sets the lock in one atomic step; secrets are read and written under one mutex; `passphrase set` writes in an order a power cut can't break; a socket that libssh already closed is not closed again (`log_in_to()`, `hang_up()`) | `test/vault.sh`; review |
 | Unchecked input (CWE-20) | `vpn_set()` checks everything before it saves anything; `ssh_pin_host()` checks the fingerprint's form; `target_split()` refuses names that are too long instead of cutting them | `test/run.sh`, `test/update.sh` (`vpn_set()`), target fuzzer, `test/ssh.sh` |
 | Code downloaded without a check (CWE-494) | signed updates; release attestation and reproducible builds | `test/update.sh`; CI job `same` |

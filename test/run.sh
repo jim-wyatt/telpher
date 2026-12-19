@@ -10,9 +10,10 @@
 #     KEYS=$'ihello{800}\e:q!\r'; a literal {3} is written {{0}3}.
 #     The format is described in host_test.c)
 # The PC's gcc builds the same main/*.c files the app uses (no ESP-IDF needed);
-# test/host_test.c stands in for the screen and keyboard. shell.c and net.c, which call ESP-IDF,
-# build with the stand-ins in test/stubs; test/shell_test.c and test/net_unit.c fake the rest
-# of the app (and net_unit.c the Wi-Fi chip and the networks around it). The fuzz build adds
+# test/host_test.c stands in for the screen and keyboard. shell.c, net.c, keyboard.c, touch.c,
+# ping.c and wifi_ui.c, which call ESP-IDF, build with the stand-ins in test/stubs; the
+# test/*_unit.c and shell_test.c fake the rest of the app (net_unit.c also the Wi-Fi chip and
+# the networks around it, keyboard_unit.c the keyboard and the USB cable). The fuzz build adds
 # -fsanitize=address,undefined (AddressSanitizer, UBSan): the program then stops
 # at the first bad memory access or undefined behaviour, which on the board
 # could go unnoticed. Four fuzz runs, with seeds SEED to SEED+3, use the CPU's cores.
@@ -47,4 +48,19 @@ else
     gcc -funsigned-char -O1 -g -Wall -Wno-unused-parameter -fsanitize=address,undefined -fno-sanitize-recover=all -I"$here/stubs" -I"$l/main" \
         "$here/net_unit.c" "$here/stubs/stubs.c" "$l"/main/{net,clock_rule}.c -o "$b/net_unit"
     "$b/net_unit"
+    unit=(gcc -funsigned-char -O1 -g -Wall -Wno-unused-parameter "-fsanitize=address,undefined" -fno-sanitize-recover=all -I"$here/stubs" -I"$l/main")
+    "${unit[@]}" "$here/keyboard_unit.c" "$here/stubs/stubs.c" "$l"/main/{keyboard,keymap,usbkeys}.c -o "$b/keyboard_unit"
+    "$b/keyboard_unit"
+    "${unit[@]}" "$here/touch_unit.c" "$here/stubs/stubs.c" "$l"/main/{touch,gesture}.c -o "$b/touch_unit"
+    "$b/touch_unit"
+    "${unit[@]}" "$here/ping_unit.c" "$here/stubs/stubs.c" "$l/main/ping.c" -o "$b/ping_unit"
+    "$b/ping_unit"
+    # The Wi-Fi screen prints into the real terminal. libvterm is Neovim's code:
+    # built once, without our warnings, as the fuzz build does.
+    mkdir "$b/vterm"
+    (cd "$b/vterm" && gcc -funsigned-char -O1 -g -w "-fsanitize=address,undefined" -fno-sanitize-recover=all -I"$l/components/libvterm/include" \
+        -I"$l/components/libvterm/src" -c "$l"/components/libvterm/src/*.c)
+    "${unit[@]}" -I"$l/components/libvterm/include" "$here/wifi_unit.c" "$l"/main/{wifi_ui,statusbar,term,render}.c "$b"/vterm/*.o \
+        -lpthread -lm -o "$b/wifi_unit"
+    "$b/wifi_unit"
 fi

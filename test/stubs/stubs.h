@@ -15,6 +15,7 @@
 #include <stdint.h>
 
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
@@ -38,11 +39,27 @@ extern bool stub_task_create_fails;
 extern TaskFunction_t stub_task_fn;
 extern const char *stub_task_name;
 extern uint32_t stub_task_stack;
+// Every task asked for so far, in order (keyboard.c starts two at once).
+#define STUB_TASKS 8
+extern struct stub_task {
+    TaskFunction_t fn;
+    const char *name;
+    uint32_t stack;
+    UBaseType_t priority;
+} stub_tasks[STUB_TASKS];
+extern int stub_ntasks;
 
-// Called when xEventGroupWaitBits() would block: return true if something
-// happened meanwhile (the test delivered an event), and the wait looks again.
-// false: nothing will come, the wait times out (its ticks pass).
+// Called when xEventGroupWaitBits() or xQueueReceive() would block: return
+// true if something happened meanwhile (the test delivered an event, or put an
+// item into the queue), and the wait looks again. false: nothing will come, the
+// wait times out (its ticks pass).
 extern bool (*stub_on_wait)(void);
+
+// Every queue made so far, in order; one that vQueueDelete() freed is NULL here. true: the next xQueueCreate() fails (no memory).
+#define STUB_QUEUES 8
+extern QueueHandle_t stub_queues[STUB_QUEUES];
+extern int stub_nqueues;
+extern bool stub_queue_create_fails;
 
 // Every mutex made so far, in order: a test can hold one as another task would
 // (held = 1), or check that each was given back.
