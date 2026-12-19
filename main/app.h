@@ -136,7 +136,7 @@ bool setting_clear(const char *ns);
 // How much of the settings memory is used, in entries of 32 bytes. A value
 // takes one entry, and one more for each 32 bytes of it. False: no reading.
 bool setting_room(int *used, int *total);
-// Calls fn for each string setting in ns (those up to 109 characters).
+// Calls fn for each string setting in ns (those up to 159 characters).
 void setting_each(const char *ns, void (*fn)(const char *key, const char *value));
 
 /* ---- shell.c ------------------------------------------------------------ */
@@ -192,6 +192,7 @@ ssh_removal_t ssh_forget_host(const char *host, int port);
 bool ssh_pin_host(const char *host, int port, const char *type, const char *key); // only this key from now on
 ssh_removal_t ssh_unpin_host(const char *host, int port);
 bool ssh_pinned(const char *host, int port); // true: a key is pinned, only that one is taken
+void ssh_list_known(void);                   // `host known`: the saved server keys and pins
 
 // "[user@]host[:port]" or a saved name, and its network is up. Explains if not.
 bool shell_target(const char *arg, ssh_target_t *t);

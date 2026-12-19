@@ -218,6 +218,36 @@ ssh_removal_t ssh_forget_host(const char *host, int port)
     return setting_set("sshhosts", slot, NULL) ? SSH_REMOVED : SSH_REMOVE_FAILED;
 }
 
+// `host known`: one line per saved known key ("SHA256:... host:port") and pin
+// (the key type before that). Whoever had the Tab5 for a while could have
+// changed the flash, so its values are shown like text from a server, and none
+// is taken to have the form it should.
+static int s_listed;
+static bool s_listing_pins;
+static void list_known(const char *slot, const char *value)
+{
+    const char *space = s_listing_pins ? strchr(value, ' ') : NULL;
+    const char *fp = space ? space + 1 : value;
+    const char *name = known_name(fp);
+    char key[80];
+    snprintf(key, sizeof(key), "%.*s", (int)(name ? name - 1 - fp : 79), fp);
+    con_printf("  %-24s", name ? harmless(name) : "(saved before names were kept)");
+    con_printf("  %s%s\n", harmless(key), s_listing_pins ? "  pinned" : "");
+    s_listed++;
+}
+
+void ssh_list_known(void)
+{
+    s_listed = 0;
+    con_printf("Server keys this Tab5 knows:\n");
+    s_listing_pins = false;
+    setting_each("sshhosts", list_known);
+    s_listing_pins = true;
+    setting_each("sshpins", list_known);
+    if (!s_listed) con_printf("  none yet\n");
+    con_printf(C_DIM "  forget-host HOST forgets a key, host unpin HOST a pin" C_0 "\n");
+}
+
 /* ---- Pinned keys --------------------------------------------------------- */
 // Saved as "TYPE SHA256:... host:port" under the same slot as the known key. The
 // name tells whose pin it is (see other_host()), and `host` shows it.
