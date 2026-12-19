@@ -312,7 +312,7 @@ static bool radio_start(void)
 // cppcheck-suppress preprocessorErrorDirective
 #error "lwIP's SNTP must check answers: SNTP_CHECK_RESPONSE=2 and SNTP_COMP_ROUNDTRIP=1 (main/CMakeLists.txt)"
 #endif
-#define MOVED_KEY "clockmoved" // where s_moved is kept (namespace "cyberdeck")
+#define MOVED_KEY "clockmoved" // where s_moved is kept (group MY_SETTINGS)
 static SemaphoreHandle_t s_time_lock;    // for what follows: the TCP/IP task and the console use it
 static volatile bool s_new_time;         // net_task should copy the clock into the clock chip
 static bool s_trusted;                   // we know where the clock should be:

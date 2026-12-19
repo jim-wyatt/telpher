@@ -8,7 +8,7 @@
  *    into characters. It can be attached and removed while running.
  *
  * 2. USB serial: whatever you type in `idf.py monitor` goes to the same
- *    place, so the cyberdeck can be used (and tested) without the keyboard.
+ *    place, so Telpher can be used (and tested) without the keyboard.
  *    The byte Ctrl+T (in the monitor: Ctrl+T twice) prints the screen's text.
  */
 #include <stdio.h>
@@ -115,7 +115,7 @@ bool keys_usb_on(void) { return s_usb_on; }
 void keys_usb(bool on)
 {
     s_usb_on = on;
-    setting_set("cyberdeck", "usb_keys", on ? NULL : "off");
+    setting_set(MY_SETTINGS, "usb_keys", on ? NULL : "off");
 }
 
 // The left light shows Shift and Caps Lock, the right one stays off.
@@ -244,7 +244,7 @@ void keyboard_start(void)
     s_lock_queue = xQueueCreate(32, sizeof(key_event_t));
     s_last_key_ms = now_ms();
     char usb[8];
-    s_usb_on = !(setting_get("cyberdeck", "usb_keys", usb, sizeof(usb)) && !strcmp(usb, "off"));
+    s_usb_on = !(setting_get(MY_SETTINGS, "usb_keys", usb, sizeof(usb)) && !strcmp(usb, "off"));
     const i2c_master_bus_config_t bus_cfg = {
         .i2c_port = I2C_NUM_0, // the BSP uses port 1 for the internal bus
         .sda_io_num = KB_SDA, .scl_io_num = KB_SCL,

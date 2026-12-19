@@ -3,7 +3,7 @@
 # requires-python = ">=3.10"
 # dependencies = ["pillow>=11", "fonttools>=4"]
 # ///
-"""Draw the cyberdeck's terminal fonts (main/fonts/term*.bin).
+"""Draw Telpher's terminal fonts (main/fonts/term*.bin).
 
     tools/make_term_font.py [output folder]
 

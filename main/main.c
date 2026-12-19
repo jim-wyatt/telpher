@@ -1,5 +1,5 @@
 /*
- * Cyberdeck: a console and SSH client for the Tab5 + keyboard.
+ * Telpher: a console and SSH client for the Tab5 + keyboard.
  *
  *   Tab5 Keyboard --> keyboard.c/keymap.c --> key queue
  *                                               |

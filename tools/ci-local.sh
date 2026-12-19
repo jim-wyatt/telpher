@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Run the jobs of .github/workflows/ci.yml in podman, the way GitHub runs them.
 #   tools/ci-local.sh [lint] [unit] [firmware] [pc-tests] [site]     (default: all, in this order)
-# Work happens in copies of the tracked and new files (WORK, default: ~/.cache/cyberdeck-ci-local, on disk: a firmware build needs more room than a RAM disk /tmp may have), so the
+# Work happens in copies of the tracked and new files (WORK, default: ~/.cache/telpher-ci-local, on disk: a firmware build needs more room than a RAM disk /tmp may have), so the
 # working tree stays clean. The firmware job leaves libsodium-src there for pc-tests. Needs podman
 # and the images espressif/idf:v6.1.1, ubuntu:24.04 and ubuntu:26.04; "lint" needs actionlint.
 # The commands are copied from ci.yml by hand: change both together.
 # shellcheck disable=SC2016 # the commands in single quotes run inside the container
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; top="$here/.."
-work="${WORK:-${XDG_CACHE_HOME:-$HOME/.cache}/cyberdeck-ci-local}"; jobs=("$@"); [[ $# -gt 0 ]] || jobs=(lint unit firmware pc-tests site)
+work="${WORK:-${XDG_CACHE_HOME:-$HOME/.cache}/telpher-ci-local}"; jobs=("$@"); [[ $# -gt 0 ]] || jobs=(lint unit firmware pc-tests site)
 mkdir -p "$work/artifact"
 fresh() { # a clean copy of the sources in $work/src/$1
     rm -rf "${work:?}/src/$1"; mkdir -p "$work/src/$1"
@@ -31,7 +31,7 @@ for j in "${jobs[@]}"; do
             git config --global --add safe.directory /w   # the copy has no history: make one, to see changes
             git init -q && git add -A && git -c user.name=ci -c user.email=ci@example.com commit -qm base
             . "$IDF_PATH/export.sh" && idf.py build
-            stat -c "%s %n" build/cyberdeck.bin build/bootloader/bootloader.bin
+            stat -c "%s %n" build/telpher.bin build/bootloader/bootloader.bin
             git diff --exit-code -- dependencies.lock
             cp -r managed_components/esphome__libsodium /artifact/libsodium-src' ;;
     pc-tests)

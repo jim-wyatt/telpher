@@ -44,7 +44,7 @@ typedef enum {
     KEY_ENTER, KEY_TAB, KEY_BACKSPACE, KEY_ESC, KEY_DEL, KEY_INS,
     KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_HOME, KEY_END, KEY_PGUP, KEY_PGDN,
     KEY_F1, KEY_F2, KEY_F3, KEY_F4, KEY_F5, KEY_F6, KEY_F7, KEY_F8, KEY_F9, KEY_F10, KEY_F11, KEY_F12,
-    // Handled by the cyberdeck itself, never sent
+    // Handled by Telpher itself, never sent
     KEY_SCROLL_UP, KEY_SCROLL_DOWN, KEY_FONT_BIGGER, KEY_FONT_SMALLER, KEY_BRIGHTER, KEY_DIMMER, KEY_DISCONNECT,
 } key_code_t;
 

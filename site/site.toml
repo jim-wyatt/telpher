@@ -1,5 +1,5 @@
-# The one place for these. "Cyberdeck" is a working name.
-name = "Cyberdeck"
+# The one place for these.
+name = "Telpher"
 tagline = "Console, SSH client and WireGuard for the M5Stack Tab5"
 # Empty until the repository is published; links into it then appear.
 repo_url = ""

@@ -11,7 +11,7 @@
  *           Sym+Backspace          Insert
  *   Ctrl, Alt   as on any keyboard
  *   Ctrl+Alt with + - (font size), up/down (brightness), Del (drop the SSH
- *   connection): handled by the cyberdeck itself
+ *   connection): handled by Telpher itself
  */
 #include "keymap.h"
 

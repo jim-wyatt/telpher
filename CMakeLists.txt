@@ -7,8 +7,8 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 idf_build_set_property(COMPILE_DEFINITIONS "CONFIG_WIREGUARD_MAX_SRC_IPS=4" APPEND)
 # The version is when it was built: tools/publish.py passes the one it signs,
 # otherwise it is when the build was last configured.
-set(PROJECT_VER "$ENV{CYBERDECK_VERSION}")
+set(PROJECT_VER "$ENV{TELPHER_VERSION}")
 if(PROJECT_VER STREQUAL "")
     string(TIMESTAMP PROJECT_VER "%Y%m%d.%H%M%S" UTC)
 endif()
-project(cyberdeck)
+project(telpher)

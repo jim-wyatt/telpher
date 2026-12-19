@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Drive the cyberdeck over USB serial: type text, wait, print its screen.
+"""Drive Telpher over USB serial: type text, wait, print its screen.
 
     test/deck.py 'info\\r' @2 'ssh demo@test.rebex.net\\r' @8 ?
 

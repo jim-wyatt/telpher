@@ -75,14 +75,14 @@ void setting_purge(const char *ns)
 int setting_get_int(const char *key, int fallback)
 {
     char t[16];
-    return setting_get("cyberdeck", key, t, sizeof(t)) ? atoi(t) : fallback;
+    return setting_get(MY_SETTINGS, key, t, sizeof(t)) ? atoi(t) : fallback;
 }
 
 void setting_set_int(const char *key, int value)
 {
     char t[16];
     snprintf(t, sizeof(t), "%d", value);
-    setting_set("cyberdeck", key, t);
+    setting_set(MY_SETTINGS, key, t);
 }
 
 void setting_each(const char *ns, void (*fn)(const char *, const char *))
@@ -131,7 +131,7 @@ battery_t board_battery(void)
 /* ---- Clock ------------------------------------------------------------------------ */
 void board_set_tz(const char *tz)
 {
-    setting_set("cyberdeck", "tz", tz);
+    setting_set(MY_SETTINGS, "tz", tz);
     setenv("TZ", tz, 1);
     tzset();
 }
@@ -144,7 +144,7 @@ void board_clock_from_network(void)
 static void clock_init(void)
 {
     char tz[64];
-    if (!setting_get("cyberdeck", "tz", tz, sizeof(tz))) snprintf(tz, sizeof(tz), "%s", CONFIG_CYBERDECK_TZ);
+    if (!setting_get(MY_SETTINGS, "tz", tz, sizeof(tz))) snprintf(tz, sizeof(tz), "%s", CONFIG_TELPHER_TZ);
     setenv("TZ", tz, 1);
     tzset();
     if (rx8130_new(bsp_i2c_get_handle(), RX8130_I2C_ADDRESS, &s_rtc) != ESP_OK) { s_rtc = NULL; return; }

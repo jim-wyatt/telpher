@@ -1,4 +1,4 @@
-# Cyberdeck
+# Telpher
 
 [![Status: experimental](https://img.shields.io/badge/status-experimental-orange)](#status)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
@@ -9,6 +9,9 @@ A pocket terminal: firmware that turns the [M5Stack Tab5](https://docs.m5stack.c
 tablet and its [keyboard](https://docs.m5stack.com/en/tab5/Tab5_Keyboard) into a console and
 SSH client. Its terminal is good enough for vim, tmux, htop and Claude Code, running on a computer you
 reach over Wi-Fi, if you like through a built-in WireGuard tunnel.
+
+A telpher is a small car that runs along an overhead wire to a place you can't
+reach on foot: one small machine on a line to a computer somewhere else.
 
 ![vim with coloured source code, drawn on a PC with the Tab5's own drawing code](docs/screen.png)
 

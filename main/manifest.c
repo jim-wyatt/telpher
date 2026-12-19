@@ -11,7 +11,8 @@
  * The signature covers the hash and the hash covers the image, so one small
  * signature vouches for megabytes. The order of the lines is fixed: the less a
  * parser accepts, the less can go wrong. Nothing is read before the signature
- * has been checked.
+ * has been checked. The first line keeps the project's first name: published
+ * updates stay valid.
  */
 #include "manifest.h"
 

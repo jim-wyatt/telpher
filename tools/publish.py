@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the cyberdeck, sign it, and upload it for the Tab5's `update` command.
+"""Build Telpher, sign it, and upload it for the Tab5's `update` command.
 
     tools/publish.py "what is new"            to the server in the settings file
     tools/publish.py --to DIR "what is new"   into a folder on this computer
@@ -9,7 +9,8 @@ Run it in a shell where `idf.py` works.
 
 Settings file: ~/.config/tab5/publish, one line: the arguments for ssh, e.g.
     -i ~/.ssh/some-key user@host
-The files go into cyberdeck/ in that user's home folder.
+The files go into cyberdeck/ in that user's home folder (the project's first
+name, which Tab5s already in use look for).
 
 The signing key is ~/.config/tab5/cyberdeck-signing.pem. Whoever has it can
 put any program on the Tab5: it never leaves this computer, and a new one is
@@ -170,12 +171,12 @@ def ask_and_sign(image, version, note, expected_key):
 
 def build(version):
     log = PROJECT / "build.log"
-    env = dict(os.environ, CYBERDECK_VERSION=version)
+    env = dict(os.environ, TELPHER_VERSION=version)
     with log.open("w") as f:
         if subprocess.run(["idf.py", "-C", PROJECT, "reconfigure", "build"], env=env, stdout=f, stderr=f).returncode:
             print("\n".join(log.read_text().splitlines()[-30:]))
             sys.exit(f"The build failed (full log: {log})")
-    image = (PROJECT / "build/cyberdeck.bin").read_bytes()
+    image = (PROJECT / "build/telpher.bin").read_bytes()
     # esp_app_desc_t follows the image and segment headers (24 + 8 bytes)
     if image[48:80].split(b"\0")[0].decode() != version:
         sys.exit("The image doesn't carry the version it should")
@@ -191,7 +192,7 @@ SWITCH = "cd cyberdeck && mv image.new image && mv manifest.new manifest"
 
 
 def main():
-    p = argparse.ArgumentParser(description="Publish a wireless update of the cyberdeck.")
+    p = argparse.ArgumentParser(description="Publish a wireless update of Telpher.")
     p.add_argument("--key", action="store_true", help="make the signing key")
     p.add_argument("--to", metavar="DIR", help="write into this folder instead of uploading")
     p.add_argument("note", nargs="?", help="what is new, shown on the Tab5 (80 characters)")

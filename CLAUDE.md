@@ -1,4 +1,4 @@
-# Working on the cyberdeck
+# Working on Telpher
 
 Console, SSH client and WireGuard for the M5Stack Tab5 (ESP32-P4, ESP-IDF v6.1.1).
 `README.md` is for users, `docs/how-it-works.md` says which file does what.
@@ -20,6 +20,10 @@ Console, SSH client and WireGuard for the M5Stack Tab5 (ESP32-P4, ESP-IDF v6.1.1
   install updates: never install one like that on a Tab5 that is updated
   over the network.
 - The bootloader must stay under 24 KB (it has about 900 bytes left).
+- The project was first called cyberdeck. That name stays where Tab5s and servers
+  already use it: the settings group (`MY_SETTINGS`), the update header
+  `tab5-cyberdeck-update`, the folder and command on the update server, the
+  signing key's file name.
 - `components/libvterm` is Neovim's; our changes there are marked `HARDENED`.
 - Don't update the ESP32-C6's firmware: there is no way back if it fails.
 - Everything from a server is untrusted: text goes through `harmless()` or the

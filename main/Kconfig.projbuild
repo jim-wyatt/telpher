@@ -1,7 +1,7 @@
-# Shows up in `idf.py menuconfig` as "Cyberdeck".
-menu "Cyberdeck"
+# Shows up in `idf.py menuconfig` as "Telpher".
+menu "Telpher"
 
-    config CYBERDECK_TZ
+    config TELPHER_TZ
         string "Time zone (POSIX TZ string)"
         default "UTC0"
         help

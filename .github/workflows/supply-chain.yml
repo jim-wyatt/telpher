@@ -120,14 +120,14 @@ jobs:
         run: |
           . "$IDF_PATH/export.sh" >/dev/null
           tools/sbom.sh
-          esp-idf-sbom --no-color create --rem-unused -o build/cyberdeck.spdx build/project_description.json
+          esp-idf-sbom --no-color create --rem-unused -o build/telpher.spdx build/project_description.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sbom-spdx
-          path: build/cyberdeck.spdx
+          path: build/telpher.spdx
           if-no-files-found: error
       - name: Licences on the allow-list
-        run: python3 tools/check_deps.py licenses build/cyberdeck.spdx
+        run: python3 tools/check_deps.py licenses build/telpher.spdx
       # A known vulnerability (exit code 1) always fails. When NVD can't be
       # asked (outage, rate limit, time limit), the result is unknown, not
       # clean: a pull request gets a warning, as its author can't fix NVD, but
@@ -147,7 +147,7 @@ jobs:
           . "$IDF_PATH/export.sh" >/dev/null
           rc=0
           timeout 20m esp-idf-sbom --no-color --no-progress check --extended-scan \
-            --format markdown -o build/vulnerabilities.md build/cyberdeck.spdx || rc=$?
+            --format markdown -o build/vulnerabilities.md build/telpher.spdx || rc=$?
           if [[ -f build/vulnerabilities.md ]]; then
             cat build/vulnerabilities.md
             cat build/vulnerabilities.md >> "$GITHUB_STEP_SUMMARY"

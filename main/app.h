@@ -1,5 +1,5 @@
 /*
- * What the modules of the cyberdeck offer each other.
+ * What the modules of Telpher offer each other.
  *
  *   term.c / render.c / keymap.c   portable core (also tested on the PC)
  *   screen.c     panel, drawing task, status bar
@@ -91,6 +91,9 @@ void board_clock_from_network(void);      // after SNTP: also set the RTC
 void board_set_tz(const char *tz);
 
 // Settings in NVS. Strings; get returns false (and "") if not set.
+// Telpher's own settings. The group has the project's first name: a Tab5 that
+// is updated must find its settings where they were.
+#define MY_SETTINGS "cyberdeck"
 bool setting_get(const char *ns, const char *key, char *out, size_t cap);
 bool setting_set(const char *ns, const char *key, const char *value); // NULL: erase. False: not saved
 // Is there such a setting, even one that setting_get() can't read (too long,

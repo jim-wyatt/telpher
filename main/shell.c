@@ -344,7 +344,7 @@ static int lock_after_minutes(void) { return s_lock_after; }
 static void load_lock_after(void)
 {
     char t[8];
-    s_lock_after = setting_get("cyberdeck", "lock_after", t, sizeof(t)) ? atoi(t) : LOCK_AFTER_DEFAULT;
+    s_lock_after = setting_get(MY_SETTINGS, "lock_after", t, sizeof(t)) ? atoi(t) : LOCK_AFTER_DEFAULT;
     if (s_lock_after < 0 || s_lock_after > 999) s_lock_after = LOCK_AFTER_DEFAULT;
 }
 
@@ -446,7 +446,7 @@ static void cmd_lock(int argc, char **argv)
             if (!owner()) return; // a Tab5 that never locks itself is a decision for whoever has the passphrase
             char t[8];
             snprintf(t, sizeof(t), "%ld", off ? 0 : m);
-            if (!setting_set("cyberdeck", "lock_after", t)) { con_printf(C_ERR "Could not save that." C_0 "\n"); return; }
+            if (!setting_set(MY_SETTINGS, "lock_after", t)) { con_printf(C_ERR "Could not save that." C_0 "\n"); return; }
             load_lock_after();
         }
         if (s_lock_after) con_printf("Locks itself after %d minute%s without a key press.\n", s_lock_after, s_lock_after == 1 ? "" : "s");
@@ -576,7 +576,7 @@ static void auto_session(void)
 {
     char name[16], saved[110];
     ssh_target_t t;
-    if (!setting_get("cyberdeck", "auto", name, sizeof(name)) || !setting_get("hosts", name, saved, sizeof(saved)) ||
+    if (!setting_get(MY_SETTINGS, "auto", name, sizeof(name)) || !setting_get("hosts", name, saved, sizeof(saved)) ||
         !strchr(saved, '@') || !parse_target(name, &t)) return;
     for (int wait = 2;; wait = wait < 30 ? wait * 2 : 30) {
         wait_while_locked();
@@ -606,7 +606,7 @@ static void cmd_auto(int argc, char **argv)
     char name[16], saved[110];
     // Whom to log in to by itself, with this Tab5's key, is a matter of trust: only with the passphrase
     if (argc == 2 && !strcmp(argv[1], "off")) {
-        if (owner()) setting_set("cyberdeck", "auto", NULL);
+        if (owner()) setting_set(MY_SETTINGS, "auto", NULL);
         else return;
     } else if (argc == 2) {
         if (strlen(argv[1]) > 15 || !setting_get("hosts", argv[1], saved, sizeof(saved)) || !strchr(saved, '@')) {
@@ -614,9 +614,9 @@ static void cmd_auto(int argc, char **argv)
             return;
         }
         if (!owner()) return;
-        setting_set("cyberdeck", "auto", argv[1]);
+        setting_set(MY_SETTINGS, "auto", argv[1]);
     }
-    if (setting_get("cyberdeck", "auto", name, sizeof(name))) con_printf("Connects to " C_HI "%s" C_0 " at startup, and again after a drop.\n", name);
+    if (setting_get(MY_SETTINGS, "auto", name, sizeof(name))) con_printf("Connects to " C_HI "%s" C_0 " at startup, and again after a drop.\n", name);
     else con_printf("Doesn't connect by itself.   auto NAME   turns it on for a saved host.\n");
     if (argc == 2 && strcmp(argv[1], "off") && unlock()) auto_session();
 }
@@ -694,10 +694,10 @@ static void cmd_claude(int argc, char **argv)
 {
     char where[110], dir[100], command[640];
     if (argc >= 2) {
-        setting_set("cyberdeck", "claude", argv[1]);
-        setting_set("cyberdeck", "claude_dir", argc >= 3 ? argv[2] : NULL);
+        setting_set(MY_SETTINGS, "claude", argv[1]);
+        setting_set(MY_SETTINGS, "claude_dir", argc >= 3 ? argv[2] : NULL);
     }
-    if (!setting_get("cyberdeck", "claude", where, sizeof(where))) {
+    if (!setting_get(MY_SETTINGS, "claude", where, sizeof(where))) {
         con_printf("Runs Claude Code on another computer over SSH, and remembers where:\n"
                    "  " C_HI "claude user@host [folder]" C_0 "     the first time\n"
                    "  " C_HI "claude" C_0 "                        from then on\n"
@@ -705,7 +705,7 @@ static void cmd_claude(int argc, char **argv)
                    "sessions alive when the connection drops).\n");
         return;
     }
-    if (!setting_get("cyberdeck", "claude_dir", dir, sizeof(dir))) strcpy(dir, "~");
+    if (!setting_get(MY_SETTINGS, "claude_dir", dir, sizeof(dir))) strcpy(dir, "~");
     for (const char *p = dir; *p; p++) { // it goes into a shell command on the other side
         if (!isalnum((unsigned char)*p) && !strchr("~/._-", *p)) { con_printf("Folder names may only have letters, digits and ~ / . _ -\n"); return; }
     }

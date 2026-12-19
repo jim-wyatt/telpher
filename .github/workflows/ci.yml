@@ -47,7 +47,7 @@ jobs:
           {
             echo "### Sizes"
             echo '```'
-            stat -c "%s %n" build/cyberdeck.bin build/bootloader/bootloader.bin
+            stat -c "%s %n" build/telpher.bin build/bootloader/bootloader.bin
             . "$IDF_PATH/export.sh" >/dev/null && idf.py size 2>&1 | head -20
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"

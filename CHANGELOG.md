@@ -37,6 +37,9 @@ There is no release yet.
 
 ### Changed
 
+- The project is called Telpher; it was first called cyberdeck. Settings, the
+  update header and the update server's folder keep the first name, so nothing
+  already set up has to change. The firmware file is now `build/telpher.bin`.
 - The SSH client closes its socket after every session, applies a time limit to the
   login, and no longer closes the login socket twice.
 - Examples in the documentation use names and documentation addresses only.

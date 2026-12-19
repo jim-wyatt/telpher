@@ -39,8 +39,8 @@
 // The public half of your signing key, made by `tools/publish.py --key`. It is
 // not in the repository: nobody should install what somebody else has signed
 // just because they didn't choose. Without it this app installs no updates.
-// main/CMakeLists.txt sets CYBERDECK_UPDATE_KEY when the file exists.
-#ifdef CYBERDECK_UPDATE_KEY
+// main/CMakeLists.txt sets TELPHER_UPDATE_KEY when the file exists.
+#ifdef TELPHER_UPDATE_KEY
 #include "update_key.h"
 static const bool HAVE_KEY = true;
 #else
@@ -110,7 +110,8 @@ void update_start(void)
 }
 
 /* ---- Download --------------------------------------------------------------- */
-// Where to get the two files. The first way is for a server that lets our key
+// Where to get the two files (names from the project's first name: servers
+// already set up for them keep working). The first way is for a server that lets our key
 // do only certain things (see docs/updates.md); an ordinary account has `cat`.
 static const struct { const char *manifest, *image; } WAYS[] = {
     {"cyberdeck-update manifest", "cyberdeck-update image"},
@@ -140,7 +141,7 @@ static ssh_result_t fetch_manifest(const ssh_target_t *t, small_file_t *f, int *
     return r;
 }
 
-static bool update_host(char *out, size_t cap) { return setting_get("cyberdeck", "update", out, cap) || setting_get("cyberdeck", "auto", out, cap); }
+static bool update_host(char *out, size_t cap) { return setting_get(MY_SETTINGS, "update", out, cap) || setting_get(MY_SETTINGS, "auto", out, cap); }
 
 typedef struct {
     esp_ota_handle_t ota;
@@ -316,7 +317,7 @@ void cmd_update(int argc, char **argv)
     char from[110];
     if (argc == 3 && !strcmp(argv[1], "from")) {
         if (!shell_unlock()) return; // where code comes from is whom to trust: the passphrase, if there is one
-        if (setting_set("cyberdeck", "update", argv[2])) con_printf("Updates come from %s.\n", argv[2]);
+        if (setting_set(MY_SETTINGS, "update", argv[2])) con_printf("Updates come from %s.\n", argv[2]);
         return;
     }
     if (argc == 2 && !strcmp(argv[1], "keep")) {

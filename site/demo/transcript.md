@@ -24,4 +24,4 @@ show the four lines of `render.c` that call `rd16(d`.
 Then the focus moves to the right pane, where vim shows the same file read-only
 with the same colours. A search for "find" and a few page-down keys scroll
 through it, and one jump goes back to line 1. A plain status line at the bottom
-says "cyberdeck" on the left and "demo" on the right.
+says "telpher" on the left and "demo" on the right.

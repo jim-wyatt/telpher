@@ -32,5 +32,5 @@ target_compile_definitions(${lwip} PUBLIC SNTP_CHECK_RESPONSE=2 SNTP_COMP_ROUNDT
 # header change.
 file(GLOB update_key CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/update_key.h)
 if(update_key)
-    target_compile_definitions(${COMPONENT_LIB} PRIVATE CYBERDECK_UPDATE_KEY=1)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE TELPHER_UPDATE_KEY=1)
 endif()

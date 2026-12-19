@@ -112,6 +112,9 @@ the account the Tab5 logs in to.
 
 ## If the Tab5's key may only run one command
 
+(The names below come from the project's first name, cyberdeck. They stay, so
+that servers and Tab5s already set up keep working.)
+
 With `command="..."` in `authorized_keys`, that command has to answer two
 requests itself. When `$SSH_ORIGINAL_COMMAND` is exactly
 `cyberdeck-update manifest` or `cyberdeck-update image`, print the file

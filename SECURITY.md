@@ -52,7 +52,7 @@ Please report these to their own projects:
 - Third-party code we use: libssh, libsodium, LVGL, libvterm (Neovim's), and the
   WireGuard implementation. Use each project's own policy.
 
-If a flaw in one of them affects the cyberdeck, we still want to hear about it,
+If a flaw in one of them affects Telpher, we still want to hear about it,
 so that we can update or work around it.
 
 ## How updates are signed
