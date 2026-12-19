@@ -478,8 +478,9 @@ static void lock_task(void *arg)
             lock_screen();
             quiet = 0;
         } else if (s_lock_after > 0 && keys_idle_ms() > (uint32_t)s_lock_after * 60000U && quiet-- <= 0) {
-            if (vault_state() == VAULT_OPEN) engage_lock();
-            else quiet = 25;
+            // Also when the keys were never unlocked: a session can run on a
+            // server's password, and the screen still shows it.
+            if (!engage_lock()) quiet = 25;
         }
     }
 }
