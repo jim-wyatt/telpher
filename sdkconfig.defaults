@@ -61,6 +61,9 @@ CONFIG_LWIP_TCPIP_TASK_STACK_SIZE=12288
 # WireGuard keeps its own data, and crashes ("Load access fault") on mistaking
 # one for the other. With PPP enabled it stores its pointer elsewhere.
 CONFIG_LWIP_PPP_SUPPORT=y
+# No IPv6: nothing here gives the Tab5 an IPv6 address, so that code would
+# only be more for a hostile network to reach.
+# CONFIG_LWIP_IPV6 is not set
 # Faster downloads: larger receive window.
 CONFIG_LWIP_TCP_WND_DEFAULT=32768
 CONFIG_LWIP_TCP_SND_BUF_DEFAULT=16384

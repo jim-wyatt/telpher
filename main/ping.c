@@ -49,7 +49,7 @@ void ping_run(const char *host)
     cfg.count = 4;
     struct in_addr a = ((struct sockaddr_in *)res->ai_addr)->sin_addr;
     inet_addr_to_ip4addr(ip_2_ip4(&cfg.target_addr), &a);
-    cfg.target_addr.type = IPADDR_TYPE_V4;
+    IP_SET_TYPE_VAL(cfg.target_addr, IPADDR_TYPE_V4); // nothing to set when lwIP is built without IPv6
     freeaddrinfo(res);
     // Room for 8 messages; 4 answers and the end fit with room to spare.
     QueueHandle_t q = xQueueCreate(8, sizeof(reply_t));

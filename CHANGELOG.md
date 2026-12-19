@@ -38,6 +38,7 @@ There is no release yet.
 
 ### Changed
 
+- IPv6 is left out of the firmware (36 KB): nothing gave the Tab5 an IPv6 address.
 - The project is called Telpher; it was first called cyberdeck. Settings, the
   update header and the update server's folder keep the first name, so nothing
   already set up has to change. The firmware file is now `build/telpher.bin`.
