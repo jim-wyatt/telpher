@@ -93,6 +93,17 @@ void term_scroll(int lines);                         // > 0: back in history
 int term_scroll_offset(void);                        // 0 = live screen
 bool term_app_mode(void);                            // a full-screen program is running
 
+// "Claude needs you": a program on the server asked for attention with OSC 9
+// or OSC 777 (desktop notifications in other terminals). Claude Code on the
+// hub sends ESC ] 9 ; Claude ESC \ when it has finished or waits for an
+// answer. The text of the sequence is thrown away unread. The mark goes on at
+// most once a second, however many arrive, and off at the next key that goes
+// to the session (term_key) and in term_reset(). now_ms: any clock in
+// milliseconds; a request that came too soon is shown once a second has
+// passed, so the caller should ask now and then (screen.c does, 60 times a
+// second). Safe from any task.
+bool term_attention(uint32_t now_ms);
+
 // Changes whenever the picture does. The drawing task compares it with the
 // value it saw last, so it need not look at every cell 60 times a second.
 uint32_t term_generation(void);

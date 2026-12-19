@@ -86,6 +86,8 @@ static void fresh(int size)
     s_cursor_visible = true;
     s_altscreen = false;
     s_cursor_shape = 1;
+    s_attn = s_attn_asked = s_attn_ever = false;
+    s_attn_ms = 0;
     s_size = size;
     for (size_t i = 0; i < sizeof(s_shown) / sizeof(s_shown[0]); i++) s_shown[i] = (cell_t){.cp = ' ', .fg = rgb565(COLOR_FG), .bg = rgb565(COLOR_BG)};
     if (!term_init(ROWS[size], COLS[size])) __builtin_trap();
@@ -147,7 +149,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             term_key(&k);
             break;
         }
-        case 4: look(op & 8); break; // what the drawing task does, also upside down
+        case 4: // what the drawing task does, also upside down, and the status bar's mark
+            look(op & 8);
+            term_attention((uint32_t)(op >> 4) * 300);
+            break;
         case 5: {                    // what is sent back to the server
             char out[300];
             while (term_read_output(out, sizeof(out)) > 0) { }

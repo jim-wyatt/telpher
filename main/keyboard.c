@@ -136,11 +136,13 @@ void keys_usb(bool on)
     setting_set(MY_SETTINGS, "usb_keys", on ? NULL : "off");
 }
 
-// The left light shows Shift and Caps Lock, the right one stays off.
-static void show_shift(shift_state_t s)
+// The left light shows Shift (blue) and Caps Lock (purple), the right one is
+// orange while a program on the server asks for you (term_attention()).
+static void show_lights(shift_state_t s, bool wanted)
 {
     const uint8_t blue = s == SHIFT_OFF ? 0 : 255, red = s == SHIFT_LOCK ? 255 : 0;
-    i2c_master_transmit(s_dev, (uint8_t[]){REG_RGB, blue, 0, red}, 4, 20);
+    const uint8_t w = wanted ? 1 : 0;
+    i2c_master_transmit(s_dev, (uint8_t[]){REG_RGB, blue, 0, red, 0, 0, w * 40, w * 255}, 8, 20);
 }
 
 // Look for the keyboard and set it up: raw key events, our own control of the
@@ -167,11 +169,13 @@ static void keyboard_task(void *arg)
     int errors = 0;
     uint32_t next_look = 0;
     shift_state_t shown = SHIFT_OFF;
+    bool shown_wanted = false;
     for (;; vTaskDelay(pdMS_TO_TICKS(s_present ? 5 : 1000))) {
         if (!s_present) {
-            s_present = attach();
+            s_present = attach(); // which also puts both lights out
             errors = 0;
             shown = SHIFT_OFF;
+            shown_wanted = false;
             continue;
         }
         key_event_t k;
@@ -197,9 +201,13 @@ static void keyboard_task(void *arg)
             }
         }
         if (!errors && keymap_repeat(now_ms(), &k)) push(&k);
-        if (keymap_shift() != shown) {
+        // The lights are written only when they change: term_attention()
+        // changes at most once a second, however much a server sends.
+        const bool wanted = term_attention(now_ms());
+        if (keymap_shift() != shown || wanted != shown_wanted) {
             shown = keymap_shift();
-            show_shift(shown);
+            shown_wanted = wanted;
+            show_lights(shown, wanted);
         }
     }
 }
@@ -255,7 +263,14 @@ static void serial_task(void *arg)
             else if (c == '\t') k.code = KEY_TAB;
             else if (c == 0x7f || c == 8) k.code = KEY_BACKSPACE;
             else if (c == 0x14) { // the screen as text: not while it is locked, that would show what the lock hides
-                if (!s_locked) { printf("--- screen\n"); term_dump_text(print_line, NULL); printf("--- end\n"); fflush(stdout); }
+                if (!s_locked) {
+                    static char bar[320];
+                    screen_status_text(bar, sizeof(bar));
+                    printf("--- screen\n");
+                    term_dump_text(print_line, NULL);
+                    printf("--- status %s\n--- end\n", bar);
+                    fflush(stdout);
+                }
                 continue;
             }
             else if (c < 0x20) k = (key_event_t){.code = KEY_CHAR, .cp = c ? c + '`' : ' ', .mods = MOD_CTRL};

@@ -12,11 +12,11 @@
 # The components listed in idf_component.yml (board support, libssh,
 # WireGuard, the Wi-Fi link) need not be repeated here: ESP-IDF adds them.
 idf_component_register(
-    SRCS "main.c" "term.c" "render.c" "keymap.c" "clock_rule.c" "statusbar.c"        # portable core (see test/)
-         "screen.c" "keyboard.c" "board.c" "net.c" "vpn.c" "wifi_ui.c" "shell.c" "ssh.c" "ping.c"
+    SRCS "main.c" "term.c" "render.c" "keymap.c" "clock_rule.c" "statusbar.c" "gesture.c"  # portable core (see test/)
+         "screen.c" "keyboard.c" "touch.c" "board.c" "net.c" "vpn.c" "wifi_ui.c" "shell.c" "ssh.c" "ping.c"
          "update.c" "manifest.c" "vault.c"
     PRIV_REQUIRES libvterm rx8130 ina226 c6_sdio_fix esphome__libsodium argon2
-                  esp_driver_usb_serial_jtag esp_driver_gpio esp_driver_i2c esp_lcd esp_mm
+                  esp_driver_usb_serial_jtag esp_driver_gpio esp_driver_i2c esp_lcd espressif__esp_lcd_touch esp_mm
                   esp_timer esp_wifi esp_netif esp_event nvs_flash lwip pthread app_update esp_app_format
     # Terminal fonts, made by tools/make_term_font.py
     EMBED_FILES "fonts/term10x20.bin" "fonts/term12x24.bin" "fonts/term16x32.bin"

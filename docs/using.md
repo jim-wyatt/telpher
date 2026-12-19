@@ -39,12 +39,22 @@ reaches the symbol at the top right of a key, and more:
 `Esc` and `Tab` have their own keys. `flip` turns the picture upside down, for when the
 keyboard sits on the other side.
 
+**Touch** scrolls too: drag a finger down over the text to see earlier lines, up to come back; the text
+follows the finger line by line. A tap while you are scrolled back returns to the live screen. Touch only
+scrolls: it never types anything, a touch on the status bar or with two fingers does nothing, and it does
+nothing while the Tab5 is locked. It doesn't count as using the Tab5 either: only key presses keep it from
+locking itself, so a touch in a bag can't keep it unlocked. Full-screen programs (vim, htop, tmux) have no
+history to scroll, as with the keys.
+
 ## The status bar
 
 The bottom row of the screen. **Left:** where you are: `tab5`, or `ssh user@name` inside a session.
 **Middle:** the modifier keys that are on (Shift, Ctrl, Alt, Sym), or how far you have scrolled back.
 **Right,** from the inside out:
 
+- ` ✻ ` on orange: a program in the session asks for you, for instance Claude Code when it has finished or waits
+  for an answer (see [Claude Code](#6-claude-code)). It goes at your next key press in the session, or when the
+  session ends. The keyboard's right light is orange as long as it is there.
 - `locked`: the keys wait for your [passphrase](#5-the-passphrase) (also while the lock screen is up).
 - `trial`: a new version has not yet proved itself; see [updates.md](updates.md#what-keeps-it-safe).
 - `VPN`: green when the WireGuard tunnel is up, red when it doesn't answer, grey otherwise.
@@ -52,7 +62,7 @@ The bottom row of the screen. **Left:** where you are: `tab5`, or `ssh user@name
 - the battery (`+` while charging, red below 15%),
 - the time and its zone: `--:--` until the network has told the time, and `UTC` until you set a zone with `tz`.
 
-When the row is full, names are shortened with `…` and the zone and marks go first.
+When the row is full, names are shortened with `…` and the zone and marks go first; ` ✻ ` always stays.
 
 ## 1. Wi-Fi
 
@@ -263,7 +273,8 @@ What goes on while it is locked:
 - **An SSH session that is open keeps running underneath** (a Claude Code session, too), but no key reaches it and
   its picture is not drawn. After you unlock you are back in it. It is not ended, so that it survives a pause.
   If it ends or drops while locked, the Tab5 can't log in again with its key until you unlock: `auto` waits for that.
-- The text size and brightness keys still work.
+- The text size and brightness keys still work. Touch does nothing.
+- If the session asks for you, the lock screen shows the orange ` ✻ ` above `Locked`, without anything of the session.
 - The **WireGuard tunnel keeps running**: its key stays in the Tab5's memory. `lock` removes the means of
   unlocking the keys again (the SSH key, a new tunnel), not the tunnel that is up.
 - The screen dump over USB (Ctrl+T) is silent while locked.
@@ -304,6 +315,13 @@ tab5 > claude
 The first line saves where, the second reconnects later. That computer needs an SSH server, Claude Code, and ideally tmux:
 then the session goes on when the Tab5 loses its connection, and the next `claude` continues where you were. If Claude Code
 isn't installed there, you see `Claude Code is not installed here.` Folder names may only have letters, digits and `~ / . _ -`.
+
+**When Claude needs you.** A program can ask for attention with the escape sequence that other terminals turn into
+a desktop notification, OSC 9 (`ESC ] 9 ; text ESC \`) or OSC 777. The Tab5 then shows an orange ` ✻ ` in the status
+bar and on the lock screen, and lights the keyboard's right light, until you press a key in the session. The text is
+thrown away unread, and the mark comes on at most once a second. Claude Code can send it from a
+[hook](https://docs.claude.com/en/docs/claude-code/hooks) when it stops or needs input. tmux doesn't pass the
+sequence on, so the hook must write it to the terminal of the SSH session itself, not to the one tmux gives Claude Code.
 
 If that computer is Windows with WSL in "mirrored" network mode, its firewall
 blocks connections to WSL until you allow the port, in PowerShell as administrator:

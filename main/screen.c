@@ -17,8 +17,9 @@
  * old pixels. The display hardware reads PSRAM by itself (DMA: a copy engine
  * that works without the CPU), so it never sees what is still in the cache.
  *
- * Works with: term.c (what to draw), render.c (how a cell is drawn),
- * statusbar.c (the bottom row), keymap.c, net.c, board.c, vpn.c, vault.c and
+ * Works with: term.c (what to draw, and the "needs you" mark), render.c (how
+ * a cell is drawn), statusbar.c (the bottom row), touch.c (asks for the flip
+ * and the font size), keymap.c, net.c, board.c, vpn.c, vault.c and
  * update.c (what the status bar shows). docs/how-it-works.md: "Screen".
  */
 #include <stdio.h>
@@ -69,6 +70,11 @@ static char s_left[112];
 static int s_dirty_lo, s_dirty_hi;    // frame-buffer lines touched in this round
 static char s_cover[256];             // the lock screen's text: while set, the terminal is not drawn
 static bool s_cover_changed;
+// The status bar's pieces as text (screen_status_text()); written by the drawing
+// task, read by the keyboard task, so copied in and out under a short lock.
+static char s_status_text[320];
+static portMUX_TYPE s_status_lock = portMUX_INITIALIZER_UNLOCKED;
+static bool s_wanted, s_cover_wanted; // the "needs you" mark (term_attention()): now, and on the lock screen
 
 #define CURSOR_SHIFT 4                // the cursor shape is kept in the cell's attr
 
@@ -92,11 +98,15 @@ static void use_font(int index)
 }
 
 /* ---- Status bar ----------------------------------------------------------- */
-static void put_text(cell_t *row, int col, const char *s, uint32_t color)
+#define BAR_BG  0x1c2833              // the status bar's background
+#define CALL_FG 0x0b0f14              // the "needs you" mark: dark on orange
+#define CALL_BG 0xff7043
+
+static void put_text(cell_t *row, int col, const char *s, uint32_t fg, uint32_t bg)
 {
     while (*s && col < s_cols) {
         const uint32_t cp = render_utf8(&s);
-        row[col++] = (cell_t){.cp = cp, .fg = rgb565(color), .bg = rgb565(0x1c2833)};
+        row[col++] = (cell_t){.cp = cp, .fg = rgb565(fg), .bg = rgb565(bg)};
     }
 }
 
@@ -112,7 +122,7 @@ static void build_status(cell_t *row)
         bat = board_battery();
         net = net_info();
     }
-    for (int c = 0; c < s_cols; c++) row[c] = (cell_t){.cp = ' ', .fg = 0, .bg = rgb565(0x1c2833)};
+    for (int c = 0; c < s_cols; c++) row[c] = (cell_t){.cp = ' ', .fg = 0, .bg = rgb565(BAR_BG)};
 
     // Middle: what the keyboard is doing
     char mods[48], mods_short[24];
@@ -154,14 +164,36 @@ static void build_status(cell_t *row)
         .vpn = v == VPN_NONE ? 0 : v == VPN_UP ? 2 : v == VPN_FAILED ? 3 : 1,
         .locked = vault_state() == VAULT_LOCKED,
         .trial = update_on_trial(),
+        .wanted = s_wanted,
     };
     static status_piece_t pieces[STATUS_MAX_PIECES];
     static const uint32_t COLORS[] = {
         [SC_LABEL] = 0xff7043, [SC_MODS] = 0xf2c45a, [SC_CLOCK] = 0xffffff, [SC_TEXT] = 0xc9d1d9, [SC_DIM] = 0x9aa5b1,
-        [SC_WIFI] = 0x5ea8ff, [SC_OK] = 0x6fd88b, [SC_WARN] = 0xf2c45a, [SC_BAD] = 0xff6b6b,
+        [SC_WIFI] = 0x5ea8ff, [SC_OK] = 0x6fd88b, [SC_WARN] = 0xf2c45a, [SC_BAD] = 0xff6b6b, [SC_CALL] = CALL_FG,
     };
     const int n = status_layout(&in, s_cols, pieces);
-    for (int i = 0; i < n; i++) put_text(row, pieces[i].col, pieces[i].text, COLORS[pieces[i].color]);
+    char text[sizeof(s_status_text)] = "";
+    size_t used = 0;
+    for (int i = 0; i < n; i++) {
+        put_text(row, pieces[i].col, pieces[i].text, COLORS[pieces[i].color], pieces[i].color == SC_CALL ? CALL_BG : BAR_BG);
+        const int w = snprintf(text + used, sizeof(text) - used, "%s[%s]", used ? " " : "", pieces[i].text);
+        if (w > 0) used = used + (size_t)w < sizeof(text) ? used + (size_t)w : sizeof(text) - 1;
+    }
+    taskENTER_CRITICAL(&s_status_lock);
+    memcpy(s_status_text, text, sizeof(text));
+    taskEXIT_CRITICAL(&s_status_lock);
+}
+
+// The status bar as text, for the screen dump over USB (keyboard.c, Ctrl+T), so
+// that a test can see it without a camera: every piece in [ ], left to right.
+void screen_status_text(char *out, size_t n)
+{
+    if (!n) return;
+    const size_t k = n < sizeof(s_status_text) ? n : sizeof(s_status_text);
+    taskENTER_CRITICAL(&s_status_lock); // only a copy in here: nothing that could wait
+    memcpy(out, s_status_text, k);
+    taskEXIT_CRITICAL(&s_status_lock);
+    out[k - 1] = 0;
 }
 
 /* ---- Drawing task ----------------------------------------------------------- */
@@ -189,9 +221,11 @@ static void draw(bool terminal_changed)
         s_redraw_all = false;
     }
     const int x0 = (SCREEN_W - s_cols * s_font.w) / 2;
+    s_wanted = term_attention(esp_timer_get_time() / 1000);
     if (s_cover[0]) { // locked: the terminal's text never gets as far as the cells
-        if (terminal_changed || s_cover_changed) {
+        if (terminal_changed || s_cover_changed || s_cover_wanted != s_wanted) {
             s_cover_changed = false;
+            s_cover_wanted = s_wanted;
             terminal_changed = true;
             const cell_t blank = {.cp = ' ', .fg = rgb565(0xc9d1d9), .bg = rgb565(0x0b0f14)};
             for (int i = 0; i < s_rows * s_cols; i++) s_next[i] = blank;
@@ -205,6 +239,15 @@ static void draw(bool terminal_changed)
                     if (c >= 0) s_next[row * s_cols + c].cp = (unsigned char)p[i];
                 }
                 p += len + (end ? 1 : 0);
+            }
+            // The "needs you" mark, two rows above the text: only the mark, as
+            // nothing of the session may show while locked.
+            const int mark_row = (s_rows - lines) / 2 - 2, mark_col = (s_cols - 3) / 2;
+            if (s_wanted && mark_row >= 0) {
+                const char *m = STATUS_WANTED;
+                for (int c = mark_col; *m && c < s_cols; c++) {
+                    s_next[mark_row * s_cols + c] = (cell_t){.cp = render_utf8(&m), .fg = rgb565(CALL_FG), .bg = rgb565(CALL_BG)};
+                }
             }
         }
     } else if (terminal_changed) {
@@ -323,6 +366,17 @@ void screen_cover(const char *text)
     s_cover_changed = true;
     if (was && !s_cover[0]) s_redraw_all = true; // the terminal's picture is drawn from scratch
     xSemaphoreGive(s_lock);
+}
+
+// For touch.c, which turns finger positions into lines.
+bool screen_view(bool *flip, int *cell_h)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    *flip = s_flip;
+    *cell_h = s_font.h;
+    const bool open = !s_cover[0];
+    xSemaphoreGive(s_lock);
+    return open;
 }
 
 void screen_flip(void)

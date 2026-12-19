@@ -46,6 +46,13 @@ static volatile bool s_snapshot_waiting;
 static char s_out[8192];
 static size_t s_out_len;
 
+// A call for attention (OSC 9 / OSC 777, see term_attention()). volatile: read
+// without the lock by the drawing and keyboard tasks.
+static volatile bool s_attn;        // the mark is on
+static volatile bool s_attn_asked;  // a request came that is not shown yet
+static bool s_attn_ever;            // the mark has been on before, at s_attn_ms
+static uint32_t s_attn_ms;
+
 #define LOCK()   pthread_mutex_lock(&s_lock)
 #define UNLOCK() pthread_mutex_unlock(&s_lock)
 
@@ -149,6 +156,23 @@ static int cb_sb_clear(void *u)
     return 1;
 }
 
+// An OSC ("operating system command", ESC ] number ; text ESC \) that libvterm
+// doesn't know itself. It handles 0, 1 and 2 (window titles, which cb_prop
+// ignores) and 52 (the clipboard, which we don't offer) before this is asked.
+// Only 9 and 777 are taken, and only as a signal: the text comes from the
+// server, so it is neither kept nor shown. libvterm hands the text over in
+// pieces as it arrives (a sequence can be split between two reads from the
+// network); only the last piece, frag.final, counts, so one sequence is one
+// request, and one that is broken off never ends is none.
+static int cb_osc(int command, VTermStringFragment frag, void *u)
+{
+    if (command != 9 && command != 777) return 0; // dropped, as before
+    if (frag.final) s_attn_asked = true;
+    return 1;
+}
+
+static const VTermStateFallbacks FALLBACKS = {.osc = cb_osc};
+
 static const VTermScreenCallbacks CALLBACKS = {
     .damage = cb_damage, .moverect = cb_moverect, .movecursor = cb_movecursor,
     .settermprop = cb_prop, .sb_pushline = cb_pushline, .sb_clear = cb_sb_clear,
@@ -183,6 +207,7 @@ bool term_init(int rows, int cols)
     vterm_output_set_callback(s_vt, cb_output, NULL);
     s_scr = vterm_obtain_screen(s_vt);
     vterm_screen_set_callbacks(s_scr, &CALLBACKS, NULL);
+    vterm_screen_set_unrecognised_fallbacks(s_scr, &FALLBACKS, NULL);
     // The alternate screen is the second picture that full-screen programs
     // (vim, htop) draw on, so that what was there before comes back when they end.
     vterm_screen_enable_altscreen(s_scr, 1);
@@ -244,6 +269,7 @@ void term_reset(void)
     vterm_screen_flush_damage(s_scr);
     s_out_len = 0;
     s_cursor_shape = 1;
+    s_attn = s_attn_asked = false; // the session that asked is over
     UNLOCK();
 }
 
@@ -288,6 +314,7 @@ void term_key(const key_event_t *k)
     LOCK();
     s_offset = 0; // typing jumps back to the live screen
     s_gen++;
+    s_attn = s_attn_asked = false; // somebody is there and answering
     if (k->code == KEY_CHAR) {
         // The classic encoding every server understands: Alt sends ESC first,
         // Ctrl clears the upper bits (Ctrl+C = 0x03). libvterm would send
@@ -346,6 +373,26 @@ void term_scroll(int lines)
     if (o > s_hist_count) o = s_hist_count;
     if (o != s_offset) { s_offset = o; s_gen++; }
     UNLOCK();
+}
+
+// A request is shown only if the mark last went on a second ago or more, so a
+// server that sends thousands can't make it (and the keyboard's light) flicker.
+// Unsigned subtraction gives the right difference also when the clock wraps.
+bool term_attention(uint32_t now_ms)
+{
+    if (!s_attn_asked) return s_attn; // the usual case: no need to wait for the lock
+    LOCK();
+    if (s_attn) {
+        s_attn_asked = false; // already on
+    } else if (s_attn_asked && (!s_attn_ever || now_ms - s_attn_ms >= 1000)) {
+        s_attn = true;
+        s_attn_asked = false;
+        s_attn_ever = true;
+        s_attn_ms = now_ms;
+    }
+    const bool on = s_attn;
+    UNLOCK();
+    return on;
 }
 
 // Read without the lock: one int, and a value that is a moment old does no harm.
