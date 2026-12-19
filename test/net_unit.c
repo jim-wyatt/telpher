@@ -350,6 +350,7 @@ typedef struct {
     bool ax;
     bool hidden; // not in a scan, but can be joined by name
     bool silent; // never answers a join
+    uint8_t ssid33; // the record's last name byte: 0, unless a test wants a name without its end
 } air_t;
 static air_t s_air[40];
 static int s_nair;
@@ -396,7 +397,7 @@ esp_err_t esp_wifi_scan_get_ap_records(uint16_t *n, wifi_ap_record_t *records)
                                 .authmode = s_air[i].auth,
                                 .phy_11ax = s_air[i].ax};
         memcpy(r->ssid, s_air[i].ssid, 32);
-        r->ssid[32] = '\0';
+        r->ssid[32] = s_air[i].ssid33;
     }
     *n = (uint16_t)k;
     return ESP_OK;
@@ -1039,6 +1040,23 @@ static void t_scan(void)
     CHECK(radio_free());
 }
 
+// A record whose name fills all 33 bytes, without a 0 at the end: it is read
+// as its first 32 bytes, not on into the bytes after it.
+static void t_scan_name_without_end(void)
+{
+    char full[33];
+    memset(full, 'x', 32);
+    full[32] = '\0';
+    air(full, "", -40)->ssid33 = 'y';
+    air(full, "", -45)->ssid33 = 'z'; // the same 32 bytes: the same network
+    air("after", "", -50);
+    start(1);
+    net_ap_t aps[4];
+    CHECK(net_scan(aps, 4) == 2);
+    CHECK(!strcmp(aps[0].ssid, full) && aps[0].rssi == -40 && aps[0].channel == 6);
+    CHECK(!strcmp(aps[1].ssid, "after"));
+}
+
 // More networks than records: net.c says how many it has room for.
 static void t_scan_crowded(void)
 {
@@ -1308,6 +1326,7 @@ int main(void)
     RUN(t_saved_full);
     RUN(t_forget);
     RUN(t_scan);
+    RUN(t_scan_name_without_end);
     RUN(t_scan_crowded);
     RUN(t_scan_fails);
     RUN(t_scan_fails_at_start);

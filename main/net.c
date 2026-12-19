@@ -272,6 +272,10 @@ static int scan(net_ap_t *out, int max) // with s_radio held
     const bool ok = esp_wifi_scan_start(NULL, true) == ESP_OK && esp_wifi_scan_get_ap_records(&n, aps) == ESP_OK;
     int count = 0;
     for (int i = 0; ok && i < n && count < max; i++) { // strongest first; list each name once
+        // A name has 32 bytes at most; the 33rd is for the 0 that ends it.
+        // ESP-Hosted copies at most 32 into a zeroed record, but what follows
+        // reads up to that 0, so it is not left to another component.
+        aps[i].ssid[sizeof(aps[i].ssid) - 1] = '\0';
         bool seen = !aps[i].ssid[0]; // hidden
         seen |= !ssid_fits(aps[i].ssid); // see ssid.h
         for (int k = 0; k < count; k++) seen |= !strcmp(out[k].ssid, (char *)aps[i].ssid);
