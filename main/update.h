@@ -14,6 +14,7 @@ bool update_on_trial(void);       // a new version that has not proved itself ye
 // the version before only if the right server itself says this one is broken.
 // Does nothing when there is no trial or it has already been decided.
 void update_trial_check(void);    // the shell calls it when it is free: can this version still fetch updates?
-// "YYYYMMDD.HHMMSS": the UTC time of the build, which also orders versions.
+// "YYYYMMDD.HHMMSS" in UTC, which also orders versions: when tools/publish.py
+// built it, or the time of its commit (CMakeLists.txt).
 const char *update_version(void); // of the running app
 void cmd_update(int argc, char **argv); // the `update` command, called by shell.c

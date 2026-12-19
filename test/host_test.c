@@ -201,6 +201,9 @@ static void clock_unit(void)
     const int64_t v = timegm(&tm), day = 86400, mar1 = v - 12 * 3600 - 34 * 60 - 56;
     FLOOR("from the version", "20270301.123456", "Jan  1 2030", v);
     FLOOR("from the version, constant", "20270301.123456", NULL, 1803904496);
+    // Our builds leave the date out (CONFIG_APP_REPRODUCIBLE_BUILD): it is "".
+    FLOOR("from the version, no build date", "20270301.123456", "", 1803904496);
+    FLOOR("version of another form, no build date", "1.2.3", "", CLOCK_FLOOR_MIN);
     FLOOR("leap day", "20280229.000000", NULL, 1835395200);
     FLOOR("version before the minimum", "20250101.000000", NULL, CLOCK_FLOOR_MIN);
     FLOOR("no version, no date", NULL, NULL, CLOCK_FLOOR_MIN);

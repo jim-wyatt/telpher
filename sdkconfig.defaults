@@ -103,3 +103,11 @@ CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 # interrupt that feeds the display must not wait that long: the panel runs out
 # of pixels and flashes cyan.
 CONFIG_LCD_DSI_ISR_CACHE_SAFE=y
+
+# --- The same image from the same commit --------------------------------------
+# No build date and time in the app and the bootloader, and the folders the
+# source and the build were in are left out, so that anyone can build a release
+# again and compare it bit for bit (docs/releasing.md). The version is the time
+# of the commit (CMakeLists.txt); the clock rule goes by the version, not by
+# the build date.
+CONFIG_APP_REPRODUCIBLE_BUILD=y

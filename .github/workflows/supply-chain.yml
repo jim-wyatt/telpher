@@ -3,6 +3,8 @@ name: Supply chain
 #   hooks  the pre-commit checks over all files, and a secret scan of the whole history
 #   sbom   the bill of materials of a build, its licences, known vulnerabilities (NVD)
 #          and the esp_hosted guard; on a weekly schedule and when the components change
+#   same   the firmware built twice from nothing, in two folders, gives the same
+#          bytes (docs/releasing.md); weekly and when what goes into the image changes
 #   fuzz   the libFuzzer targets of test/libfuzzer/ (test/fuzz.sh), each in a job
 #          of its own: 60 s on a push or pull request, 10 minutes once a week,
 #          when test/fuzz.c (test/run.sh fuzz, which ci.yml runs on every pull
@@ -19,8 +21,9 @@ concurrency:
   group: supply-chain-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  # Decides whether the sbom job runs on a push or pull request: it builds the
-  # whole firmware, which is only worth it when the components may have changed.
+  # Decides whether the sbom and same jobs run on a push or pull request: they
+  # build the whole firmware, which is only worth it when the components (deps)
+  # or anything that goes into the image (firmware) may have changed.
   scope:
     name: what changed
     runs-on: ubuntu-24.04
@@ -29,12 +32,13 @@ jobs:
       contents: read
     outputs:
       deps: ${{ steps.diff.outputs.deps }}
+      firmware: ${{ steps.diff.outputs.firmware }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0 # a push may carry several commits
-      - name: Components, manifests or SBOM entries changed?
+      - name: Components, manifests, SBOM entries or firmware sources changed?
         id: diff
         env:
           EVENT: ${{ github.event_name }}
@@ -54,10 +58,17 @@ jobs:
             else
               deps=false
             fi
+            if grep -q -E '^(main/|components/|bootloader_components/|CMakeLists\.txt|sdkconfig\.defaults|partitions\.csv|dependencies\.lock|\.github/workflows/supply-chain\.yml)' <<<"$files"; then
+              firmware=true
+            else
+              firmware=false
+            fi
           else
             deps=true
+            firmware=true
           fi
           echo "deps=$deps" | tee -a "$GITHUB_OUTPUT"
+          echo "firmware=$firmware" | tee -a "$GITHUB_OUTPUT"
 
   hooks:
     name: hooks and secrets
@@ -169,6 +180,56 @@ jobs:
               echo "::error::$msg"; exit 1
             fi ;;
           esac
+
+  # OpenSSF's build_repeatable: the same commit gives the same images, so that
+  # anyone can check a release (docs/releasing.md). The second build is in
+  # another folder, because a path that slips into the image would differ
+  # there. Without ccache: a rebuilder starts from nothing too.
+  same:
+    name: same image twice
+    needs: scope
+    if: needs.scope.outputs.firmware == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    container: espressif/idf:v6.1.1@sha256:2b4f966c37eaedc19542b0637a5f850b2eff9478d8e858192aa0073d92c2dc91
+    permissions:
+      contents: read
+    env:
+      IDF_CCACHE_ENABLE: 0
+      AGAIN: /tmp/telpher-again
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # In the container git runs as root on folders owned by the runner: without
+      # safe.directory it treats them as no repository at all, and the build
+      # can't take its version from the commit (CMakeLists.txt).
+      - name: A second copy of the checkout, before anything is built
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git config --global --add safe.directory "$AGAIN"
+          cp -a "$GITHUB_WORKSPACE" "$AGAIN"
+      - name: First build
+        shell: bash
+        run: . "$IDF_PATH/export.sh" && idf.py build
+      - name: Second build, in the other folder
+        shell: bash
+        run: . "$IDF_PATH/export.sh" && idf.py -C "$AGAIN" build
+      - name: Same bytes, and the version is the commit's time
+        shell: bash
+        run: |
+          rc=0
+          for f in telpher.bin bootloader/bootloader.bin partition_table/partition-table.bin ota_data_initial.bin; do
+            sha256sum "build/$f" "$AGAIN/build/$f"
+            cmp "build/$f" "$AGAIN/build/$f" || { echo "::error::build/$f differs between the two builds"; rc=1; }
+          done
+          # esp_app_desc_t follows the image and segment headers (24 + 8 bytes)
+          version=$(dd if=build/telpher.bin bs=1 skip=48 count=32 status=none | tr -d '\0')
+          want=$(TZ=UTC git log -1 --date=format-local:%Y%m%d.%H%M%S --format=%cd)
+          echo "version $version, commit time $want"
+          [[ "$version" == "$want" ]] || { echo "::error::the version is $version, not the commit's time $want"; rc=1; }
+          exit "$rc"
 
   fuzz:
     name: fuzz ${{ matrix.target }}

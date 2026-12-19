@@ -49,8 +49,9 @@ int64_t clock_moved(int64_t moved, int64_t net, int64_t now, bool known);
 
 // The earliest time the clock may ever show, in seconds since 1970.
 // No time can be earlier than the build of the running app. version is its
-// version, "YYYYMMDD.HHMMSS" in UTC; date is __DATE__ from the build ("Dec 18
-// 2026"), for versions of another form. Never earlier than CLOCK_FLOOR_MIN.
+// version, "YYYYMMDD.HHMMSS" in UTC, a time before the build; date is __DATE__
+// from the build ("Dec 18 2026", or "" when left out), for versions of another
+// form. Never earlier than CLOCK_FLOOR_MIN.
 int64_t clock_floor(const char *version, const char *date);
 #define CLOCK_FLOOR_MIN 1796083200 // 1 December 2026: no build with this rule is older
 

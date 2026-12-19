@@ -90,10 +90,11 @@ static int64_t from_date(const char *date)
 
 int64_t clock_floor(const char *version, const char *date)
 {
-    // The version is the UTC time when the build was configured, or when
-    // tools/publish.py began it, so the build can only be later. __DATE__ is
-    // the build computer's local date, which can be a day ahead of UTC: a day
-    // less is safe.
+    // The version is a UTC time from before the build: of its commit, of when
+    // tools/publish.py began it, or of when the build was configured
+    // (CMakeLists.txt). __DATE__ is the build computer's local date, which can
+    // be a day ahead of UTC: a day less is safe. Our builds leave the date out
+    // (sdkconfig.defaults), so for them only the version counts.
     int64_t t = from_version(version);
     if (t < 0 && (t = from_date(date)) >= 0) t -= 86400;
     return t > CLOCK_FLOOR_MIN ? t : CLOCK_FLOOR_MIN;
