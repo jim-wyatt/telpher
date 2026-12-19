@@ -57,7 +57,7 @@ void ping_run(const char *host)
     esp_ping_handle_t h;
     if (q && esp_ping_new_session(&cfg, &cb, &h) == ESP_OK) {
         esp_ping_start(h);
-        reply_t r;
+        reply_t r = {0};
         // pdMS_TO_TICKS turns milliseconds into FreeRTOS ticks, its unit of time.
         // Ten seconds without any message means esp_ping has gone quiet: stop.
         while (xQueueReceive(q, &r, pdMS_TO_TICKS(10000)) && r.kind >= 0) {
@@ -66,6 +66,10 @@ void ping_run(const char *host)
         }
         esp_ping_delete_session(h);
         vTaskDelay(pdMS_TO_TICKS(50)); // its task still refers to the queue for a moment
+        // Gone quiet before the end: its task may still be in the middle of the pings and call
+        // back later, into the queue. Better to leave the queue (a few bytes, and only then) than
+        // to free it under that task.
+        if (r.kind >= 0) q = NULL;
     }
     if (q) vQueueDelete(q);
 }

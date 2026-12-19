@@ -10,7 +10,8 @@
  *
  * What matters most: ping_run() always ends, also when esp_ping falls silent or
  * sends more than the queue holds, and leaves nothing behind (the session, the
- * queue, the name lookup's answer).
+ * queue, the name lookup's answer), except the queue when esp_ping's task may
+ * still use it.
  */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
@@ -87,7 +88,7 @@ typedef struct {
     uint32_t ms;
 } event_t;
 static const event_t *s_events;
-static int s_nevents, s_next;
+static int s_nevents, s_next, s_quiet_from = -1; // from this event on, only after ping_run()
 static bool s_all_at_once, s_new_fails;
 static esp_ping_config_t s_cfg;
 static esp_ping_callbacks_t s_cbs;
@@ -111,7 +112,7 @@ static void deliver_one(void)
 }
 static bool ping_task(void)
 {
-    if (!s_starts || s_next == s_nevents) return false; // fallen silent
+    if (!s_starts || s_next == s_nevents || s_next == s_quiet_from) return false; // fallen silent
     deliver_one();
     return true;
 }
@@ -195,18 +196,27 @@ static void t_name_not_found(void)
 }
 
 // esp_ping says nothing more after two answers: ten seconds later, it stops.
+// Its task was only held up, though: later it sends the rest, and the end, into
+// the queue, which must still be there.
 static void t_falls_silent(void)
 {
-    EVENTS({1, 5}, {1, 6});
+    EVENTS({1, 5}, {1, 6}, {0, 0}, {1, 7}, {-1, 0});
+    s_quiet_from = 2;
     const int64_t before = stub_now_us;
     ping_run("host.example");
     CHECK(!strcmp(s_out, "answer from 192.0.2.7 in 5 ms\nanswer from 192.0.2.7 in 6 ms\n"));
     CHECK(stub_now_us - before >= 10 * SEC && stub_now_us - before < 11 * SEC);
-    cleaned_up(__LINE__);
+    CHECK(s_deletes == 1 && s_open_answers == 0);
+    // The task sends the rest. AddressSanitizer stops here if the queue was freed.
+    while (s_next < s_nevents)
+        deliver_one();
+    CHECK(stub_queues[0] && uxQueueMessagesWaiting(stub_queues[0]) == 3);
+    CHECK(!strcmp(s_out, "answer from 192.0.2.7 in 5 ms\nanswer from 192.0.2.7 in 6 ms\n"));
 }
 
 // More at once than the queue holds (8): the rest is dropped, esp_ping's task
-// doesn't wait for room, and ping_run() still ends.
+// doesn't wait for room, and ping_run() still ends. The end was dropped too, so
+// for all ping_run() knows, the task may still use the queue: it stays.
 static void t_more_than_fits(void)
 {
     EVENTS({1, 1}, {1, 2}, {1, 3}, {1, 4}, {1, 5}, {1, 6}, {1, 7}, {1, 8}, {1, 9}, {1, 10},
@@ -218,7 +228,7 @@ static void t_more_than_fits(void)
         lines++;
     CHECK(lines == 8 && strstr(s_out, "in 8 ms\n") && !strstr(s_out, "in 9 ms"));
     CHECK(s_dropped == 3);
-    cleaned_up(__LINE__);
+    CHECK(s_deletes == 1 && s_open_answers == 0 && stub_queues[0]);
 }
 
 static void t_session_fails(void)

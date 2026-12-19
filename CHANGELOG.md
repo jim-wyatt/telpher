@@ -33,6 +33,8 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 - A key that is in flash but can't be read (flash trouble) counted as missing, so a new SSH or
   WireGuard key could be made in its place, which the servers and the hub don't know. Now it counts
   as damaged, and nothing is replaced.
+- `ping`: when esp_ping fell silent for ten seconds in the middle, `ping` freed the queue its task
+  still used for the answers that came later. It now leaves that queue.
 - `usb keys off`: an Esc typed over USB just before typing over USB was switched off could still
   reach the console afterwards.
 - The Wi-Fi screen wiped a password from memory once it was used, but not one cancelled with Ctrl+C
