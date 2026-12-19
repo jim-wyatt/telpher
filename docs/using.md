@@ -1,0 +1,263 @@
+# Using the Tab5
+
+You have flashed the firmware ([getting-started.md](getting-started.md)) and attached the Tab5
+Keyboard. This page goes from the first prompt to a saved server that connects by itself.
+Examples use made-up names: `pc.local` is your computer, `me` your user name on it,
+and addresses in `192.0.2.0/24` (a range reserved for examples) stand for your own.
+
+## The prompt and the keyboard
+
+At the prompt `tab5 >` you type a command and press Enter. `help` lists all commands and `keys` the
+special keys. Editing works as in most shells:
+
+| Key | What it does |
+|---|---|
+| Left, Right, Home, End | move in the line (Home and End are `Sym` + Left and Right) |
+| Up, Down | earlier commands |
+| Tab | complete a command, or after it a saved host's name |
+| Ctrl+A, Ctrl+E | start, end of the line |
+| Ctrl+U, Ctrl+K, Ctrl+W | delete to the start, to the end, one word |
+| Ctrl+L | clear the screen |
+| Ctrl+C | give up what you are typing, or a question the Tab5 asks |
+
+The keyboard has 70 keys and fewer than a PC's, so some are combinations. `Aa` is Shift and `Sym`
+reaches the symbol at the top right of a key, and more:
+
+| Keys | |
+|---|---|
+| Aa | hold: Shift; tap: one capital; double tap: caps lock (tap again to end) |
+| Sym | the symbol at the top right of a key |
+| Sym + 1 … 0, -, + | F1 … F12 |
+| Sym + arrows | Up: Page Up, Down: Page Down, Left: Home, Right: End |
+| Sym + Backspace | Insert |
+| Sym + Aa + up/down | scroll back through earlier text (the status bar shows how far) |
+| Ctrl + Alt + `+` / `-` | text size (the same as `font +` and `font -`): three sizes, up to 128 × 35 characters |
+| Ctrl + Alt + up/down | brightness |
+| Ctrl + Alt + Del | drop the SSH connection, if it hangs |
+| Alt + Enter | new line without sending (Claude Code) |
+
+`Esc` and `Tab` have their own keys. `flip` turns the picture upside down, for when the
+keyboard sits on the other side.
+
+## The status bar
+
+The bottom row of the screen. **Left:** where you are: `tab5`, or `ssh user@name` inside a session.
+**Middle:** the modifier keys that are on (Shift, Ctrl, Alt, Sym), or how far you have scrolled back.
+**Right,** from the inside out:
+
+- `locked`: the keys wait for your [passphrase](#5-the-passphrase).
+- `trial`: a new version has not yet proved itself; see [updates.md](updates.md#what-keeps-it-safe).
+- `VPN`: green when the WireGuard tunnel is up, red when it doesn't answer, grey otherwise.
+- the Wi-Fi name and signal bars,
+- the battery (`+` while charging, red below 15%),
+- the time and its zone: `--:--` until the network has told the time, and `UTC` until you set a zone with `tz`.
+
+When the row is full, names are shortened with `…` and the zone and marks go first.
+
+## 1. Wi-Fi
+
+```text
+tab5 > wifi
+```
+
+This opens a settings screen. Up and Down choose a network, **Enter** connects (it asks for the password
+if it doesn't have one), **F** forgets a saved network, **H** joins a hidden one, **R** scans again,
+**Esc** leaves. The Tab5 remembers 8 networks and joins the strongest one it knows after a restart.
+
+You should see `Connected to <name>. It will be used again whenever it is in range.` and the name and
+signal bars in the status bar. If it fails the screen says why: "not found (too far away, or 5 GHz only?)",
+"wrong password?", or "its security type isn't supported (WPA2 or WPA3 with a password, or open)".
+The Tab5 has a 2.4 GHz radio only: a network that is 5 GHz only never shows up.
+
+`info` shows the state of everything: the Wi-Fi name, address and signal, battery, version.
+
+## 2. The clock
+
+```text
+tab5 > tz EST5EDT,M3.2.0,M11.1.0
+```
+
+The zone is a *POSIX TZ string*: `tz` without an argument shows three examples (US Eastern, US Pacific,
+Central Europe), and you will find yours in lists of "POSIX time zone strings". It is saved. After it,
+`tz` prints the date and time; `date` prints them too.
+
+The Tab5 takes the time from the internet (pool.ntp.org) and keeps it in its clock chip, which has a
+battery of its own. Nobody vouches for that time, and a hostile Wi-Fi could send a wrong one; a time in the future would make
+a WireGuard hub refuse the Tab5 later. So the Tab5 never takes a time from before its app was built, and
+it moves a clock that already has the time by one day at most. If the network's time is further off, the
+console says once `The network's time is ... than this Tab5's clock, so it was not used.`, and `date`
+shows both times and asks `Set the clock to the network's time? (yes/no)`.
+
+## 3. SSH: your first connection
+
+SSH logs you in to another computer; you then work on it as if sitting there. That computer must run an
+SSH server. (On Linux it is usually the package `openssh-server`; on macOS *System Settings, General,
+Sharing, Remote Login*; on Windows, WSL needs its own setup.) The Tab5 reaches it over your Wi-Fi, so both
+must be on the same network, or connected by [WireGuard](#4-wireguard).
+
+### Log in with a password
+
+```text
+tab5 > ssh me@pc.local
+```
+
+You can leave out the user (`ssh pc.local` asks "User name on pc.local:") and add a port: `ssh me@pc.local:2222`.
+It prints `Connecting to pc.local port 22...`.
+
+**The host key question.** Every SSH server has a key that identifies it. The first time you connect, the Tab5 has
+never seen it and shows:
+
+```text
+First connection to pc.local. Its ssh-ed25519 key is
+  SHA256:...
+Trust it and continue? (yes/no)
+```
+
+That line is the server's **fingerprint**. If you can, compare it with the one the server shows (on the
+server: `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`), then type `yes`. The Tab5 saves it. From now on
+it checks the server against that saved key, and if it ever differs it refuses with
+`THE SERVER'S KEY HAS CHANGED - not connecting.` (see [troubleshooting.md](troubleshooting.md#ssh)).
+
+Then it asks `me@pc.local's password:` (what you type isn't shown). Passwords are never stored.
+You are in. `exit` on the server, or Ctrl+Alt+Del on the Tab5, ends the session: `Disconnected.`
+
+### Log in with a key (no password)
+
+The Tab5 makes its own SSH key, once, the first time you ask:
+
+```text
+tab5 > key
+```
+
+It prints one line that starts with `ssh-ed25519` and ends with `tab5`. That is the **public** key: it is
+meant to be given away. Add it, as one line, to `~/.ssh/authorized_keys` on the server:
+
+```bash
+mkdir -p ~/.ssh && chmod 700 ~/.ssh
+echo 'ssh-ed25519 AAAA...the line from the Tab5... tab5' >> ~/.ssh/authorized_keys
+chmod 600 ~/.ssh/authorized_keys
+```
+
+Typing 90 characters by reading them off a screen is easy to get wrong. Easier: connect the Tab5 to your
+computer by USB, run `idf.py -p PORT monitor`, type `key` and Enter in that window, then press
+**Ctrl+T twice**: the Tab5 prints its screen as text there, and you can copy the line.
+
+After that `ssh me@pc.local` logs in without a question. `key new` replaces the key (it asks first):
+servers that knew the old one stop accepting it. The private key never leaves the Tab5.
+
+### Save a server, and connect by itself
+
+```text
+tab5 > host add pc me@pc.local
+tab5 > ssh pc
+tab5 > auto pc
+```
+
+`host add NAME user@address[:port]` saves a host (names up to 15 characters); `host` lists them, `host rm NAME`
+removes one. `ssh pc` then needs only the name.
+
+`auto pc` makes the Tab5 connect to `pc` by itself at every start, and again after a connection drops. It waits for
+Wi-Fi and, if the host is behind the VPN, for the tunnel. After a drop it tries again after 2 seconds, then less and
+less often, up to about every 30. **Any key stops it while it waits**, and you are at the console. `auto off` ends this.
+A session that ends without an error, such as `exit` after a command that worked, returns to the console. One that ends with
+an error counts as a drop: `exit` after a failed command, too, and so does a program like Claude
+Code that the server restarts. Then a key at the "Connecting" line takes you to the console.
+
+`forget-host pc.local` makes the Tab5 forget a server's saved key, for when you reinstalled the server.
+
+### Pin a server's key
+
+For a server you rely on, you can give the Tab5 its key in advance instead of answering the question at the
+first connection. On the server, print the key:
+
+```bash
+cat /etc/ssh/ssh_host_ed25519_key.pub
+```
+
+It prints `ssh-ed25519 AAAA... root@server`. On the Tab5, give the first two words to `host pin`:
+
+```text
+tab5 > host pin pc ssh-ed25519 AAAA...
+Pinned: pc.local port 22 must show ssh-ed25519 SHA256:...
+```
+
+Instead of the `AAAA...` part you can also give the fingerprint, `SHA256:...`
+(`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` prints it). From then on the Tab5 accepts only that key from
+that server, never asks, and refuses with `NOT THE PINNED KEY - not connecting.` otherwise. It also asks the server
+for that type of key only, so the server can't offer another of its keys instead. `host` lists the pins;
+`forget-host` leaves them alone; `host unpin pc` removes one. With a [passphrase](#5-the-passphrase), pinning and
+unpinning ask for it.
+
+## 4. WireGuard
+
+WireGuard is a VPN: an encrypted tunnel to a network you control, so that a computer at home is reachable
+from any Wi-Fi. You need a **WireGuard server that you run** (the *hub*) with a public address or name and
+a UDP port. Setting up a hub is outside this guide (see [wireguard.com](https://www.wireguard.com/quickstart/)).
+The Tab5 is one more *peer* of that hub.
+
+1. On the Tab5, type `vpn`. It prints `This Tab5's WireGuard public key, for the hub:` and the key (it makes
+   one the first time).
+2. On the hub, add the Tab5 as a peer with that key and an address of its own, for example `192.0.2.20/32`.
+3. Tell the Tab5 its address, the hub's public key, where the hub is, and which network to reach through it:
+
+```text
+tab5 > vpn set 192.0.2.20 <the hub's public key> hub.example.com:51820 192.0.2.0/24
+tab5 > ping 192.0.2.1
+tab5 > host add home me@192.0.2.1
+tab5 > auto home
+```
+
+Only that network goes through the tunnel (and it has to contain the Tab5's own address). `vpn` afterwards says
+`Tunnel to hub.example.com:51820: up. We are 192.0.2.20; 192.0.2.0/24 goes through it.`, and `VPN` in the status bar is
+green. `ping` shows `answer from ... in N ms` when it works. The tunnel starts when Wi-Fi is up and waits until the clock is set,
+because WireGuard handshakes carry the time.
+
+## 5. The passphrase
+
+```text
+tab5 > passphrase set
+```
+
+encrypts this Tab5's SSH and WireGuard private keys. From then on it asks for the passphrase at every
+start, before `auto` connects. Ctrl+C skips it: the console works, and the question comes back when a key is needed.
+Passwords for `ssh` are never stored. Other commands: `passphrase` (unlock, or see if there is one),
+`passphrase off` (store the keys without one again; asks for the passphrase), `passphrase forget`.
+
+Choose a good one (at least 8 characters; five random words are good): somebody who has the Tab5 can
+copy the encrypted keys and try passphrases on a fast computer. Nobody can recover it. If you forget it,
+`passphrase forget` deletes the keys, and you add the new ones to your servers and the hub. Checking it takes the Tab5
+about two seconds, on purpose.
+
+## 6. Claude Code
+
+[Claude Code](https://claude.com/claude-code) needs a full computer, so `claude` connects to one over SSH and starts it
+there:
+
+```text
+tab5 > claude me@pc.local ~/projects/demo
+tab5 > claude
+```
+
+The first line saves where, the second reconnects later. That computer needs an SSH server, Claude Code, and ideally tmux:
+then the session goes on when the Tab5 loses its connection, and the next `claude` continues where you were. If Claude Code
+isn't installed there, you see `Claude Code is not installed here.` Folder names may only have letters, digits and `~ / . _ -`.
+
+If that computer is Windows with WSL in "mirrored" network mode, its firewall
+blocks connections to WSL until you allow the port, in PowerShell as administrator:
+
+```powershell
+New-NetFirewallHyperVRule -Name tab5-ssh -DisplayName "SSH from the Tab5" -Direction Inbound `
+  -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol TCP -LocalPorts 22 `
+  -RemoteAddresses <the Tab5's address>
+```
+
+## 7. Updates
+
+New versions can be installed over the network, from your own server: [updates.md](updates.md). The Tab5
+you flash yourself over USB is the starting point; `update` needs the signing key from
+[getting-started.md](getting-started.md#7-the-update-key-recommended).
+
+## The text size and the screen
+
+`font +` and `font -` change the text size (also Ctrl+Alt with `+` and `-`). `clear` empties the screen, `restart` starts the Tab5 again.
+`info` prints the screen size in characters and the font.

@@ -1,11 +1,16 @@
 # Cyberdeck
 
-A console and SSH client for the [M5Stack Tab5](https://docs.m5stack.com/en/core/Tab5)
-with its [keyboard](https://docs.m5stack.com/en/tab5/Tab5_Keyboard). Its terminal
-is good enough for vim, tmux, htop and Claude Code, running on a computer you
+[![Status: experimental](https://img.shields.io/badge/status-experimental-orange)](#status)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
+[![ESP-IDF v6.1.1](https://img.shields.io/badge/ESP--IDF-v6.1.1-red)](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32p4/)
+[![Board: M5Stack Tab5 (ESP32-P4)](https://img.shields.io/badge/board-M5Stack%20Tab5%20(ESP32--P4)-lightgrey)](https://docs.m5stack.com/en/core/Tab5)
+
+A pocket terminal: firmware that turns the [M5Stack Tab5](https://docs.m5stack.com/en/core/Tab5)
+tablet and its [keyboard](https://docs.m5stack.com/en/tab5/Tab5_Keyboard) into a console and
+SSH client. Its terminal is good enough for vim, tmux, htop and Claude Code, running on a computer you
 reach over Wi-Fi, if you like through a built-in WireGuard tunnel.
 
-![vim with coloured source code, as the Tab5 shows it](docs/screen.png)
+![vim with coloured source code, drawn on a PC with the Tab5's own drawing code](docs/screen.png)
 
 - **SSH** with a key or a password, server key checking, and automatic
   reconnection to one saved host.
@@ -18,75 +23,92 @@ reach over Wi-Fi, if you like through a built-in WireGuard tunnel.
 - **Updates over the network**, signed with a key of your own. A version that
   doesn't work is undone by itself.
 
+## Why
+
+A small tablet with a real keyboard makes a good screen for a computer that lives somewhere
+else: a desk at home, a server, a cloud machine. The Tab5 hardware is up to it, but it comes with
+demo software, not a terminal. This firmware makes it one, and nothing else: no apps, no
+accounts, and every part of it is a C file you can read ([how it works](docs/how-it-works.md)).
+
+## Status
+
+**Experimental.** It has been tested on one Tab5 only, and there are no stable releases yet:
+you build it from source, and things may still change. It is not a finished product.
+It is also **source only**: there are no ready-made firmware images to download, so
+you build your own (the guide takes you through it).
+
+It was tested on the Tab5 with the ST7121 display (look at the sticker on the back), an
+ESP32-P4 chip revision 1.3, and the Wi-Fi chip's factory firmware (1.4.1). Other
+versions may work; please say so in an issue, whether it did or not.
+
 ## What you need
 
-- An M5Stack Tab5 and the Tab5 Keyboard. There is **no on-screen keyboard**; without
-  the Tab5 Keyboard you can only type from a computer over USB.
-- A computer with [ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32p4/get-started/)
-  **v6.1.1**, on Linux or on Windows with WSL. There are no ready-made downloads.
-
-It has been tested on one Tab5 only: the version with the ST7121 display, an
-ESP32-P4 revision 1.3, and the Wi-Fi chip's factory firmware (1.4.1). Others
-may work; please say so in an issue, whether it did or not.
+- An **M5Stack Tab5** and the **Tab5 Keyboard**, M5Stack's keyboard accessory for it. There is **no on-screen
+  keyboard**; without the Tab5 Keyboard you can only type from a computer over USB.
+- A **USB-C cable that carries data**, not one that only charges. The Tab5's
+  USB-C port is used for installing the software and for charging.
+- A **computer** to build and install from. Linux is what this was developed on; macOS and
+  Windows should work, because Espressif's tools do, but are not tested here.
+  It needs [ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32p4/get-started/)
+  **v6.1.1** (Espressif's development kit for its chips) and a command line you
+  are comfortable with. You can work in VS Code or from a terminal.
+- To be useful afterwards: a computer with an **SSH server** to log in to. Optional:
+  a **WireGuard server** (the "hub") to reach that computer from other networks.
 
 ## Install
 
-**1. ESP-IDF**, if you don't have it:
+The full guide, step by step and for each system, is in
+[docs/getting-started.md](docs/getting-started.md). In short:
 
-```bash
-mkdir -p ~/esp && cd ~/esp
-git clone -b v6.1.1 --recursive https://github.com/espressif/esp-idf.git
-cd esp-idf && ./install.sh esp32p4
-```
+1. Install ESP-IDF **v6.1.1**: [Linux](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32p4/get-started/linux-setup.html),
+   [macOS](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32p4/get-started/macos-setup.html),
+   [Windows](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32p4/get-started/windows-setup.html),
+   or the [VS Code extension](https://docs.espressif.com/projects/vscode-esp-idf-extension/en/latest/installation.html).
+   In every new terminal, activate it first; afterwards `idf.py --version` prints `ESP-IDF v6.1.1`.
+2. Get this repository and open its folder in your terminal.
+3. Optional but recommended, once: make the key that signs updates (without it, the Tab5 can't
+   install updates over the network):
+   `tools/publish.py --key`
+4. Connect the Tab5's USB-C port to the computer and find its port (on Linux `/dev/ttyACM0`).
+5. Save what is on the Tab5 now, because the next step replaces it (a few minutes, 16 MB):
 
-In every new terminal, load it with `. ~/esp/esp-idf/export.sh`.
+   ```bash
+   esptool --chip esp32p4 -p /dev/ttyACM0 -b 921600 read-flash 0 ALL my-tab5.bin
+   ```
 
-**2. Connect** the Tab5's USB-C port. It appears as `/dev/ttyACM0`. If you get
-"permission denied", run `sudo usermod -aG dialout $USER` and log in again.
-With WSL, pass it on from Windows first, using
-[usbipd-win](https://github.com/dorssel/usbipd-win): `usbipd list`, then
-`usbipd bind --busid 1-1` (once, as administrator) and
-`usbipd attach --wsl --busid 1-1 --auto-attach`, with your own bus number.
+6. Build and install:
 
-**3. Back up what is on the Tab5.** Installing replaces M5Stack's software.
-This saves all of it, including any Wi-Fi password it holds:
+   ```bash
+   idf.py -p /dev/ttyACM0 flash monitor
+   ```
 
-```bash
-esptool --chip esp32p4 -p /dev/ttyACM0 -b 921600 read-flash 0 ALL my-tab5.bin
-```
+   The first build downloads libraries and takes a few minutes. Afterwards the Tab5's screen shows
+   a `tab5 >` prompt. `Ctrl+]` leaves the monitor.
 
-To go back one day: `esptool --chip esp32p4 -p /dev/ttyACM0 -b 921600 write-flash 0 my-tab5.bin`.
-
-**4. Build and install**, in this repository's folder. The first build downloads
-the libraries and takes a few minutes.
-
-```bash
-idf.py -p /dev/ttyACM0 flash monitor
-```
-
-`Ctrl+]` ends the monitor. Keys typed there arrive on the Tab5 as well.
-
-If the Tab5 doesn't respond to flashing, put it into download mode: turn it off
-(double-click the power button), connect USB, then hold the power button for
-about 2 seconds, until the green light blinks quickly.
+**Step 6 replaces M5Stack's software on the Tab5**; step 5 is how you get it back. If the Tab5
+doesn't respond to flashing, the [guide](docs/getting-started.md#if-flashing-fails-download-mode) explains download mode.
 
 ## First steps
+
+On the Tab5, with the keyboard attached. Each line is typed at the `tab5 >` prompt and sent with Enter:
 
 ```text
 tab5 > wifi                                  choose a network
 tab5 > tz EST5EDT,M3.2.0,M11.1.0             your time zone; until then the clock shows UTC
-tab5 > ssh me@pc.local                   connect
+tab5 > key                                   this Tab5's public key: add it to the server
+tab5 > ssh me@pc.local                       connect
 ```
 
 On the first connection you see the server's key fingerprint and decide
-whether to trust it. To log in without a password, type `key` and add the line
-it prints to `~/.ssh/authorized_keys` on the server.
+whether to trust it. To log in without a password, add the line that `key` prints to
+`~/.ssh/authorized_keys` on the server. [docs/using.md](docs/using.md) explains
+each step, and the Wi-Fi, the clock, WireGuard, the passphrase and Claude Code.
 
 | Command | What it does |
 |---|---|
 | `ssh user@host[:port]` | open a session; after `host add pc me@pc.local`, just `ssh pc` |
-| `host` | list, add and remove saved hosts |
-| `key` | this Tab5's public key |
+| `host` | list, add and remove saved hosts; `host pin` ties a server to one key |
+| `key` | this Tab5's public key; `key new` makes a new one |
 | `forget-host host` | accept a server's new identity, after its key has changed |
 | `auto pc` | connect to the saved host `pc` at startup and after a drop; `auto off` stops that |
 | `claude user@host [folder]` | Claude Code on that computer; after the first time just `claude` |
@@ -98,10 +120,6 @@ it prints to `~/.ssh/authorized_keys` on the server.
 | `font +`, `font -`, `flip` | text size, picture upside down |
 | `clear`, `restart` | empty the screen; start again |
 | `keys`, `help` | special keys, all commands |
-
-### The bottom row
-
-Left: where you are (`tab5`, or `ssh user@name` with the name you typed). Middle: Shift, Ctrl, Alt, Sym, or how far you have scrolled back. Right: `VPN` (green when the tunnel is up), the signal bars and name of the Wi-Fi, the battery (`+` while charging, red below 15%), and the time with its zone (`UTC` until you set one with `tz`; `--:--` until the network has told the time). `locked` means the keys wait for your passphrase, and `trial` that a new version has not yet proved itself. When the row is full, names are shortened with `…` and the zone and marks go first.
 
 ### Special keys
 
@@ -117,78 +135,10 @@ Left: where you are (`tab5`, or `ssh user@name` with the name you typed). Middle
 | Ctrl + Alt + Del | drop the SSH connection |
 | Alt + Enter | new line without sending (Claude Code) |
 
-### Wi-Fi
-
-In the `wifi` screen, Enter connects, F forgets a network, H joins a hidden
-one, R scans again and Esc leaves. The Tab5 has a 2.4 GHz radio only: a network
-that is 5 GHz only never shows up.
-
-### The clock
-
-The Tab5 takes the time from the internet and keeps it in its clock chip, which
-has a battery of its own. Nobody vouches for that time, and a hostile Wi-Fi
-could send a wrong one; a time in the future would make the WireGuard hub
-refuse the Tab5 later. So the Tab5 never takes a time from before its app was
-built, and it moves a clock that already has the time by one day at most. If
-the network's time is further off, the console says so once, and `date` shows
-both times and asks whether to take the network's.
-
-### WireGuard
-
-You need a WireGuard server (a "hub") that you control. `vpn` shows this Tab5's
-public key: add it on the hub as a peer with an address of its own, for example
-`192.0.2.20/32`. Then tell the Tab5 its address, the hub's public key, where the
-hub is, and which network to reach through it:
-
-```text
-tab5 > vpn set 192.0.2.20 <the hub's public key> hub.example.com:51820 192.0.2.0/24
-tab5 > ping 192.0.2.1
-tab5 > host add home me@192.0.2.1
-tab5 > auto home
-```
-
-Only that network goes through the tunnel. `auto` waits for the Wi-Fi and, if
-the host is behind it, for the tunnel. After a drop it tries again in
-2 seconds, then less and less often, up to about every 30. Any key stops it while it
-waits. A session that ends without an error, such as `exit` after a command
-that worked, returns to the console. One that ends with an error counts as a
-drop: `exit` after a failed command, too, and so does a program like Claude
-Code that the server restarts. Then a key at the "Connecting" line takes you
-to the console.
-
-### Passphrase
-
-`passphrase set` encrypts this Tab5's SSH and WireGuard private keys. From then
-on it asks for the passphrase at every start, before `auto` connects. Ctrl+C
-skips it: the console works, and the question comes back when a key is needed.
-`passphrase off` removes it again.
-
-Choose a good one, for example five random words: somebody who has the Tab5 can
-copy the encrypted keys and try passphrases on a fast computer. Nobody can
-recover it. If you forget it, `passphrase forget` deletes the keys, and you add
-the new ones to your servers and the hub.
-
-### Claude Code
-
-[Claude Code](https://claude.com/claude-code) needs a full computer, so `claude`
-connects to one over SSH and starts it there. That computer needs an SSH
-server, Claude Code, and ideally tmux: then the session goes on when the Tab5
-loses its connection, and the next `claude` continues where you were.
-
-If that computer is Windows with WSL in "mirrored" network mode, its firewall
-blocks connections to WSL until you allow the port, in PowerShell as
-administrator:
-
-```powershell
-New-NetFirewallHyperVRule -Name tab5-ssh -DisplayName "SSH from the Tab5" -Direction Inbound `
-  -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol TCP -LocalPorts 22 `
-  -RemoteAddresses <the Tab5's address>
-```
-
 ## If you lose the Tab5
 
 The Wi-Fi passwords, the saved hosts and, unless you have set a
-[passphrase](#passphrase), the SSH and WireGuard keys are stored **without
+[passphrase](docs/using.md#5-the-passphrase), the SSH and WireGuard keys are stored **without
 encryption**. Anyone who has the board and a USB cable can read them. While it
 is switched on and unlocked, the passphrase doesn't help either. And if you get
 it back, don't type the passphrase before you have installed the software again
@@ -197,46 +147,45 @@ over USB: it could have been replaced by one that listens.
 Remove its line from `authorized_keys` on every server and its peer from the WireGuard
 hub, and change the Wi-Fi password. SSH passwords are never stored.
 
-## How it works
+## More
 
-[docs/how-it-works.md](docs/how-it-works.md) explains the keyboard, the drawing,
-SSH and the tunnel, and which file does what.
+- [docs/getting-started.md](docs/getting-started.md): from an empty computer to a working Tab5.
+- [docs/using.md](docs/using.md): the keyboard, Wi-Fi, SSH, the clock, WireGuard, the passphrase, Claude Code.
+- [docs/updates.md](docs/updates.md): installing new versions over the network.
+- [docs/troubleshooting.md](docs/troubleshooting.md): what the Tab5 prints when something is wrong, and what to do.
+- [docs/how-it-works.md](docs/how-it-works.md): which file does what, for developers.
+- [SECURITY.md](SECURITY.md): reporting a vulnerability.
 
 ## Tests
 
-The terminal, keymap, renderer, SSH client and signature check are plain C and
-run on a Linux computer without the board:
+The terminal, keymap, renderer, SSH client and signature check are plain C and run on a
+Linux computer without the board. They need `gcc`, OpenSSL and libsodium (`libsodium23`), and
+[uv](https://docs.astral.sh/uv/) for `shot`; the checks that use libsodium's headers need a firmware build
+first, which downloads them. `test/ssh.sh` also needs an SSH server and libssh's headers:
+on Debian or Ubuntu, `sudo apt install openssh-server libssh-dev libsodium-dev`.
 
 ```bash
 test/run.sh                                  # keymap, key encoding, terminal
 test/run.sh fuzz                             # hostile terminal output, with memory checks
-test/update.sh                               # which updates are accepted (after a build; needs libsodium)
-test/vault.sh                                # the passphrase (after a build; needs libsodium)
-test/ssh.sh                                  # the SSH client against a real sshd (see the script)
+test/update.sh                               # which updates are accepted (after a build)
+test/vault.sh                                # the passphrase (after a build)
+test/ssh.sh                                  # the SSH client against a real sshd
 SECS=3 test/run.sh shot vim.png vim README.md   # any program, as the Tab5 would show it
 test/deck.py 'info\r'                        # type on a real Tab5 over USB and print its screen
 ```
 
 ## Checks before a commit
 
-`.pre-commit-config.yaml` lists the checks: secrets (gitleaks), GitHub workflows
-(actionlint, zizmor), shell (shellcheck), Python (ruff), C (cppcheck), the fast unit tests
-and the site check. A normal commit takes a few seconds. Nothing is installed system-wide:
+`.pre-commit-config.yaml` lists the checks (secrets, GitHub workflows, shell, Python, C, the fast
+unit tests, the site). Nothing is installed system-wide:
 
 ```bash
-uvx pre-commit install          # once per clone: commit, commit message and push hooks
+uvx pre-commit install          # once per clone
 uvx pre-commit run --all-files  # everything, without committing
-uvx pre-commit run --hook-stage pre-push --all-files   # the slow tests too
 ```
 
-The first run downloads and builds the tools; after that it works offline.
-Before a push the slow tests run (fuzz, `test/update.sh`, `test/vault.sh`,
-`test/ssh.sh`), each only if the files it covers changed.
-
-Optional: a list of words that must not appear in a commit (names, addresses), one per
-line, in `~/.config/tab5/private-words` (or the file named in `TAB5_PRIVATE_WORDS`). The
-list stays outside the repository, and the check never prints the word it found.
-Without the list the check is skipped.
+The slow tests run before a push. A word list of names that must not appear in a commit can live
+outside the repository, in `~/.config/tab5/private-words`.
 
 ## Licence
 

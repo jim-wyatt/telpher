@@ -157,6 +157,7 @@ figcaption { margin-top: 1rem; }
 main > section + section { border-top: 1px solid var(--line); padding: calc(2 * var(--row)) 0 var(--row); }
 h2 { margin-bottom: var(--row); font-size: 1.25rem; text-wrap: wrap; text-transform: lowercase; }
 .out { max-width: 80ch; min-width: 0; overflow-wrap: break-word; }
+.placeholder { padding: 1.5rem; border: 1px dashed var(--line); color: var(--dim); }
 .out h3 { margin: calc(2 * var(--row)) 0 var(--row); color: var(--yellow); font-size: 1rem; }
 .out > h3:first-child, article:first-child h3 { margin-top: 0; }
 article h3 { margin-bottom: 0; }

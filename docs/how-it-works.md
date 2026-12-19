@@ -1,5 +1,13 @@
 # How it works
 
+For developers. Which file does what, and why some things are the way they are. If you only want to
+use the Tab5, you need [getting-started.md](getting-started.md) and [using.md](using.md).
+
+The code is C for **ESP-IDF** (Espressif's development kit, which brings FreeRTOS, the network stack and the
+build tool `idf.py`) on the Tab5's ESP32-P4 chip. Libraries come from the ESP Component Registry
+([main/idf_component.yml](../main/idf_component.yml)): M5Stack's board support, libssh, WireGuard and the
+Wi-Fi link to the ESP32-C6.
+
 | File | Job |
 |---|---|
 | `main/term.c` | the terminal: libvterm, 1000 lines of history, key encoding |
@@ -12,14 +20,19 @@
 | `main/ssh.c` | the SSH client |
 | `main/vpn.c` | the WireGuard tunnel |
 | `main/vault.c` | the SSH and WireGuard private keys, behind a passphrase if there is one |
-| `main/update.c`, `main/manifest.c` | updates: download and trial; signature check |
+| `main/update.c`, `main/manifest.c` | updates: download and trial (a new version is kept only once it has worked); signature check |
 | `main/net.c`, `main/wifi_ui.c` | Wi-Fi and network time; the Wi-Fi settings screen |
 | `main/clock_rule.c` | which network time the clock may take |
-| `main/board.c` | battery, clock, settings in flash (NVS) |
+| `main/board.c` | battery, clock, settings in flash (NVS: ESP-IDF's key-value store in its own flash area) |
 | `main/fonts/` | character bitmaps from DejaVu Sans Mono (`tools/make_term_font.py`) |
 | `components/libvterm/` | the terminal emulator core from Neovim, with some memory bugs fixed |
 | `components/argon2/` | builds the part of libsodium that turns a passphrase into a key |
+| `components/ina226/` | driver for the INA226 chip that measures the battery's voltage and current (address 0x41); its own README has the API |
+| `components/rx8130/` | driver for the RX8130CE clock chip (address 0x32), which keeps the time with its own battery; its own README has the API |
 | `components/c6_sdio_fix/`, `bootloader_components/` | workarounds for this board, explained in the files |
+| `tools/publish.py` | builds, signs and uploads an update ([updates.md](updates.md)) |
+| `test/` | tests that run on a PC; see the README |
+| `site/` | the project's web page, built from the README by `site/build.py` |
 
 ## Hardware
 
@@ -28,7 +41,7 @@
 | Tab5 Keyboard | STM32F030 on its own I2C bus: SDA GPIO0, SCL GPIO1, address 0x6D; interrupt GPIO50 (low = events waiting) |
 | Display | 720 × 1280 MIPI-DSI panel used in landscape; frame buffer in PSRAM |
 | ESP32-C6 | Wi-Fi over SDIO (ESP-Hosted) |
-| INA226, RX8130CE | battery level; clock |
+| INA226, RX8130CE | battery level (`components/ina226`); clock (`components/rx8130`) |
 
 ## Keyboard
 
@@ -63,7 +76,7 @@ cyan: `CONFIG_LCD_DSI_ISR_CACHE_SAFE`.
 
 ## WireGuard
 
-The Tab5 calls the hub over UDP and sends a small packet every 25 seconds to
+The Tab5 calls the hub (the WireGuard server you run) over UDP and sends a small packet every 25 seconds to
 keep the way back open, so no router needs an open port for it. Handshakes
 carry the time, so the tunnel waits until the clock is set.
 

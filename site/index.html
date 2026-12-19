@@ -17,10 +17,12 @@
 <header class="bar">
 <a class="bar-name" href="#main">{{name}}</a>
 <nav aria-label="Page">
+<a href="#why">Why</a>
 <a href="#what">What it does</a>
 <a href="#need">What you need</a>
 <a href="#install">Install</a>
 <a href="#first-steps">First steps</a>
+<a href="#guides">Guides</a>
 <a href="#under-the-hood">Under the hood</a>
 <a href="#lost">If you lose it</a>
 </nav>
@@ -36,7 +38,7 @@
 <a class="key go" href="#install">Install</a>
 <!-- if repo_url --><a class="key" href="{{repo_url}}">Source</a><!-- end -->
 </p>
-<p class="small">Source only: you build it with ESP-IDF. Tested on one Tab5. Not connected with M5Stack, Espressif or Anthropic.</p>
+<p class="small"><strong>Experimental</strong>: tested on one Tab5, no stable releases yet. Source only: you build it yourself with ESP-IDF, and there are no ready-made images. Not connected with M5Stack, Espressif or Anthropic.</p>
 </div>
 
 <figure class="device">
@@ -44,7 +46,7 @@
 <!-- The player replaces what is in here. The picture leaves the last row
      empty, where the Tab5 draws its status bar; the small SVG fills it in. -->
 <div id="player">
-<img src="assets/screen.png" width="1280" height="720" alt="vim with coloured source code, as the Tab5 shows it">
+<img src="assets/screen.png" width="1280" height="720" alt="vim with coloured source code, drawn on a PC with the Tab5's drawing code">
 <svg class="status" viewBox="0 0 1280 24" preserveAspectRatio="none" aria-hidden="true" focusable="false">
 <rect width="1280" height="24"/>
 <text class="left" x="12" y="18">ssh me@pc.local</text>
@@ -145,7 +147,7 @@
 <button type="button" class="key" data-font="1" aria-label="font + (larger)">font +</button>
 <button type="button" class="key" id="player-pause" aria-pressed="false">pause</button>
 </div>
-<figcaption>A drawing of the Tab5, with vim as the firmware shows it. The lit keys are the way out of vim.</figcaption>
+<figcaption>A drawing of the Tab5 that plays a recording of its terminal, vim or tmux: the buttons switch between them. The lit keys are the way out of vim. Until the player starts, and without scripts, you see a still picture of vim instead, drawn on a PC; its colours differ from the recording's.</figcaption>
 </figure>
 
 <details id="player-words" hidden>
@@ -161,6 +163,15 @@
 </dd>
 </dl>
 </details>
+</section>
+
+<section id="why" aria-labelledby="why-title">
+<h2 id="why-title"><span class="ps1" aria-hidden="true"><b>tab5</b> &gt; </span>Why</h2>
+<div class="out">
+<!-- readme: Why -->
+<h3>Status</h3>
+<!-- readme: Status | base=3 -->
+</div>
 </section>
 
 <section id="what" aria-labelledby="what-title">
@@ -188,6 +199,30 @@
 <h2 id="first-steps-title"><span class="ps1" aria-hidden="true"><b>tab5</b> &gt; </span>First steps</h2>
 <div class="out">
 <!-- readme: First steps -->
+</div>
+</section>
+
+<section id="guides" aria-labelledby="guides-title">
+<h2 id="guides-title"><span class="ps1" aria-hidden="true"><b>tab5</b> &gt; </span>Guides</h2>
+<div class="out">
+<p>The guides are for someone who has never flashed an embedded device, but can use a command line.</p>
+<ul>
+<li><a href="repo:docs/getting-started.md">Getting started</a>: from an empty computer to a working Tab5, on Linux, macOS and Windows.</li>
+<li><a href="repo:docs/using.md">Using the Tab5</a>: the keyboard, Wi-Fi, SSH, the clock, WireGuard, the passphrase, Claude Code.</li>
+<li><a href="repo:docs/updates.md">Updates over the network</a>: your own signing key and server.</li>
+<li><a href="repo:docs/troubleshooting.md">Troubleshooting</a>: what the Tab5 prints when something is wrong, and what to do.</li>
+<li><a href="repo:docs/how-it-works.md">How it works</a>: which file does what.</li>
+</ul>
+</div>
+</section>
+
+<section id="photos" aria-labelledby="photos-title">
+<h2 id="photos-title"><span class="ps1" aria-hidden="true"><b>tab5</b> &gt; </span>Photos</h2>
+<div class="out">
+<!-- PLACEHOLDER: real photos of the device go here, as plain files in site/assets/photos/
+     (check.py doesn't count that folder). Needed: the Tab5 with its keyboard running a session;
+     the USB-C port with the cable; the sticker on the back that shows the display version. -->
+<p class="placeholder">Photos of the real device are still to come: the Tab5 with its keyboard in use, the USB-C port, and the sticker that shows the display version.</p>
 </div>
 </section>
 

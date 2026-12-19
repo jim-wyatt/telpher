@@ -1,21 +1,30 @@
 # Updates over the network
 
-The app can't compile itself, but it can install a version that was built
-elsewhere. The flash holds two copies of it ([partitions.csv](../partitions.csv)):
-the one that runs downloads the other, then restarts into it. The old version
-stays until the new one has proved itself.
+The Tab5 can't compile itself, but it can install a version that was built
+on your computer. You build and **sign** it there (a signature is a short code that only
+the holder of your private key can make), put two files on a server, and type `update`.
+The two files are the **image**, the program itself, and the **manifest**, a small
+signed text that says which version it is, how big, and its checksum. The flash holds two copies of the program
+([partitions.csv](../partitions.csv)): the one that runs downloads the other, then restarts
+into it. The old version stays until the new one has proved itself (it is "on trial", below).
 
 ```text
 your computer: build, sign  --ssh-->  server: two files  --ssh-->  Tab5: check, install, restart
 ```
 
-Until you have made a signing key, updates are switched off and `update` says so.
+Until you have made a signing key, updates are switched off and `update` says
+`Updates are off: it was built without a signing key`. Everything about the key is in
+[getting-started.md](getting-started.md#7-the-update-key-recommended).
 
 ## Set it up once
 
 You need a server that both your computer and the Tab5 can reach over SSH, with
-the Tab5's public key (`key`) in its `~/.ssh/authorized_keys`. It can be the
-same computer you build on. Have ESP-IDF loaded (`. ~/esp/esp-idf/export.sh`).
+the Tab5's public key (`key`) in its `~/.ssh/authorized_keys`
+([how](using.md#log-in-with-a-key-no-password)). It can be the
+same computer you build on. It only stores the two files; it needs no special software.
+On your computer you need ESP-IDF activated (the script publishing runs `idf.py`),
+Python 3, `openssl` 3 and an `ssh` command. Publishing has been used on Linux; on macOS it
+should work, and on Windows use WSL.
 
 1. `tools/publish.py --key` makes the signing key,
    `~/.config/tab5/cyberdeck-signing.pem`. Keep it private and **back it up**:
@@ -24,20 +33,26 @@ same computer you build on. Have ESP-IDF loaded (`. ~/esp/esp-idf/export.sh`).
 2. `idf.py flash` over USB, so that the Tab5 knows that public half. Saved
    networks, hosts and keys stay.
 3. Put the arguments `ssh` needs to reach your server into
-   `~/.config/tab5/publish`, for example `-i ~/.ssh/some-key user@server`. It
-   must log in without asking for anything.
-4. On the Tab5: `host add hub user@server`, then `update from hub`.
+   `~/.config/tab5/publish`, one line, for example `-i ~/.ssh/some-key me@pc.local`. It
+   must log in without asking for anything (a key, no password). The files go into the folder
+   `cyberdeck` in that account's home folder; the script makes it.
+4. On the Tab5: `host add builds me@pc.local`, then `update from builds`. (`builds` is just a name you choose.
+   It is the address the *Tab5* uses, which may differ from the one your computer uses.)
 
 ## Each time
 
-On your computer:
+On your computer, with ESP-IDF activated:
 
 ```bash
 tools/publish.py "what is new"
 ```
 
-Then type `update` on the Tab5. The download is just under 3 MB; over Wi-Fi and
-WireGuard it takes about a minute and a half.
+The note is up to 80 plain characters; the Tab5 shows it. The script builds the firmware (the version is the
+UTC time, such as `20261218.204512`), signs it, and uploads both files. It ends with
+`Published <version>, <size> KB. On the Tab5: update`. Then type `update` on the Tab5:
+it prints `New version <version>, <size> KB: <your note>` and asks `Install it and restart? (yes/no)`.
+The download is just under 3 MB; over Wi-Fi and WireGuard it takes about a minute and a half,
+and Ctrl+C stops it without harm. When there is nothing new it says `That is the newest there is.`
 
 To copy the files yourself, use `tools/publish.py --to DIR "what is new"` and
 put `manifest` and `image` into the folder `cyberdeck` in the home directory of
@@ -49,7 +64,7 @@ the account the Tab5 logs in to.
   the manifest has an Ed25519 signature and the image's SHA-256, and the Tab5
   installs nothing that isn't signed with your key or isn't newer than what it
   runs.
-- **On trial.** The bootloader starts a new version once. It is kept when you
+- **On trial.** The bootloader (the small program that starts the app) starts a new version once. It is kept when you
   type `update keep`, or by itself once both of these are true:
   - Wi-Fi, and the tunnel if you use one, have worked for ten seconds. With a
     passphrase, that is after you have typed it.
@@ -62,7 +77,7 @@ the account the Tab5 logs in to.
 
   The check runs at the console before anything else, also before `auto`
   connects. You see `Version ... is on trial: can it still fetch updates from
-  hub?`, the usual `Connecting to ...` lines, and then one of:
+  builds?`, the usual `Connecting to ...` lines, and then one of:
   - `It can.` The version is kept.
   - `It can't. Going back to the version before, restarting...` The server
     answered three times in about half a minute, and each time something on
