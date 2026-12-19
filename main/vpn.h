@@ -29,4 +29,8 @@ bool vpn_set(const char *address, const char *peer_key, const char *endpoint, co
 bool vpn_set_psk(const char *psk);
 // Is there one? SECRET_BAD: damaged, and the tunnel waits for a new one.
 secret_t vpn_psk(void);
+// The first version that knows a preshared key (versions are UTC times, see
+// CMakeLists.txt). An older one, after `update back`, starts the tunnel without
+// it, and the hub refuses that.
+#define VPN_PSK_SINCE "20261219.154216"
 void vpn_restart(void);                     // use changed settings

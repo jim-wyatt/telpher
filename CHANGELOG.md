@@ -8,7 +8,7 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 
 ### Added
 
-- An optional WireGuard preshared key (`vpn psk KEY`, `vpn psk off`): mixed into the handshake, it keeps recorded
+- An optional WireGuard preshared key (`vpn psk`, `vpn psk off`): mixed into the handshake, it keeps recorded
   tunnel traffic safe even if Curve25519 is broken later. Kept behind the passphrase like the private key; `vpn`
   says whether there is one, never what it is.
 - A low-battery notice: at 10% without a charger, `battery low` on red next to the percent in the status bar,
@@ -18,6 +18,12 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 
 - The lock screen dims the backlight to a tenth of your brightness (5% at the least). A key lights it for
   10 seconds; unlocking brings your brightness back. Your brightness setting is not changed by this.
+
+### Changed
+
+- `update back` warns when the Tab5 has a WireGuard preshared key and the version before knows none (versions
+  before 20261219.154216, 0.2.0 among them): that version starts the tunnel without it, the hub refuses it, and with
+  the update server behind the tunnel it can't fetch an update either. `vpn` and the docs say it too.
 
 ### Fixed
 
@@ -37,6 +43,13 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   whose short hash is the same no longer uses it, and `host pin`, `host unpin` and `forget-host`
   no longer replace or remove it.
 - A password or answer half typed when the login is given up with Ctrl+C is wiped from memory.
+- `vpn psk` asks for the preshared key without showing it, like a passphrase. Typed after the command, it was on
+  the screen and in its history, in the list that Up brings back (also after `lock`), in the console's memory, and in
+  the screen dump over USB (Ctrl+T). `vpn psk KEY` is now refused: the screen is cleared, the line is dropped from
+  that list and wiped.
+- The WireGuard keys are wiped from `vpn.c`'s memory before they are read again and when the tunnel can't start: a
+  removed preshared key stayed in RAM when the private key couldn't be read (after `passphrase forget`), and the
+  private key stayed while the preshared key was damaged.
 
 ## [0.2.0] - 2026-12-19
 

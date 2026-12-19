@@ -66,6 +66,7 @@ void con_printf(const char *fmt, ...)
 typedef struct { const char *name, *args, *help; void (*run)(int argc, char **argv); } command_t;
 static const command_t COMMANDS[];
 
+static char s_line[MAX_LINE]; // the command line being typed, and then run
 static char s_history[HISTORY][MAX_LINE];
 static int s_history_count;
 static char s_typed[MAX_LINE], s_complete[MAX_LINE]; // Tab: what is there, and what all matches have in common
@@ -269,6 +270,18 @@ bool con_ask(const char *prompt, char *out, size_t cap, bool mask)
 static void wipe(char *p, size_t n) // a plain memset() at the end of a function is optimised away
 {
     for (volatile char *v = p; n--;) *v++ = 0;
+}
+
+// The command line just run had a secret in it: it goes from the history (Up),
+// from Tab's copies and from the line itself. The newest history line is
+// always the one just typed (read_line keeps it, or it was the same already).
+// The words of the command point into s_line: they are gone too.
+static void forget_line(void)
+{
+    if (s_history_count) wipe(s_history[--s_history_count], MAX_LINE);
+    wipe(s_typed, sizeof(s_typed));
+    wipe(s_complete, sizeof(s_complete));
+    wipe(s_line, sizeof(s_line));
 }
 
 // After wrong guesses the next one has to wait, also after a restart (vault.c).
@@ -833,7 +846,20 @@ static void cmd_wifi(int argc, char **argv)
 
 static void cmd_vpn(int argc, char **argv)
 {
-    char key[48], addr[20], endpoint[80], network[24];
+    char key[48], addr[20], endpoint[80], network[24], psk[64];
+    const bool is_psk = argc >= 2 && !strcmp(argv[1], "psk");
+    if (is_psk && argc >= 3 && strcmp(argv[2], "off")) {
+        // A key typed after the command was shown on the screen, kept in the
+        // scrollback and the history, and printed over USB by Ctrl+T: it is
+        // taken from all of them instead of being used.
+        forget_line();
+        con_printf("\x1b[2J\x1b[3J\x1b[H" C_ERR "Not like that:" C_0
+                   " a key typed after the command is shown, and kept for Up.\n"
+                   "It is cleared from the screen and the history. Type " C_HI "vpn psk" C_0
+                   " alone: it asks for the key\n"
+                   "without showing it.\n");
+        return;
+    }
     if (!unlock()) return;
     bool changed = false;
     if (argc >= 2 && !strcmp(argv[1], "set")) {
@@ -843,13 +869,29 @@ static void cmd_vpn(int argc, char **argv)
             return;
         }
         changed = true;
-    } else if (argc >= 2 && !strcmp(argv[1], "psk")) {
-        const bool off = argc == 3 && !strcmp(argv[2], "off");
-        if (argc != 3 || !vpn_set_psk(off ? NULL : argv[2])) {
-            con_printf("That isn't right. A preshared key is 32 bytes in base64,\n"
-                       "as " C_HI "wg genpsk" C_0 " prints it:\n"
-                       "  vpn psk <the PresharedKey in the hub's [Peer] for this Tab5>\n"
-                       "  vpn psk off\n");
+    } else if (is_psk) {
+        const bool off = argc == 3; // anything else after "psk" was refused above
+        if (argc > 3) {
+            con_printf("usage: vpn psk       asks for the preshared key\n"
+                       "       vpn psk off   removes it\n");
+            return;
+        }
+        if (!off) { // masked like a passphrase, and wiped as one
+            const bool asked =
+                con_ask("Preshared key (as wg genpsk printed it): ", psk, sizeof(psk), true);
+            keys_scrub();
+            if (!asked || !psk[0]) {
+                wipe(psk, sizeof(psk));
+                con_printf("Nothing has changed.\n");
+                return;
+            }
+        }
+        const bool taken = vpn_set_psk(off ? NULL : psk);
+        wipe(psk, sizeof(psk));
+        if (!taken) {
+            con_printf("That isn't right. A preshared key is 32 bytes in base64, as " C_HI
+                       "wg genpsk" C_0 " prints it.\n"
+                       "Nothing has changed.\n");
             return;
         }
         changed = vpn_state() != VPN_NONE; // with no tunnel there is nothing to wait for
@@ -870,11 +912,18 @@ static void cmd_vpn(int argc, char **argv)
         con_printf("No tunnel yet: vpn set OUR-ADDRESS HUB-KEY HUB:PORT NETWORK/BITS\n");
     }
     // Only whether there is one: the key itself is a secret, like our private key
-    const secret_t psk = vpn_psk();
-    const char *damaged = C_ERR "The preshared key is damaged." C_0 " vpn psk KEY or vpn psk off\n";
-    if (psk == SECRET_OK) con_printf("With a preshared key.\n");
-    if (psk == SECRET_BAD) con_printf("%s", damaged);
-    if (psk == SECRET_NONE && tunnel) con_printf(C_DIM "No preshared key: vpn psk KEY" C_0 "\n");
+    const secret_t have = vpn_psk();
+    const char *damaged =
+        C_ERR "The preshared key is damaged." C_0 " vpn psk (asks for it) or vpn psk off\n";
+    // An older version would start the tunnel without it, and the hub would
+    // refuse it: if updates come through the tunnel, that version can't update.
+    if (have == SECRET_OK) {
+        con_printf("With a preshared key. " C_DIM "Versions before " VPN_PSK_SINCE
+                   " (0.2.0 among them) know none:\n"
+                   "before going back to one, vpn psk off, and remove it on the hub too." C_0 "\n");
+    }
+    if (have == SECRET_BAD) con_printf("%s", damaged);
+    if (have == SECRET_NONE && tunnel) con_printf(C_DIM "No preshared key: vpn psk" C_0 "\n");
 }
 
 static void cmd_ping(int argc, char **argv)
@@ -1012,7 +1061,7 @@ static const command_t COMMANDS[] = {
     {"usb", "keys [on | off]", "typing over the USB cable", cmd_usb},
     {"forget-host", "host[:port]", "accept a server's new identity", cmd_forget_host},
     {"wifi", "", "Wi-Fi settings", cmd_wifi},
-    {"vpn", "[set ... | psk KEY|off]", "WireGuard tunnel", cmd_vpn},
+    {"vpn", "[set ... | psk [off]]", "WireGuard tunnel", cmd_vpn},
     {"auto", "[NAME | off]", "connect to a saved host by itself", cmd_auto},
     {"update", "[from NAME | keep | back]", "new version of this app, over the network",
      cmd_update},
@@ -1035,7 +1084,6 @@ bool shell_running(void) { return s_running; }
 // itself if `auto` says so, then reads one command line after another for ever.
 void shell_task(void *arg)
 {
-    static char line[MAX_LINE];
     con_printf("\n");
     cmd_info(0, NULL);
     con_printf("\nType " C_HI "help" C_0 " for commands, " C_HI "keys" C_0 " for the special keys.\n\n");
@@ -1053,11 +1101,14 @@ void shell_task(void *arg)
     for (;;) {
         status_left("");
         update_trial_check();
-        if (!read_line("\x1b[1;38;2;255;112;67mtab5" C_0 " > ", line, sizeof(line), false, true)) continue;
+        if (!read_line("\x1b[1;38;2;255;112;67mtab5" C_0 " > ", s_line, sizeof(s_line), false,
+                       true))
+            continue;
         // Words are split at spaces, with no quoting; more than 8 are dropped.
         char *argv[8], *save = NULL;
         int argc = 0;
-        for (char *w = strtok_r(line, " ", &save); w && argc < 8; w = strtok_r(NULL, " ", &save)) argv[argc++] = w;
+        for (char *w = strtok_r(s_line, " ", &save); w && argc < 8; w = strtok_r(NULL, " ", &save))
+            argv[argc++] = w;
         if (!argc) continue;
         const command_t *c = COMMANDS;
         while (c->name && strcmp(c->name, argv[0])) c++;

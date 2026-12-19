@@ -106,7 +106,15 @@ the account the Tab5 logs in to.
   While Wi-Fi or the tunnel are not up yet, the check waits for them for up to
   a minute and a half after the start; any key skips that, and the check runs
   before the next prompt instead.
-- **Back.** `update back` returns to the version before this one.
+- **Back.** `update back` returns to the version before this one. With a
+  WireGuard preshared key (`vpn psk`), first check that the version before
+  knows it: versions before `20261219.154216` (0.2.0 among them) don't. They
+  start the tunnel without it, the hub refuses the handshake, and if the
+  update server is reached through the tunnel, that version can't fetch an
+  update either; it has no `vpn psk off`, so only USB would help. `update back`
+  says so when the version before is one of them: answer `no`, type
+  `vpn psk off`, remove `PresharedKey` from the Tab5's `[Peer]` on the hub,
+  and go back then. The same holds for an older image installed over USB.
 - **USB.** The bootloader and the flash layout can only be changed over USB,
   which also remains the way out if everything else fails.
 
