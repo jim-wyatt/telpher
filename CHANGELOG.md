@@ -41,6 +41,13 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   bytes; now the date is shown without the zone. A network time too far off for a date is shown in
   seconds.
 
+### Security
+
+- A server's saved key is now kept with the server's name, and only counts for that
+  name. Before, it was filed under a short hash of the name alone, so a name made to
+  share that hash could stand in for another server. Keys saved by older versions
+  still count, and get their name the next time they are used.
+
 ## [0.1.0] - 2026-12-19
 
 The first release.
