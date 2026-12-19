@@ -29,6 +29,10 @@ vault_state_t vault_state(void); // OPEN: there is a passphrase, and it was give
 // There is a passphrase, but what is stored about it can't be read. LOCKED
 // then, too, and nothing opens it: only vault_forget() gets out of this.
 bool vault_damaged(void);
+// For the status bar, which must never wait: is there a passphrase that wasn't
+// given? While the vault is busy (setting a passphrase holds it for seconds),
+// the answer of the last look. Decisions use vault_state().
+bool vault_looks_locked(void);
 // Lock again: the keys can only be had with the passphrase from now on. False:
 // there is no passphrase, nothing changed. The WireGuard tunnel keeps its key.
 bool vault_lock(void);

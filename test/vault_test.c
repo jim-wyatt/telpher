@@ -291,6 +291,21 @@ int main(int argc, char **argv)
     strcpy(s_flash[lk].value, odd);
     check("starting over is still possible", vault_forget() && vault_state() == VAULT_OFF && !vault_damaged() && secret_set("ssh", "key", "new") && is("ssh", "key", "new"));
 
+    // The status bar's question never waits: while another task holds the
+    // vault (setting a passphrase takes seconds), the last answer
+    fresh();
+    ok = !vault_looks_locked();
+    vault_protect(PASS);
+    ok = ok && !vault_looks_locked();
+    vault_lock();
+    ok = ok && vault_looks_locked();
+    pthread_mutex_lock(&s_mutex); // as vault_protect() in another task
+    s_open = true;
+    ok = ok && vault_looks_locked(); // returned at once, with the last answer
+    pthread_mutex_unlock(&s_mutex);
+    check("the status bar never waits for the vault", ok && !vault_looks_locked());
+    s_open = false;
+
     // Wrong guesses make the next one wait
     fresh();
     vault_protect(PASS);

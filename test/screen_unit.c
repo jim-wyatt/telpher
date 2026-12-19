@@ -286,9 +286,11 @@ vpn_state_t vpn_state(void)
 {
     return s_vpn;
 }
-vault_state_t vault_state(void)
+static int s_vault_asked;
+bool vault_looks_locked(void)
 {
-    return s_vault;
+    s_vault_asked++;
+    return s_vault == VAULT_LOCKED;
 }
 bool update_on_trial(void)
 {
@@ -718,8 +720,9 @@ static void t_status_states(void)
     s_net.state = NET_FAILED;
     s_vpn = VPN_NONE;
     s_asked = 0;
+    s_vault_asked = 0;
     rounds(130); // a little over 2 seconds
-    CHECK(s_asked == 2);
+    CHECK(s_asked == 2 && s_vault_asked == 2);
     CHECK(strstr(status(), "no Wi-Fi"));
     s_vpn = VPN_WAITING;
     s_battery = (battery_t){.valid = true, .charging = true, .percent = 5};
