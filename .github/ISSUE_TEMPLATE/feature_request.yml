@@ -1,0 +1,31 @@
+name: Feature request
+description: An idea for something the Cyberdeck could do
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: This is a small project that does a few things on purpose (a console, SSH and WireGuard). Say what you need; a short note on why it belongs here helps.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do
+      description: The problem or situation, before the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you would like
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you do now, or other ways you thought of
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Nothing private
+      options:
+        - label: I have not pasted keys, passwords, Wi-Fi names or network addresses of mine into this issue.
+          required: true

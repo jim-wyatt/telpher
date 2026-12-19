@@ -8,9 +8,23 @@ and ends up in the firmware, but is not part of this repository.
 
 | Part | Licence | Where |
 |---|---|---|
-| libvterm, Neovim's version, with changes | MIT, © 2008 Paul Evans | [components/libvterm](components/libvterm/README.md) |
+| libvterm, Neovim's version, with changes: [neovim/libvterm](https://github.com/neovim/libvterm) commit `934bc2fbf21800ac3458a499df8820ca5fb45fd3` | MIT, © 2008 Paul Evans | [components/libvterm](components/libvterm/README.md) |
 | Terminal fonts, drawn from DejaVu Sans Mono and DejaVu Sans | Bitstream Vera and Arev licences, © Bitstream, Inc. and Tavmjong Bah | [main/fonts/LICENSE-DejaVu.txt](main/fonts/LICENSE-DejaVu.txt) |
 | Board settings in `sdkconfig.defaults`, based on [M5Tab5-UserDemo](https://github.com/m5stack/M5Tab5-UserDemo) | MIT, © 2025 M5Stack Technology CO LTD | `sdkconfig.defaults` |
+
+## Our own work
+
+These are written for this project and are under its MIT licence. They are listed
+so that nobody has to wonder where they come from.
+
+- `components/ina226` and `components/rx8130` are this project's own drivers, written
+  from the chips' datasheets (Texas Instruments' INA226, Epson's RX8130CE) for
+  ESP-IDF's I2C API. From M5Stack's documentation and firmware they use
+  *values* only: the I2C addresses, the shunt resistance and range of the
+  Tab5's power monitor, and the backup-supply bits that M5Stack's `initBat()` sets.
+  No source code of M5Stack's was copied.
+- `site/assets/favicon.svg` and the recordings in `site/casts/` (made with this
+  project's own terminal code) are own work.
 
 ## Downloaded by the build
 

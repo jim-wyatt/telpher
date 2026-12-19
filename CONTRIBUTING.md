@@ -1,0 +1,152 @@
+# Contributing
+
+Thank you for wanting to help. This is a small project with one maintainer, so
+please be patient with answers. Everyone taking part follows the
+[Code of Conduct](CODE_OF_CONDUCT.md).
+
+You don't need to write code to help: a report that says "it worked (or not) on
+my Tab5, with this hardware" is useful, and so is a fix for a sentence in the
+docs that confused you.
+
+## Before you start
+
+- **Bug or idea?** Open an issue first (the forms ask for what is needed). For
+  anything bigger than a small fix, agree on the idea in an issue before you
+  spend time on it.
+- **A vulnerability?** Don't open an issue. Follow [SECURITY.md](SECURITY.md).
+- **A question about using it?** [docs/using.md](docs/using.md) and
+  [docs/troubleshooting.md](docs/troubleshooting.md) first, then an issue.
+
+## Build and test
+
+- Building and flashing: [docs/getting-started.md](docs/getting-started.md).
+  [docs/how-it-works.md](docs/how-it-works.md) says which file does what.
+- Tests, which run on a Linux computer without the board: the
+  [Tests section of the README](README.md#tests) lists them and what they need.
+  Run `test/run.sh` and `test/run.sh fuzz` always; `test/update.sh` and
+  `test/vault.sh` after a firmware build; and `test/ssh.sh` when you changed
+  `main/ssh.c`, `main/vault.c` or `main/term.c`.
+- `tools/ci-local.sh` runs the jobs of the CI workflow in podman, the way GitHub
+  does (it needs podman and a few container images; the top of the script says
+  which). Use it when "it works here" and CI disagrees.
+- Changes to the firmware that you could not try on a real Tab5 are fine, but say
+  so in the pull request.
+
+## Checks before a commit: pre-commit
+
+The checks are in `.pre-commit-config.yaml`. Install them once per clone:
+
+```bash
+uvx pre-commit install          # needs uv: https://docs.astral.sh/uv/
+uvx pre-commit run --all-files  # everything, without committing
+```
+
+- **On every commit:** secrets (gitleaks), GitHub workflows (actionlint,
+  zizmor), shell (shellcheck), Python (ruff), licence data (reuse), C
+  (cppcheck), a refusal of key files, the private-words check (below), and,
+  depending on which files changed, the fast unit tests and the site check.
+- **On every push** (slow, and only when the files they cover changed): the
+  fuzz test, `test/update.sh`, `test/vault.sh` and `test/ssh.sh`.
+  `test/ssh.sh` runs a real `sshd` on your computer, so it needs `openssh-server`,
+  `libssh-dev`, `libsodium-dev`, `openssl` and `tmux`, and a firmware build
+  before it (that build downloads libsodium's sources).
+- **Private words:** if you keep a list of words that must not appear in
+  anything you publish (your own host or network names, say) in
+  `~/.config/tab5/private-words`, a hook refuses commits and commit messages that
+  contain one. Without the list, the hook does nothing.
+
+CI runs the same kinds of checks, so a pull request that skipped the hooks is
+caught there, only later.
+
+## Style
+
+- C: the style is in `.clang-format` (4 spaces, 100 columns, function braces on
+  their own line). **Only the lines you changed are checked**, and nobody
+  reformats the rest of a file: don't mix a reformat into a change. Your editor can use
+  `.editorconfig` and `.clang-format` as they are.
+- **Comments say why**, in plain words, not what the next line does. Name the
+  trap, the limit or the surprise.
+- **Everything from a server is untrusted.** Text goes through `harmless()` or
+  the terminal, and sizes are checked before use.
+- No addresses, network names, keys or passwords anywhere in the repository,
+  not in examples or commit messages either: use names such as `pc.local`
+  and the documentation address ranges.
+- `components/libvterm` is Neovim's copy; our changes there are marked `HARDENED`
+  or described in its README.
+
+## Two things never to do
+
+1. **Never commit `main/update_key.h`, or any key** (`*.pem`, `*.key`, SSH keys).
+   The file is ignored by git, and a hook refuses it. If a key was ever committed
+   or pushed, treat it as lost, and tell the maintainer through
+   [SECURITY.md](SECURITY.md).
+2. **Never update the firmware of the ESP32-C6** (the Wi-Fi chip on the Tab5).
+   If it fails there is no way back. Code that does it will not be accepted.
+
+## Commits and sign-off
+
+Short commit subjects in the imperative, like the existing ones (`SSH: pin a
+server's key`), and a body that says why. Every commit needs a sign-off, which
+`git commit -s` adds:
+
+```text
+Signed-off-by: Your Name <your e-mail>
+```
+
+The name and address come from your git configuration (`user.name`,
+`user.email`). If you don't want your e-mail address in a public repository, GitHub's
+no-reply address works: the sign-off is only about the name you use. By adding the
+line, you state the [Developer Certificate of Origin 1.1](https://developercertificate.org/):
+
+> Developer Certificate of Origin
+> Version 1.1
+>
+> Copyright (C) 2004, 2006 The Linux Foundation and its contributors.
+>
+> Everyone is permitted to copy and distribute verbatim copies of this
+> license document, but changing it is not allowed.
+>
+> Developer's Certificate of Origin 1.1
+>
+> By making a contribution to this project, I certify that:
+>
+> (a) The contribution was created in whole or in part by me and I
+> have the right to submit it under the open source license
+> indicated in the file; or
+>
+> (b) The contribution is based upon previous work that, to the best
+> of my knowledge, is covered under an appropriate open source
+> license and I have the right under that license to submit that
+> work with modifications, whether created in whole or in part
+> by me, under the same open source license (unless I am
+> permitted to submit under a different license), as indicated
+> in the file; or
+>
+> (c) The contribution was provided directly to me by some other
+> person who certified (a), (b) or (c) and I have not modified
+> it.
+>
+> (d) I understand and agree that this project and the contribution
+> are public and that a record of the contribution (including all
+> personal information I submit with it, including my sign-off) is
+> maintained indefinitely and may be redistributed consistent with
+> this project or the open source license(s) involved.
+
+In plain words: you wrote it or have the right to pass it on, and you accept that
+it comes under this project's [MIT licence](LICENSE). There is no other
+agreement to sign. Forgot it? `git commit --amend -s` for the last commit, or
+`git rebase --signoff main` for several.
+
+## Pull requests
+
+- Small and about one thing. Fill in the template: what and why, which tests you
+  ran, whether you tried it on a board.
+- CI must be green: the required check is called **ok**, and it passes when all
+  the jobs behind it pass.
+- Pull requests are merged by **squashing** into one commit, so the history stays
+  short. The title of your pull request becomes the commit subject: write it
+  like one.
+- Changes users will notice get a line under "Unreleased" in
+  [CHANGELOG.md](CHANGELOG.md).
+
+Maintainers: [docs/releasing.md](docs/releasing.md) says how a release is made.

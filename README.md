@@ -155,6 +155,8 @@ hub, and change the Wi-Fi password. SSH passwords are never stored.
 - [docs/troubleshooting.md](docs/troubleshooting.md): what the Tab5 prints when something is wrong, and what to do.
 - [docs/how-it-works.md](docs/how-it-works.md): which file does what, for developers.
 - [SECURITY.md](SECURITY.md): reporting a vulnerability.
+- [CONTRIBUTING.md](CONTRIBUTING.md): how to help, and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+- [CHANGELOG.md](CHANGELOG.md): what changed.
 
 ## Tests
 

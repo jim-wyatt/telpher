@@ -1,0 +1,50 @@
+# Changelog
+
+All notable changes are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the version numbers
+follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/releasing.md)).
+There is no release yet.
+
+## [Unreleased]
+
+### Added
+
+- A console on the M5Stack Tab5 with its keyboard: commands, history, and a status bar
+  with the name of the host, the Wi-Fi signal, the time zone, and whether the
+  settings are locked or a new version is on trial.
+- A terminal with true colour, 1000 lines of history, three text sizes and the
+  "dim" attribute, built on libvterm with changes that make hostile output
+  harmless (tested with a fuzzer).
+- An SSH client: login with a key, a password or keyboard-interactive; server key
+  checking, pinning of a server's key, saved hosts, and reconnection to one
+  saved host. Claude Code can be started on a remote computer with `claude`.
+- Wi-Fi settings that remember 8 networks, and a clock (RX8130 real-time clock, network
+  time taken only within limits, time zones).
+- WireGuard, so a computer at home is reachable from any network.
+- A passphrase at startup that encrypts the SSH and WireGuard keys.
+- Updates over the network, signed with a key of the owner's own, with a trial
+  period: a version that can't fetch updates again is undone by itself.
+- Drivers for the Tab5's power monitor (INA226) and clock chip (RX8130).
+- Tests that run on a PC: terminal, keymap, renderer, fuzzing, update signatures,
+  the passphrase, and the SSH client against a real `sshd`; `test/deck.py` to
+  drive a real Tab5 over USB.
+- A project site with a demo player, and guides for someone new to embedded devices.
+- Checks and automation: pre-commit hooks, CI (unit tests, firmware build, PC tests,
+  site), CodeQL, OpenSSF Scorecard, a supply-chain workflow, Dependabot, an SBOM,
+  licence data in REUSE form, and a security policy.
+- Contribution files: contributing guide, code of conduct, issue and pull request
+  templates, third-party notices and release rules.
+
+### Changed
+
+- The SSH client closes its socket after every session, applies a time limit to the
+  login, and no longer closes the login socket twice.
+- Examples in the documentation use names and documentation addresses only.
+- The ESP-IDF container in CI is pinned by digest, and workflows run with the
+  least permissions they need.
+
+### Fixed
+
+- A terminal over-read after ESC, and an unsafe shift in the DECRQSS request.
+- A message when the settings were lost; the unused stack of every task is logged.
+- Decoding of UTF-8 from outside in the status bar.

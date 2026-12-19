@@ -42,5 +42,6 @@ oom-*
 *~
 .DS_Store
 Thumbs.db
-.claude/worktrees/
-.claude/settings.local.json
+
+# Claude Code: plans, worktrees and local settings stay out of the repository
+.claude/

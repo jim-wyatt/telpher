@@ -1,0 +1,56 @@
+name: Bug report
+description: Something doesn't work, or works differently from what the docs say
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. **A security problem?** Don't use this form: see the [security policy](../security/policy).
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: What you did, step by step, and what the Tab5 showed or did.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: info
+    attributes:
+      label: Output of `info` on the Tab5
+      description: Type `info` at the `tab5 >` prompt and paste what it prints. Remove anything private first (Wi-Fi names, addresses).
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: idf
+    attributes:
+      label: ESP-IDF version
+      description: The output of `idf.py --version`. This project expects v6.1.1.
+      placeholder: ESP-IDF v6.1.1
+    validations:
+      required: true
+  - type: textarea
+    id: build
+    attributes:
+      label: How you built and flashed it
+      description: The commands, your computer's system, whether it is a clean checkout or has changes of your own, and whether you updated over the network.
+    validations:
+      required: true
+  - type: textarea
+    id: hardware
+    attributes:
+      label: Hardware
+      description: Which display the Tab5 has (see the sticker on the back), the keyboard, and the Wi-Fi chip's firmware if you know it.
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Nothing private
+      options:
+        - label: I have not pasted keys, passwords, Wi-Fi names or network addresses of mine into this issue.
+          required: true
