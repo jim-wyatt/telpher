@@ -10,7 +10,8 @@
 #     KEYS=$'ihello{800}\e:q!\r'; a literal {3} is written {{0}3}.
 #     The format is described in host_test.c)
 # The PC's gcc builds the same main/*.c files the app uses (no ESP-IDF needed);
-# test/host_test.c stands in for the screen and keyboard. The fuzz build adds
+# test/host_test.c stands in for the screen and keyboard. shell.c, which calls ESP-IDF,
+# builds with the stand-ins in test/stubs; test/shell_test.c fakes the rest of the app. The fuzz build adds
 # -fsanitize=address,undefined (AddressSanitizer, UBSan): the program then stops
 # at the first bad memory access or undefined behaviour, which on the board
 # could go unnoticed. Four fuzz runs, with seeds SEED to SEED+3, use the CPU's cores.
@@ -38,4 +39,7 @@ elif [[ "${1:-}" == cast ]]; then
     "$b/host_test" cast "$out" "$((720 / h - 1))x$((1280 / w))" "$l/main/fonts/term$f.bin" "${SECS:-3}" "${KEYS:-}" "${FPS:-15}" "$@"
 else
     "$b/host_test" unit
+    gcc -funsigned-char -O1 -g -Wall -Wno-unused-parameter -fsanitize=address,undefined -fno-sanitize-recover=all -I"$here/stubs" -I"$l/main" \
+        "$here/shell_test.c" "$here/stubs/stubs.c" "$l"/main/{shell,clock_rule}.c -o "$b/shell_test"
+    "$b/shell_test"
 fi

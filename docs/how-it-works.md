@@ -17,7 +17,7 @@ Wi-Fi link to the ESP32-C6.
 | `main/statusbar.c` | what goes where in the bottom row, and what is dropped or shortened when it is full (tested on the PC) |
 | `main/keyboard.c` | the I2C keyboard (can be plugged in at any time) and typing over USB |
 | `main/touch.c`, `main/gesture.c` | the touch panel: drag to scroll the history, tap to go back; what a touch means (tested on the PC) |
-| `main/shell.c`, `main/ping.c` | line editor, history, commands |
+| `main/shell.c`, `main/ping.c` | line editor, history, commands (`shell.c` is tested on the PC, with stand-ins for ESP-IDF from `test/stubs`) |
 | `main/ssh.c` | the SSH client |
 | `main/vpn.c` | the WireGuard tunnel |
 | `main/vault.c` | the SSH and WireGuard private keys, behind a passphrase if there is one |
