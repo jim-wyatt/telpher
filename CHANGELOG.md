@@ -6,6 +6,13 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 
 ## [Unreleased]
 
+### Changed
+
+- Builds are reproducible: the same commit gives the same images, byte for byte, so
+  anyone can build a release again and compare it ([how](docs/releasing.md#building-a-release-again)).
+  The version is now the time of the last commit, not of the build, and the app no
+  longer carries its build date.
+
 ## [0.1.0] - 2026-12-19
 
 The first release.

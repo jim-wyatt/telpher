@@ -25,9 +25,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The version is the tagged commit's time, so anyone can build the same
+      # image again (docs/releasing.md). In the container git runs as root on a
+      # folder owned by the runner: without safe.directory it treats the
+      # checkout as no repository at all, and the version would be the clock's.
       - name: Build without an update key
         shell: bash
-        run: . "$IDF_PATH/export.sh" && idf.py build
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          . "$IDF_PATH/export.sh" && idf.py build
+      # Otherwise nobody could build this image again (CMakeLists.txt). The
+      # version sits after the image and segment headers (24 + 8 bytes).
+      - name: The version is the commit's time
+        shell: bash
+        run: |
+          version=$(dd if=build/telpher.bin bs=1 skip=48 count=32 status=none | tr -d '\0')
+          want=$(TZ=UTC git log -1 --date=format-local:%Y%m%d.%H%M%S --format=%cd)
+          echo "version $version, commit time $want"
+          [[ "$version" == "$want" ]] || { echo "::error::the version is $version, not the commit's time $want"; exit 1; }
       # The four images and the offsets esptool needs, in one folder:
       #   esptool --chip esp32p4 -p PORT -b 921600 write-flash @flash_args
       - name: Package

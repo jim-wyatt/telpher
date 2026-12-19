@@ -35,6 +35,8 @@
   "vulnerability_report_response_justification": "SECURITY.md: first answer within 14 days. No reports in the last 6 months.",
   "build_floss_tools_status": "Met",
   "build_floss_tools_justification": "ESP-IDF (Apache-2.0), CMake, GCC; all FLOSS.",
+  "build_repeatable_status": "Met",
+  "build_repeatable_justification": "The same commit gives bit-identical images: the version is the commit time, ESP-IDF's reproducible build leaves out dates and paths, components are pinned. CI job \"same image twice\" in .github/workflows/supply-chain.yml builds twice in two folders and compares; how to rebuild a release: https://github.com/jim-wyatt/telpher/blob/main/docs/releasing.md#building-a-release-again",
   "test_status": "Met",
   "test_justification": "test/run.sh and friends; CONTRIBUTING says how to run them.",
   "test_invocation_status": "Met",

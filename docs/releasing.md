@@ -66,11 +66,37 @@ the signatures of updates.
 ## The tag and the version on the Tab5
 
 They are separate. The tag is for people reading the repository. The firmware's own version string is a
-UTC timestamp (`20261218.101500`): the time of the build, or the one that
+UTC timestamp (`20261218.101500`): the time of the last commit, or the one that
 `tools/publish.py` signs (see the comment in `CMakeLists.txt`). Nothing in the
 build reads the tag, so a build of a tagged checkout shows a timestamp, not
-`0.1.0`. `info` on the Tab5 shows it; to find what source a Tab5 runs, you need
-the commit it was built from.
+`0.1.0`. `info` on the Tab5 shows it; for a release, it is the time of the
+tagged commit (`git log -1 --format=%cd vX.Y.Z`).
+
+## Building a release again
+
+The same commit always gives the same images, byte for byte: the build takes its
+time from the commit, leaves out its own date and the folders it ran in
+(`sdkconfig.defaults`), and the components are pinned in `dependencies.lock`.
+So anyone can check that a release's image was built from the tagged source,
+with the same ESP-IDF container that release.yml uses (Docker or Podman):
+
+```bash
+git clone https://github.com/jim-wyatt/telpher && cd telpher
+git checkout vX.Y.Z
+docker run --rm -v "$PWD:/project" -w /project \
+  espressif/idf:v6.1.1@sha256:2b4f966c37eaedc19542b0637a5f850b2eff9478d8e858192aa0073d92c2dc91 \
+  bash -c 'git config --global --add safe.directory /project && idf.py build'
+sha256sum build/telpher.bin       # the same as telpher-vX.Y.Z.bin in SHA256SUMS
+```
+
+The checkout must be clean and have no `main/update_key.h`, like the release
+build. The zip's own checksum differs (a zip records when its files were
+written), but the images in it are the same as `build/bootloader/bootloader.bin`,
+`build/partition_table/partition-table.bin`, `build/ota_data_initial.bin` and
+`build/telpher.bin`. The `same image twice` job of
+[supply-chain.yml](../.github/workflows/supply-chain.yml) checks this every week
+and whenever the firmware's sources change: it builds twice in two folders and
+compares the bytes.
 
 ## Updating your own Tab5
 

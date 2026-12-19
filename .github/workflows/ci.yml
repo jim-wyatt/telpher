@@ -92,9 +92,14 @@ jobs:
           key: firmware-${{ hashFiles('dependencies.lock', 'sdkconfig.defaults', '.github/workflows/ci.yml') }}-${{ github.run_id }}
           restore-keys: firmware-${{ hashFiles('dependencies.lock', 'sdkconfig.defaults', '.github/workflows/ci.yml') }}-
       # Fails too if the image doesn't fit into its place in partitions.csv
+      # In the container git runs as root on a folder owned by the runner: without
+      # safe.directory it treats the checkout as no repository at all, and the
+      # build can't take its version from the commit (CMakeLists.txt).
       - name: Build without an update key
         shell: bash
-        run: . "$IDF_PATH/export.sh" && idf.py build
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          . "$IDF_PATH/export.sh" && idf.py build
       - name: Sizes
         shell: bash
         run: |
@@ -112,12 +117,7 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Component versions are unchanged
-        shell: bash
-        # In the container git runs as root on a folder owned by the runner: without this
-        # it treats the checkout as no repository at all.
-        run: |
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          git diff --exit-code -- dependencies.lock
+        run: git diff --exit-code -- dependencies.lock
       # The tests on the PC compile the sources of this component
   pc-tests:
     name: pc-tests
