@@ -3,34 +3,105 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 permissions:
   contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  tests:
+  unit:
+    name: unit
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - run: test/run.sh
-      - run: test/run.sh fuzz 20
+      # The seed is printed so that a failure can be repeated: test/run.sh fuzz 20 <seed>
+      - name: Fuzz
+        run: |
+          seed=$GITHUB_RUN_ID
+          echo "fuzz seed: $seed"
+          test/run.sh fuzz 20 "$seed"
   firmware:
+    name: firmware
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     container: espressif/idf:v6.1.1
+    env:
+      # ccache can't see that main/update_key.h appeared; off until the cache is set up on purpose
+      IDF_CCACHE_ENABLE: 0
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       # Fails too if the image doesn't fit into its place in partitions.csv
       - name: Build without an update key
         shell: bash
         run: . "$IDF_PATH/export.sh" && idf.py build
-      - name: Update signatures and passphrase
+      - name: Sizes
         shell: bash
-        run: apt-get update && apt-get install -y --no-install-recommends libsodium23 openssl && test/update.sh && test/vault.sh
+        run: |
+          {
+            echo "### Sizes"
+            echo '```'
+            stat -c "%s %n" build/cyberdeck.bin build/bootloader/bootloader.bin
+            . "$IDF_PATH/export.sh" >/dev/null && idf.py size 2>&1 | head -20
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Component versions are unchanged
+        shell: bash
+        run: git diff --exit-code -- dependencies.lock
+      # The tests on the PC compile the sources of this component
+      - uses: actions/upload-artifact@v7
+        with:
+          name: libsodium-src
+          path: managed_components/esphome__libsodium
+          retention-days: 1
+  pc-tests:
+    name: pc-tests
+    needs: firmware
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: libsodium-src
+          path: managed_components/esphome__libsodium
+      - name: Install what the tests need
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libssh-dev libsodium23 openssh-server openssl tmux
+      - run: test/update.sh
+      - run: test/vault.sh
+      - run: test/ssh.sh
   site:
+    name: site
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v10.4.2
       - run: uv run site/build.py
       - run: python3 site/check.py
+      - run: python3 site/demo/check_casts.py
+  ok:
+    name: ok
+    if: always()
+    needs: [unit, firmware, pc-tests, site]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: All jobs must have succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for r in $RESULTS; do [ "$r" = success ] || exit 1; done

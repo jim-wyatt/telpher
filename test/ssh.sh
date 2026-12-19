@@ -6,6 +6,7 @@
 #   DEBROOT=DIR test/ssh.sh
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; l="$here/.."; root="${DEBROOT:-}"; b="$(mktemp -d)"
+USER="${USER:-$(id -un)}"   # unset in a container
 na="$l/managed_components/esphome__libsodium"
 trap 'kill $(cat "$b/pid" "$b/spid" 2>/dev/null) 2>/dev/null || true; rm -rf "$b"' EXIT
 gcc -O1 -g -w -I"$l/main" -I"$l/components/libvterm/include" -I"$l/components/libvterm/src" -I"$root/usr/include" \
