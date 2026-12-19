@@ -3,6 +3,7 @@
  * (started by test/ssh.sh on 127.0.0.1), with stand-ins for the rest.
  *   ssh_test key                           print the public key line
  *   ssh_test pin HOST PORT TYPE KEY        ssh_pin_host(); unpin HOST PORT: ssh_unpin_host()
+ *   ssh_test forget HOST PORT              ssh_forget_host()
  *   ssh_test fetch USER PORT MAX KEYS CMD  ssh_fetch(): checksum of what came; stop after MAX bytes;
  *                                          KEYS as below, or - for none
  *   ssh_test run USER PORT ANSWERS KEYS CMD   ANSWERS: for questions, '|' between;
@@ -70,8 +71,10 @@ static void to_screen(const char *s)
         term_write(p, 1);
     }
 }
+static void half_typed_check(void);
 void con_printf(const char *fmt, ...)
 {
+    half_typed_check(); // before anything is written to this frame
     char buf[4096];
     va_list a; va_start(a, fmt); vsnprintf(buf, sizeof(buf), fmt, a); va_end(a);
     fputs(buf, stdout); fflush(stdout);
@@ -87,6 +90,28 @@ static bool has_control(const char *s)
         if (*p < 0x20 || *p == 0x7f) return true;
     return false;
 }
+// The real con_ask() edits OUT in place, so on Ctrl+C a half-typed password is
+// still in the caller's buffer. The stand-in leaves one there too, and the next
+// con_printf() ("Not logged in.") looks whether the caller wiped it. By then the
+// caller has returned: its buffer is stack nobody uses yet, and only the top of
+// con_printf()'s own frame lies over it, so most of the text would still be there.
+#define HALF_TYPED "half-typed-secret-"
+static const char *s_half;
+static size_t s_half_cap;
+__attribute__((no_sanitize_address, noinline)) static void half_typed_check(void)
+{
+    const size_t m = strlen(HALF_TYPED);
+    size_t run = 0;
+    // A plain loop: the sanitizer would refuse a library call that reads another frame
+    for (size_t i = 0; s_half && i < s_half_cap; i++) {
+        run = ((const volatile char *)s_half)[i] == HALF_TYPED[(i % m)] ? run + 1 : 0;
+        if (run == 2 * m) {
+            printf("[HALF-TYPED SECRET LEFT IN MEMORY]\n");
+            break;
+        }
+    }
+    s_half = NULL;
+}
 static int s_asked;
 bool con_ask(const char *prompt, char *out, size_t cap, bool mask)
 {
@@ -94,7 +119,18 @@ bool con_ask(const char *prompt, char *out, size_t cap, bool mask)
     const size_t n = strcspn(s_answers + always, "|");
     s_asked++;
     if (has_control(prompt)) printf("[CONTROL IN PROMPT]\n");
-    if (!*s_answers) { printf("%s(no answer)\n", prompt); to_screen(prompt); to_screen("^C\n"); return false; }
+    if (!*s_answers) {
+        if (mask) {
+            for (size_t i = 0; i + 1 < cap; i++)
+                out[i] = HALF_TYPED[i % strlen(HALF_TYPED)];
+            out[cap - 1] = 0;
+            s_half = out, s_half_cap = cap;
+        }
+        printf("%s(no answer)\n", prompt);
+        to_screen(prompt);
+        to_screen("^C\n");
+        return false;
+    }
     snprintf(out, cap, "%.*s", (int)n, s_answers + always);
     if (!always) s_answers += n + (s_answers[n] == '|');
     printf("%s%s\n", prompt, mask ? "(hidden)" : out);
@@ -169,6 +205,10 @@ int main(int argc, char **argv)
     if (argc > 1 && !strcmp(argv[1], "key")) { ssh_show_key(); return 0; }
     if (argc == 6 && !strcmp(argv[1], "pin")) return !ssh_pin_host(argv[2], atoi(argv[3]), argv[4], argv[5]);
     if (argc == 4 && !strcmp(argv[1], "unpin")) return !ssh_unpin_host(argv[2], atoi(argv[3]));
+    if (argc == 4 && !strcmp(argv[1], "forget")) {
+        ssh_forget_host(argv[2], atoi(argv[3]));
+        return 0;
+    }
     if (argc < 7) return 2;
     ssh_target_t t = {.port = atoi(argv[3])};
     snprintf(t.user, sizeof(t.user), "%s", argv[2]);

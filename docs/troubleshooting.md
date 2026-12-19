@@ -65,6 +65,7 @@ if that goes wrong there is no way back.
 | `First connection to <host>. Its ssh-ed25519 key is ...` | Not an error: [using.md](using.md#3-ssh-your-first-connection). |
 | `THE SERVER'S KEY HAS CHANGED - not connecting.` | The saved key and the server's key differ: either the server was reinstalled (or its host keys regenerated), or **something is pretending to be it**. If you know why, `forget-host <host>` (with `:port` if not 22) and connect again; if you don't, don't. |
 | `NOT THE PINNED KEY - not connecting.` | The server shows another key than the one pinned with `host pin`. `forget-host` doesn't help here: only if you know the server got a new key, `host unpin <name>` and pin the new one ([using.md](using.md#pin-a-servers-key)). |
+| `Not changed: the pin of <host:port> is saved in the same place.` | `host pin` or `host unpin` for a server whose place (a short hash of its name and port) holds the pin of another server. That pin stays, and this server can't be pinned. Very unlikely by chance: a name may have been made to look like the other one's. |
 | `It can't be saved, so you will be asked again.` | The settings memory is full or damaged. |
 | `<user>@<host>'s password:` again and `Permission denied.` | Wrong password. After three tries it gives up with `Not logged in.` |
 | `This server only accepts keys. Type key to see this Tab5's key.` | Put the Tab5's key into `~/.ssh/authorized_keys` there ([using.md](using.md#log-in-with-a-key-no-password)). |

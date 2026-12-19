@@ -130,7 +130,9 @@ nothing more), and any key that goes to the session, or its end (`term_reset()`)
   `forget-host`. `host pin` ties a server to one key you give in advance
   (settings group `sshpins`): then there is no first-use question, only that
   key type is offered to the server, any other key is refused, and
-  `forget-host` doesn't change that; `host unpin` does.
+  `forget-host` doesn't change that; `host unpin` does. Both are saved under a
+  short hash of host:port, with host:port in the value, and an entry is used,
+  replaced or removed only for the host:port it names.
 - **Login.** This board's Ed25519 key first (made the first time you type
   `key`), then a password.
 - **Stack.** The key exchange includes a post-quantum part (ML-KEM) that needs

@@ -167,21 +167,65 @@ static void host_slot(const char *host, int port, char out[16])
     snprintf(out, 16, "%014llx", (unsigned long long)(h & 0xffffffffffffffull));
 }
 
-void ssh_forget_host(const char *host, int port)
+// The slot is only a short hash of the name, so the name is saved in the value
+// too: a name made to land in another server's slot must not inherit that
+// server's key or pin, nor replace or remove it. NAME: the "host:port" saved in
+// the value, or NULL for a value saved before names were kept: that counts as
+// this server's. Returns NAME if it is another server's, else NULL.
+static const char *other_host(const char *name, const char *host, int port)
 {
-    char slot[16];
-    host_slot(host, port, slot);
-    setting_set("sshhosts", slot, NULL);
+    char mine[80];
+    if (!name) return NULL;
+    snprintf(mine, sizeof(mine), "%s:%d", host, port);
+    return strcmp(name, mine) ? name : NULL;
 }
 
-/* ---- Pinned keys --------------------------------------------------------- */
-// Saved as "TYPE SHA256:... host:port" under the same slot as the known key; the
-// address is only there so that `host` can show it.
-static bool pin_get(const char *host, int port, char type[32], char fp[64])
+// The name in a known key's value, "SHA256:... host:port", or NULL.
+static const char *known_name(const char *saved)
+{
+    const char *space = strchr(saved, ' ');
+    return space ? space + 1 : NULL;
+}
+
+void ssh_forget_host(const char *host, int port)
 {
     char slot[16], v[160];
     host_slot(host, port, slot);
-    return setting_get("sshpins", slot, v, sizeof(v)) && sscanf(v, "%31s %63s", type, fp) == 2;
+    if (!setting_get("sshhosts", slot, v, sizeof(v))) return;
+    if (!other_host(known_name(v), host, port)) setting_set("sshhosts", slot, NULL);
+}
+
+/* ---- Pinned keys --------------------------------------------------------- */
+// Saved as "TYPE SHA256:... host:port" under the same slot as the known key. The
+// name tells whose pin it is (see other_host()), and `host` shows it.
+// pin_read() reads whatever pin is in the slot of host:port. OTHER: the name of
+// the server it belongs to if that is another one, else "".
+static bool pin_read(const char *host, int port, char type[32], char fp[64], char other[80])
+{
+    char slot[16], v[160];
+    int end = 0;
+    host_slot(host, port, slot);
+    other[0] = '\0';
+    if (!setting_get("sshpins", slot, v, sizeof(v))) return false;
+    if (sscanf(v, "%31s %63s %n", type, fp, &end) != 2) return false;
+    const char *name = other_host(v[end] ? v + end : NULL, host, port);
+    if (name) snprintf(other, 80, "%s", name);
+    return true;
+}
+
+static bool pin_get(const char *host, int port, char type[32], char fp[64])
+{
+    char other[80];
+    return pin_read(host, port, type, fp, other) && !other[0];
+}
+
+// True if the slot of host:port holds another server's pin, after saying so.
+static bool slot_taken(const char *host, int port)
+{
+    char type[32], fp[64], other[80];
+    if (!pin_read(host, port, type, fp, other) || !other[0]) return false;
+    con_printf("Not changed: the pin of %s is saved in the same place.\n", harmless(other));
+    return true;
 }
 
 bool ssh_pinned(const char *host, int port)
@@ -222,6 +266,7 @@ bool ssh_pin_host(const char *host, int port, const char *type, const char *key)
         con_printf("That is not a %s key or a SHA256:... fingerprint.\n", type);
         return false;
     }
+    if (slot_taken(host, port)) return false;
     host_slot(host, port, slot);
     snprintf(v, sizeof(v), "%s %s %s:%d", ssh_key_type_to_char(kt), fp, host, port);
     if (!setting_set("sshpins", slot, v)) {
@@ -235,25 +280,13 @@ bool ssh_pin_host(const char *host, int port, const char *type, const char *key)
 bool ssh_unpin_host(const char *host, int port)
 {
     char slot[16];
-    if (!ssh_pinned(host, port)) return false;
+    if (slot_taken(host, port) || !ssh_pinned(host, port)) return false;
     host_slot(host, port, slot);
     return setting_set("sshpins", slot, NULL);
 }
 
-// A known key is saved as "SHA256:... host:port". The slot is only a short hash
-// of the name, so the name is kept too: a name made to land in another server's
-// slot must not inherit that server's key, nor replace it. Keys saved before
-// names were kept are only "SHA256:..."; they count, and get the name when used.
-// Returns the name in SAVED if it is another server's, else NULL.
-static const char *other_host(const char *saved, const ssh_target_t *t)
-{
-    const char *name = strchr(saved, ' ');
-    char mine[80];
-    if (!name) return NULL;
-    snprintf(mine, sizeof(mine), "%s:%d", t->host, t->port);
-    return strcmp(name + 1, mine) ? name + 1 : NULL;
-}
-
+// A known key is saved as "SHA256:... host:port" (see other_host()). Keys saved
+// before names were kept are only "SHA256:..."; they get the name when used.
 static bool save_known(const char *slot, const char *fp, const ssh_target_t *t)
 {
     char v[160];
@@ -283,6 +316,8 @@ static bool check_host(ssh_session s, const ssh_target_t *t)
     bool ok = false;
     char pin_type[32], pin_fp[64];
     host_slot(t->host, t->port, slot);
+    const bool have_known = setting_get("sshhosts", slot, known, sizeof(known));
+    if (have_known) other = other_host(known_name(known), t->host, t->port);
     if (!fp[0]) {
         con_printf(C_ERR "could not read the server's key" C_0 "\n");
     } else if (pin_get(t->host, t->port, pin_type, pin_fp)) {
@@ -292,7 +327,7 @@ static bool check_host(ssh_session s, const ssh_target_t *t)
                        "  pinned: %s %s\n  shown:  %s %s\n"
                        "Only if you know the server got a new key: host unpin %s%s\n",
                        pin_type, pin_fp, type, fp, t->host, t->port != 22 ? " (with :port)" : "");
-    } else if (setting_get("sshhosts", slot, known, sizeof(known)) && !(other = other_host(known, t))) {
+    } else if (have_known && !other) {
         char *name = strchr(known, ' ');
         if (name) *name = '\0'; // only the key is compared and shown
         ok = strcmp(known, fp) == 0;
@@ -383,9 +418,11 @@ static int ask_interactive(ssh_session s)
         for (int i = 0; i < n; i++) {
             char echo = 0;
             const char *q = ssh_userauth_kbdint_getprompt(s, i, &echo);
-            if (!con_ask(q ? harmless(q) : "? ", secret, sizeof(secret), !echo)) return SSH_AUTH_ERROR; // Ctrl+C
-            ssh_userauth_kbdint_setanswer(s, i, secret);
+            const bool answered = con_ask(q ? harmless(q) : "? ", secret, sizeof(secret), !echo);
+            if (answered) ssh_userauth_kbdint_setanswer(s, i, secret);
+            // Also after Ctrl+C: con_ask() types into SECRET, so what was typed until then is in it
             wipe(secret, sizeof(secret));
+            if (!answered) return SSH_AUTH_ERROR;
         }
         rc = AUTH(s, ssh_userauth_kbdint(s, NULL, NULL));
     }
@@ -428,9 +465,10 @@ static bool login(ssh_session s, const ssh_target_t *t, ssh_result_t *why)
         if (methods & SSH_AUTH_METHOD_PASSWORD) {
             char prompt[128], secret[128];
             snprintf(prompt, sizeof(prompt), "%s@%s's password: ", t->user, t->host);
-            if (!con_ask(prompt, secret, sizeof(secret), true)) return false;
-            rc = AUTH(s, ssh_userauth_password(s, NULL, secret));
-            wipe(secret, sizeof(secret));
+            const bool answered = con_ask(prompt, secret, sizeof(secret), true);
+            if (answered) rc = AUTH(s, ssh_userauth_password(s, NULL, secret));
+            wipe(secret, sizeof(secret)); // also a password half typed before Ctrl+C
+            if (!answered) return false;
         } else if (methods & SSH_AUTH_METHOD_INTERACTIVE) {
             rc = ask_interactive(s);
         } else {
