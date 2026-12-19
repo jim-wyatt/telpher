@@ -1385,10 +1385,9 @@ static void test_auto(void)
     s_results[5] = SSH_UNREACHABLE;
     s_results[6] = SSH_FAILED;
     shell(NOKEY NOKEY NOKEY NOKEY NOKEY NOKEY NOKEY);
-    // (16 s doubles to 32 once before the 30 s cap takes hold: harmless)
-    CHECK("auto: tries again after a drop, waiting longer each time",
+    CHECK("auto: tries again after a drop, waiting longer each time, at most 30 s",
           s_runs == 8 && s_waits[0] == 2000 && s_waits[1] == 4000 && s_waits[2] == 8000 &&
-              s_waits[3] == 16000 && s_waits[4] <= 32000 && s_waits[5] == 30000 &&
+              s_waits[3] == 16000 && s_waits[4] == 30000 && s_waits[5] == 30000 &&
               s_waits[6] == 30000);
     reset();
     autosave();

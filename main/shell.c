@@ -645,7 +645,7 @@ static void auto_session(void)
     ssh_target_t t;
     if (!setting_get(MY_SETTINGS, "auto", name, sizeof(name)) || !setting_get("hosts", name, saved, sizeof(saved)) ||
         !strchr(saved, '@') || !parse_target(name, &t)) return;
-    for (int wait = 2;; wait = wait < 30 ? wait * 2 : 30) {
+    for (int wait = 2;; wait = wait * 2 < 30 ? wait * 2 : 30) { // 2, 4, 8, 16, then 30 s
         wait_while_locked();
         con_printf("\n" C_DIM "Connecting to %s by itself. Any key: stop and use the console." C_0 "\n", name);
         const int64_t t0 = esp_timer_get_time();
