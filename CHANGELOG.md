@@ -6,8 +6,16 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 
 ## [Unreleased]
 
+### Added
+
+- A "needs you" mark: an orange ✻ in the status bar and on the lock screen, and the keyboard's right light,
+  when a program in the session asks for attention with OSC 9 or OSC 777 (Claude Code can, from a hook).
+- Touch scrolling: drag a finger over the text to scroll the history, tap to go back to the live screen.
+- The screen dump over USB (Ctrl+T) ends with the status bar as text.
+
 ### Changed
 
+- The firmware is built with stack canaries (`-fstack-protector-strong`): an overflowing buffer on the stack is caught before the function returns.
 - Builds are reproducible: the same commit gives the same images, byte for byte, so
   anyone can build a release again and compare it ([how](docs/releasing.md#building-a-release-again)).
   The version is now the time of the last commit, not of the build, and the app no
@@ -35,9 +43,6 @@ The first release.
 - Updates over the network, signed with a key of the owner's own, with a trial
   period: a version that can't fetch updates again is undone by itself.
 - Drivers for the Tab5's power monitor (INA226) and clock chip (RX8130).
-- A "needs you" mark: an orange ✻ in the status bar and on the lock screen, and the keyboard's right light,
-  when a program in the session asks for attention with OSC 9 or OSC 777 (Claude Code can, from a hook).
-- Touch scrolling: drag a finger over the text to scroll the history, tap to go back to the live screen.
 - Tests that run on a PC: terminal, keymap, renderer, fuzzing, update signatures,
   the passphrase, and the SSH client against a real `sshd`; `test/deck.py` to
   drive a real Tab5 over USB.

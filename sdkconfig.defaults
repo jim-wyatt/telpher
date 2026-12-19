@@ -111,3 +111,10 @@ CONFIG_LCD_DSI_ISR_CACHE_SAFE=y
 # of the commit (CMakeLists.txt); the clock rule goes by the version, not by
 # the build date.
 CONFIG_APP_REPRODUCIBLE_BUILD=y
+
+# --- Hardening ------------------------------------------------------------------
+# Stack canaries (-fstack-protector-strong) in functions with arrays or with
+# local variables whose address is taken: an overflow of such a buffer is caught
+# when the function returns, instead of jumping wherever the overwritten return
+# address points. Most of what a server sends passes through such buffers.
+CONFIG_COMPILER_STACK_CHECK_MODE_STRONG=y

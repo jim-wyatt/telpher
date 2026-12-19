@@ -170,5 +170,7 @@
   "version_tags_signed_status": "Met",
   "version_tags_signed_justification": "https://github.com/jim-wyatt/telpher/blob/main/docs/releasing.md: version tags are signed with an SSH key; GitHub shows them as Verified (v0.1.0).",
   "input_validation_status": "Met",
-  "input_validation_justification": "https://github.com/jim-wyatt/telpher/blob/main/docs/security.md: server data goes through libvterm (HARDENED) or harmless(), sizes and manifests are checked against allowed forms; fuzzed with libFuzzer (test/fuzz.sh)."
+  "input_validation_justification": "https://github.com/jim-wyatt/telpher/blob/main/docs/security.md: server data goes through libvterm (HARDENED) or harmless(), sizes and manifests are checked against allowed forms; fuzzed with libFuzzer (test/fuzz.sh).",
+  "hardening_status": "Met",
+  "hardening_justification": "The firmware is built with stack canaries (-fstack-protector-strong, sdkconfig.defaults), a hardware stack guard and FreeRTOS stack canaries per task, and memory protection (PMP) that keeps code from being written and data from being run. https://github.com/jim-wyatt/telpher/blob/main/sdkconfig.defaults"
 }
