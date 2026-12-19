@@ -73,12 +73,24 @@ jobs:
     timeout-minutes: 30
     container: espressif/idf:v6.1.1@sha256:2b4f966c37eaedc19542b0637a5f850b2eff9478d8e858192aa0073d92c2dc91 # the tag can move, the digest can't
     env:
-      # ccache can't see that main/update_key.h appeared; off until the cache is set up on purpose
-      IDF_CCACHE_ENABLE: 0
+      # ccache can miss main/update_key.h appearing (a local build with a key after
+      # one without). CI never has a key, so here the cache is safe.
+      IDF_CCACHE_ENABLE: 1
+      CCACHE_DIR: /github/home/.ccache
+      CCACHE_MAXSIZE: 400M
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Compiler output and downloaded components of earlier runs. A pull request
+      # reads main's cache but can't write to it, so no branch can poison main's builds.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /github/home/.ccache
+            managed_components
+          key: firmware-${{ hashFiles('dependencies.lock', 'sdkconfig.defaults', '.github/workflows/ci.yml') }}-${{ github.run_id }}
+          restore-keys: firmware-${{ hashFiles('dependencies.lock', 'sdkconfig.defaults', '.github/workflows/ci.yml') }}-
       # Fails too if the image doesn't fit into its place in partitions.csv
       - name: Build without an update key
         shell: bash
@@ -93,6 +105,10 @@ jobs:
             # Into a file first: head stopping early would break idf.py's pipe and fail the step.
             . "$IDF_PATH/export.sh" >/dev/null && idf.py size >"$RUNNER_TEMP/size.txt" 2>&1
             head -20 "$RUNNER_TEMP/size.txt"
+            echo '```'
+            echo "### ccache"
+            echo '```'
+            ccache --show-stats 2>&1 | head -12 || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Component versions are unchanged
