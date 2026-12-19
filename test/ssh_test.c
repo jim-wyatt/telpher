@@ -3,7 +3,8 @@
  * (started by test/ssh.sh on 127.0.0.1), with stand-ins for the rest.
  *   ssh_test key                           print the public key line
  *   ssh_test pin HOST PORT TYPE KEY        ssh_pin_host(); unpin HOST PORT: ssh_unpin_host()
- *   ssh_test fetch USER PORT MAX - CMD     ssh_fetch(): checksum of what came; stop after MAX bytes
+ *   ssh_test fetch USER PORT MAX KEYS CMD  ssh_fetch(): checksum of what came; stop after MAX bytes;
+ *                                          KEYS as below, or - for none
  *   ssh_test run USER PORT ANSWERS KEYS CMD   ANSWERS: for questions, '|' between;
  *                                             a leading '*': that one answer to any number of questions
  * Environment: SSHLOG=1 lets libssh log everything it does (to stderr).
@@ -174,6 +175,7 @@ int main(int argc, char **argv)
     strcpy(t.host, "127.0.0.1");
     if (!strcmp(argv[1], "fetch")) {
         s_max = atol(argv[4]);
+        if (strcmp(argv[5], "-")) s_keys = argv[5];
         const int files = open_files();
         const ssh_result_t r = ssh_fetch(&t, argv[6], take, NULL);
         leaks(files);

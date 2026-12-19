@@ -85,7 +85,7 @@ if command -v tmux >/dev/null; then                # as on a server with a perma
     o=$(run "" '~~' "(sleep 2; $tm kill-server) & $tm attach -t x"); check "tmux: its server goes away" "result 3" "$o"
     o=$(run "" "" "$tm attach -t x");             check "tmux: not started yet" "result 3" "$o"
 fi
-fetch() { timeout 30 "$b/t" fetch "$USER" "${PORT:-2299}" "$1" - "$2" 2>&1; }
+fetch() { timeout 30 "$b/t" fetch "$USER" "${PORT:-2299}" "$1" "${KEYS:--}" "$2" 2>&1; }
 head -c 3000000 /dev/urandom > "$b/blob"          # every byte value, also the ones a terminal would change
 sum=$(python3 -c 'import sys
 s = 0
@@ -95,6 +95,13 @@ o=$(fetch 9999999 "cat $b/blob");                 check "fetch: 3 MB of data arr
 o=$(fetch 9999999 "cat $b/nothing");              check "fetch: a command that fails" "fetch 0, 0 bytes" "$o"; check "  says that the command failed" "result 3" "$o"
 o=$(fetch 9999999 "cat $b/blob; exit 3");         check "fetch: fails after sending everything" "fetch 0, 3000000" "$o"
 o=$(fetch 100000 "cat $b/blob");                  check "fetch: stops when told to" "fetch 0, 1" "$o"
+t0=$SECONDS; o=$(KEYS='~^c' fetch 9999999 "sleep 20; cat $b/blob")
+check "fetch: Ctrl+C stops a download that hangs" "result 3" "$o"; never "3000000 bytes" "$o"
+if [ $((SECONDS - t0)) -le 6 ]; then echo "ok   fetch: stopped in $((SECONDS - t0)) s"; else echo "FAIL fetch: Ctrl+C took $((SECONDS - t0)) s"; exit 1; fi
+t0=$SECONDS; o=$(fetch 9999999 "echo start; sleep 28; echo late")
+check "fetch: 20 silent seconds end it" "The server stopped answering." "$o"; check "  as lost, worth trying again" "result 1" "$o"
+check "  with what came before the silence" "fetch 0, 6 bytes" "$o"
+if [ $((SECONDS - t0)) -le 25 ]; then echo "ok   fetch: gave up after $((SECONDS - t0)) s"; else echo "FAIL fetch: took $((SECONDS - t0)) s to give up"; exit 1; fi
 mv "$b/auth" "$b/auth.ok"; : > "$b/auth"          # the server doesn't know our key, and takes no passwords
 o=$(run "" "" "echo hi");                         check "key not accepted: refused, not worth retrying" "result 2" "$o"; never "|hi" "$o"
 mv "$b/auth.ok" "$b/auth"
