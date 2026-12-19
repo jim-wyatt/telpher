@@ -315,6 +315,14 @@ static bool unlock_or(const char *cancelled)
         wait_turn();
         const bool asked = con_ask("Passphrase: ", pass, sizeof(pass), true);
         keys_scrub();
+        // The lock screen can come up over this prompt (a pause at the start) and
+        // take the passphrase itself. What was typed here after that is not a
+        // guess: as one it would count as wrong and make the next one wait.
+        if (vault_state() != VAULT_LOCKED) {
+            wipe(pass, sizeof(pass));
+            if (asked) con_printf(C_DIM "Already unlocked, on the lock screen." C_0 "\n");
+            return asked;
+        }
         if (!asked) {
             wipe(pass, sizeof(pass)); // whatever had been typed by then
             con_printf("%s", cancelled);
@@ -548,17 +556,24 @@ static void cmd_passphrase(int argc, char **argv)
         if (vault_state() == VAULT_OFF) { con_printf("There is no passphrase.\n"); return; }
         con_printf("This deletes the passphrase and this Tab5's SSH and WireGuard keys. New ones are\n"
                    "made when needed (" C_HI "key" C_0 ", " C_HI "vpn" C_0 "): your servers and the hub have to be told.\n");
-        con_printf("Saved hosts, their known and pinned keys, and " C_HI "auto" C_0 " go too.\n");
+        con_printf("Saved hosts, their known and pinned keys, " C_HI "auto" C_0 ", the " C_HI
+                   "claude" C_0 " host and folder, and\nthe update host (" C_HI "update from" C_0
+                   ") go too.\n");
         if (!con_ask("Delete them? (yes/no) ", a, sizeof(a), false) || (a[0] | 32) != 'y') return;
         // Whoever forgets it needs no passphrase for anything afterwards. So
-        // nothing that decides whom this Tab5 trusts may stay behind: else a
-        // stranger could forget it and quietly send a saved name, and `auto`,
-        // to a server of their own. What is left plainly starts over.
+        // nothing that decides whom this Tab5 trusts, or where it connects, may
+        // stay behind: else a stranger could forget it and quietly send a saved
+        // name, `auto`, `claude` or the updates to a server of their own. What
+        // is left plainly starts over. The VPN settings stay: without them the
+        // tunnel, and updates that come through it, would stop until `vpn set`.
         bool ok = vault_forget();
         ok = setting_clear("hosts") && ok;
         ok = setting_clear("sshhosts") && ok;
         ok = setting_clear("sshpins") && ok;
         ok = setting_set(MY_SETTINGS, "auto", NULL) && ok;
+        ok = setting_set(MY_SETTINGS, "claude", NULL) && ok;
+        ok = setting_set(MY_SETTINGS, "claude_dir", NULL) && ok;
+        ok = setting_set(MY_SETTINGS, "update", NULL) && ok;
         if (!ok) con_printf(C_ERR "That did not work." C_0 "\n");
         vpn_restart();
     } else if (argc != 1) {
@@ -738,8 +753,18 @@ static void cmd_host(int argc, char **argv)
     if ((argc == 5 && !strcmp(argv[1], "pin")) || (argc == 3 && !strcmp(argv[1], "unpin"))) {
         // These decide whom we trust: with a passphrase, only its owner may change them
         if (!server_target(argv[2], &t) || !unlock()) return;
-        if (argc == 5) ssh_pin_host(t.host, t.port, argv[3], argv[4]);
-        else con_printf(ssh_unpin_host(t.host, t.port) ? "%s port %d is no longer pinned.\n" : "%s port %d wasn't pinned.\n", t.host, t.port);
+        if (argc == 5) {
+            ssh_pin_host(t.host, t.port, argv[3], argv[4]);
+            return;
+        }
+        // Another server's pin in the place of this one's: ssh.c has said whose, nothing more to say
+        const ssh_removal_t r = ssh_unpin_host(t.host, t.port);
+        if (r == SSH_REMOVED)
+            con_printf("%s port %d is no longer pinned.\n", t.host, t.port);
+        else if (r == SSH_NONE_SAVED)
+            con_printf("%s port %d wasn't pinned.\n", t.host, t.port);
+        else if (r == SSH_REMOVE_FAILED)
+            con_printf(C_ERR "Could not change the settings." C_0 "\n");
         return;
     }
     if (argc == 4 && !strcmp(argv[1], "add")) {
@@ -776,8 +801,14 @@ static void cmd_forget_host(int argc, char **argv)
     ssh_target_t t;
     if (argc < 2) { con_printf("usage: forget-host host[:port]\n"); return; }
     if (server_target(argv[1], &t) && owner()) { // the next connection would trust whatever answers
-        ssh_forget_host(t.host, t.port);
-        con_printf("Forgot the saved key of %s port %d.\n", t.host, t.port);
+        // As for unpin: another server's key in its place was named by ssh.c
+        const ssh_removal_t r = ssh_forget_host(t.host, t.port);
+        if (r == SSH_REMOVED)
+            con_printf("Forgot the saved key of %s port %d.\n", t.host, t.port);
+        else if (r == SSH_NONE_SAVED)
+            con_printf("No key of %s port %d was saved.\n", t.host, t.port);
+        else if (r == SSH_REMOVE_FAILED)
+            con_printf(C_ERR "Could not change the settings." C_0 "\n");
         if (ssh_pinned(t.host, t.port)) con_printf("Its pinned key stays: " C_HI "host unpin" C_0 " removes that.\n");
     }
 }

@@ -164,9 +164,18 @@ ssh_result_t ssh_run(const ssh_target_t *t, const char *command);
 ssh_result_t ssh_fetch(const ssh_target_t *t, const char *command, bool (*take)(void *ctx, const void *data, size_t n), void *ctx);
 void ssh_show_key(void);                  // this board's public key (made the first time)
 void ssh_new_key(void);                   // replace it with a new one, and show that
-void ssh_forget_host(const char *host, int port); // the next connection asks about its key again
+// What removing a server's known or pinned key did. Each server's is saved under
+// a short hash of its name, so another server's can be in the place of this one's.
+typedef enum {
+    SSH_REMOVED,        // it is gone
+    SSH_NONE_SAVED,     // there was none of this server's
+    SSH_OTHERS_IN_SLOT, // another server's is in its place and stays; ssh.c said whose
+    SSH_REMOVE_FAILED,  // the settings could not be written
+} ssh_removal_t;
+// The next connection asks about its key again
+ssh_removal_t ssh_forget_host(const char *host, int port);
 bool ssh_pin_host(const char *host, int port, const char *type, const char *key); // only this key from now on
-bool ssh_unpin_host(const char *host, int port);   // false: it wasn't pinned
+ssh_removal_t ssh_unpin_host(const char *host, int port);
 bool ssh_pinned(const char *host, int port); // true: a key is pinned, only that one is taken
 
 // "[user@]host[:port]" or a saved name, and its network is up. Explains if not.

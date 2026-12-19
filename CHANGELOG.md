@@ -36,6 +36,15 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   on the bus) is no longer taken for a time in the years 2100 to 2159: such a time is not used.
 - `vpn set` refuses an endpoint whose port is more than digits: "51820x" or " 51820" was taken
   as 51820, and on the PC a number too big for an int could wrap round to a valid port.
+- When the Tab5 locked itself while the start-up "Passphrase:" waited and was unlocked on the lock
+  screen, the next line typed (a command, say) went to that prompt as a wrong guess, which also
+  made the next one wait. Now the prompt sees that the keys are open and lets it go.
+- SSH passwords, keyboard-interactive answers and Wi-Fi passwords are now also written over in the
+  keyboard's queue once they have been typed, as the passphrase already was: they stayed in its
+  memory until later keys replaced them.
+- `forget-host` and `host unpin` now say what they did when another server's key is saved in the
+  place of this one's: `forget-host` said it had forgotten a key it had left alone, and `host unpin`
+  followed "Not changed" with "wasn't pinned". `forget-host` also says when there was no key to forget.
 
 ### Security
 
@@ -46,6 +55,8 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 - `passphrase forget` also deletes the saved hosts, their known and pinned server keys, and `auto`.
   It needs no passphrase, and afterwards nothing asks for one: a stranger could otherwise have
   sent a saved name, and `auto`, to a server of their own without the owner noticing.
+- `passphrase forget` also deletes the `claude` host and folder and the update host (`update from`), for
+  the same reason. The VPN settings stay, so the tunnel goes on working.
 - A pinned or known server key counts only for the host and port it was saved for: another name
   whose short hash is the same no longer uses it, and `host pin`, `host unpin` and `forget-host`
   no longer replace or remove it.

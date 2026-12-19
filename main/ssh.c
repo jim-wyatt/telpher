@@ -187,12 +187,18 @@ static const char *known_name(const char *saved)
     return space ? space + 1 : NULL;
 }
 
-void ssh_forget_host(const char *host, int port)
+ssh_removal_t ssh_forget_host(const char *host, int port)
 {
     char slot[16], v[160];
     host_slot(host, port, slot);
-    if (!setting_get("sshhosts", slot, v, sizeof(v))) return;
-    if (!other_host(known_name(v), host, port)) setting_set("sshhosts", slot, NULL);
+    if (!setting_get("sshhosts", slot, v, sizeof(v))) return SSH_NONE_SAVED;
+    const char *other = other_host(known_name(v), host, port);
+    if (other) {
+        con_printf("Not changed: the known key of %s is saved in the same place.\n",
+                   harmless(other));
+        return SSH_OTHERS_IN_SLOT;
+    }
+    return setting_set("sshhosts", slot, NULL) ? SSH_REMOVED : SSH_REMOVE_FAILED;
 }
 
 /* ---- Pinned keys --------------------------------------------------------- */
@@ -277,12 +283,13 @@ bool ssh_pin_host(const char *host, int port, const char *type, const char *key)
     return true;
 }
 
-bool ssh_unpin_host(const char *host, int port)
+ssh_removal_t ssh_unpin_host(const char *host, int port)
 {
     char slot[16];
-    if (slot_taken(host, port) || !ssh_pinned(host, port)) return false;
+    if (slot_taken(host, port)) return SSH_OTHERS_IN_SLOT;
+    if (!ssh_pinned(host, port)) return SSH_NONE_SAVED;
     host_slot(host, port, slot);
-    return setting_set("sshpins", slot, NULL);
+    return setting_set("sshpins", slot, NULL) ? SSH_REMOVED : SSH_REMOVE_FAILED;
 }
 
 // A known key is saved as "SHA256:... host:port" (see other_host()). Keys saved
@@ -419,6 +426,7 @@ static int ask_interactive(ssh_session s)
             char echo = 0;
             const char *q = ssh_userauth_kbdint_getprompt(s, i, &echo);
             const bool answered = con_ask(q ? harmless(q) : "? ", secret, sizeof(secret), !echo);
+            keys_scrub(); // the key queue keeps what was typed until it is written over
             if (answered) ssh_userauth_kbdint_setanswer(s, i, secret);
             // Also after Ctrl+C: con_ask() types into SECRET, so what was typed until then is in it
             wipe(secret, sizeof(secret));
@@ -466,6 +474,7 @@ static bool login(ssh_session s, const ssh_target_t *t, ssh_result_t *why)
             char prompt[128], secret[128];
             snprintf(prompt, sizeof(prompt), "%s@%s's password: ", t->user, t->host);
             const bool answered = con_ask(prompt, secret, sizeof(secret), true);
+            keys_scrub(); // the key queue keeps what was typed until it is written over
             if (answered) rc = AUTH(s, ssh_userauth_password(s, NULL, secret));
             wipe(secret, sizeof(secret)); // also a password half typed before Ctrl+C
             if (!answered) return false;

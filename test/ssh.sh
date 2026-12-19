@@ -123,7 +123,9 @@ pt=$("$b/t" pin 127.0.0.1 "${PORT:-2299}" ssh-ed25519 "SHA256:short" || true); c
 pt=$("$b/t" pin 127.0.0.1 "${PORT:-2299}" ssh-ed25519 "${fp%?}-" || true); check "pin: the right length, but a sign base64 hasn't, is refused" "is not a ssh-ed25519 key" "$pt"
 pt=$("$b/t" pin 127.0.0.1 "${PORT:-2299}" ssh-ed25519 "not+a+key" || true); check "pin: a key that isn't one is refused" "is not a ssh-ed25519 key" "$pt"
 pt=$("$b/t" pin 127.0.0.1 "${PORT:-2299}" ssh-dss "$fp" || true); check "pin: an unknown type is refused" "Unknown key type" "$pt"
-"$b/t" unpin 127.0.0.1 "${PORT:-2299}"; server "$b/host2"
+pt=$("$b/t" unpin 127.0.0.1 "${PORT:-2299}");     check "unpin: removed" "\[removal 0\]" "$pt"
+pt=$("$b/t" unpin 127.0.0.1 "${PORT:-2299}");     check "unpin again: there is none" "\[removal 1\]" "$pt"
+server "$b/host2"
 o=$(run "yes" "" "echo hi");                      check "unpinned: the saved key counts again" "KEY HAS CHANGED" "$o"
 # Another server's pin or known key in the same slot (a name made to have the same hash):
 # not used, not replaced, not removed. A real collision can't be made here, so it is written by hand.
@@ -132,15 +134,18 @@ printf 'ssh-ed25519 %s other.example:22' "$fp2" > "$pins"
 o=$(run "yes" "" "echo hi");                      check "another server's pin in the slot: not used" "KEY HAS CHANGED" "$o"; never "|hi" "$o"
 pt=$("$b/t" pin 127.0.0.1 "${PORT:-2299}" ssh-ed25519 "$fp2" || true)
 check "  pin refuses to replace it" "Not changed: the pin of other.example:22" "$pt"; never "Pinned:" "$pt"
-"$b/t" unpin 127.0.0.1 "${PORT:-2299}" >/dev/null || true
+pt=$("$b/t" unpin 127.0.0.1 "${PORT:-2299}")
 same "  unpin refuses to remove it" "$(cat "$pins")" "ssh-ed25519 $fp2 other.example:22"
+check "  ... says whose it is" "Not changed: the pin of other.example:22" "$pt"; check "  ... and that it stays" "\[removal 2\]" "$pt"
 printf 'ssh-ed25519 %s' "$fp2" > "$pins"         # a pin without a name counts as this server's
 o=$(run "" "" "echo pinned-ok");                  check "a pin without a name: counts" "|pinned-ok" "$o"; never "Trust it" "$o"
 rm "$pins"; printf '%s other.example:22' "${saved%% *}" > "${kh[0]}"
-"$b/t" forget 127.0.0.1 "${PORT:-2299}"
+pt=$("$b/t" forget 127.0.0.1 "${PORT:-2299}")
 same "forget-host leaves another server's known key alone" "$(cat "${kh[0]}" 2>&1)" "${saved%% *} other.example:22"
-printf '%s' "$saved" > "${kh[0]}"; "$b/t" forget 127.0.0.1 "${PORT:-2299}"
-same "  and removes its own" "$(ls "${kh[0]}" 2>/dev/null)" ""
+check "  ... says whose it is" "Not changed: the known key of other.example:22" "$pt"; check "  ... and that it stays" "\[removal 2\]" "$pt"
+printf '%s' "$saved" > "${kh[0]}"; pt=$("$b/t" forget 127.0.0.1 "${PORT:-2299}")
+same "  and removes its own" "$(ls "${kh[0]}" 2>/dev/null)" ""; check "  ... and says so" "\[removal 0\]" "$pt"
+pt=$("$b/t" forget 127.0.0.1 "${PORT:-2299}");    check "  then there is none" "\[removal 1\]" "$pt"
 printf '%s' "$saved" > "${kh[0]}"
 kill "$(cat "$b/pid")"; sleep 0.3
 o=$(run "" "" "echo hi");                         check "no server: says so, worth retrying" "result 4" "$o"
@@ -186,6 +191,7 @@ srv() { # mode
 }
 runs() { SSHLOG=1 timeout 40 "${BIN:-$b/ta}" run "$USER" "$P2" "$@" 2>&1 | sed 's/\x1b\[[0-9;]*m//g'; }
 clean() { never "ERROR: AddressSanitizer" "$1"; never "runtime error" "$1"; never "CONTROL IN PROMPT" "$1"
+          never "[TYPED SECRET LEFT IN THE KEY QUEUE]" "$1"
           never "$pw" "$1"; never "wrong-guess" "$1"; never "$pw" "$(cat "$b/slog")"; }
 for mode in password kbd; do
     srv $mode; n="$mode login"
@@ -197,14 +203,14 @@ for mode in password kbd; do
     check "$n: gives up after three wrong ones" "asked 3," "$o"; clean "$o"
     o=$(runs "yes|wrong-guess|$pw" "" "echo hi"); check "$n: wrong, then right" "|greeting from the test server" "$o"; clean "$o"
     o=$(runs "yes" "" "echo hi");                 check "$n: Ctrl+C at the prompt" "(no answer)" "$o"; check "$n: ... ends the login" "Not logged in" "$o"; never "|greeting" "$o"
-    never "[HALF-TYPED SECRET" "$o"; echo "ok   $n: ... and what was typed is wiped"
+    never "[HALF-TYPED SECRET" "$o"; never "[TYPED SECRET LEFT IN THE KEY QUEUE]" "$o"; echo "ok   $n: ... and what was typed is wiped"
 done
 srv keypass
 o=$(runs "yes|$pw" "" "echo hi");                 check "key, then password" "|greeting from the test server" "$o"; clean "$o"
 check "key, then password: asked only for the password" "asked 2," "$o"
 o=$(runs "yes|wrong-guess" "" "echo hi");         check "key, then a wrong password" "Not logged in" "$o"; never "|greeting" "$o"; clean "$o"
 o=$(runs "yes" "" "echo hi");                     check "key, then Ctrl+C at the password" "(no answer)" "$o"; never "|greeting" "$o"
-never "[HALF-TYPED SECRET" "$o"; echo "ok   key, then Ctrl+C at the password: what was typed is wiped"
+never "[HALF-TYPED SECRET" "$o"; never "[TYPED SECRET LEFT IN THE KEY QUEUE]" "$o"; echo "ok   key, then Ctrl+C at the password: what was typed is wiped"
 # Hostile prompts: nothing in them may act on our screen, however many or long. The sanitizers watch for overflows.
 for mode in hostile long empty forever; do
     srv $mode

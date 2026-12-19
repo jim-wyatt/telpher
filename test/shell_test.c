@@ -58,6 +58,7 @@
 #define CTRL_SHIFT "\x88" // the next letter with Ctrl and Shift
 #define ESC        "\x89"
 #define E_ACUTE    "\x8a" // a character outside ASCII
+#define UNLOCKED   "\x8b" // a wait, in which the passphrase was typed on the lock screen
 #define CTRL_A     "\x01"
 #define CTRL_C     "\x03"
 #define CTRL_D     "\x04"
@@ -67,6 +68,7 @@
 #define CTRL_U     "\x15"
 #define CTRL_W     "\x17"
 
+static void unlocked_elsewhere(void);
 static const char *s_keys = "", *s_locked_keys = "";
 static uint32_t s_quiet_ms;  // after the script: so long without a key, then the end
 static uint32_t s_waits[64]; // the timeouts keys_get() was called with, in order
@@ -119,7 +121,12 @@ bool keys_get(key_event_t *k, uint32_t timeout_ms)
         stub_now_us += timeout_ms * 1000LL;
         return false;
     }
-    if (decode(&s_keys, k)) return true;
+    if ((unsigned char)*s_keys == 0x8b) {
+        s_keys++;
+        unlocked_elsewhere();
+    } else if (decode(&s_keys, k)) {
+        return true;
+    }
     stub_now_us += timeout_ms * 1000LL;
     return false;
 }
@@ -385,7 +392,10 @@ static ssh_result_t s_results[8]; // what each ssh_run() returns in turn, then S
 static int64_t s_session_us;      // how long each session lasts
 static char s_pin[4][200];        // host, port, type and key of the last ssh_pin_host()
 static char s_unpinned[100], s_forgot[100];
-static bool s_was_pinned, s_pinned;
+static bool s_pinned;
+// What ssh_unpin_host() and ssh_forget_host() find. For another server's key in
+// the slot, the real ones say whose; the fakes say it as they do.
+static ssh_removal_t s_unpin_gives, s_forget_gives;
 
 ssh_result_t ssh_run(const ssh_target_t *t, const char *command)
 {
@@ -408,10 +418,13 @@ void ssh_new_key(void)
 {
     s_new_keys++;
 }
-void ssh_forget_host(const char *host, int port)
+ssh_removal_t ssh_forget_host(const char *host, int port)
 {
     s_forgets++;
     snprintf(s_forgot, sizeof(s_forgot), "%s:%d", host, port);
+    if (s_forget_gives == SSH_OTHERS_IN_SLOT)
+        con_printf("Not changed: the known key of other.example:22 is saved in the same place.\n");
+    return s_forget_gives;
 }
 bool ssh_pin_host(const char *host, int port, const char *type, const char *key)
 {
@@ -421,10 +434,12 @@ bool ssh_pin_host(const char *host, int port, const char *type, const char *key)
     snprintf(s_pin[3], sizeof(s_pin[3]), "%s", key);
     return true;
 }
-bool ssh_unpin_host(const char *host, int port)
+ssh_removal_t ssh_unpin_host(const char *host, int port)
 {
     snprintf(s_unpinned, sizeof(s_unpinned), "%s:%d", host, port);
-    return s_was_pinned;
+    if (s_unpin_gives == SSH_OTHERS_IN_SLOT)
+        con_printf("Not changed: the pin of other.example:22 is saved in the same place.\n");
+    return s_unpin_gives;
 }
 bool ssh_pinned(const char *host, int port)
 {
@@ -459,6 +474,11 @@ bool vault_unlock(const char *passphrase)
     if (s_damaged || vault_wait_seconds() || strcmp(passphrase, PASS)) return false;
     if (s_vault == VAULT_LOCKED) s_vault = VAULT_OPEN;
     return true;
+}
+// The lock screen runs in its own task; here its effect is enough
+static void unlocked_elsewhere(void)
+{
+    if (s_vault == VAULT_LOCKED) s_vault = VAULT_OPEN;
 }
 bool vault_lock(void)
 {
@@ -594,7 +614,9 @@ static void reset(void)
     s_command[0] = s_forgot[0] = s_unpinned[0] = '\0';
     memset(s_pin, 0, sizeof(s_pin));
     s_session_us = 0;
-    s_was_pinned = s_pinned = false;
+    s_pinned = false;
+    s_unpin_gives = SSH_NONE_SAVED;
+    s_forget_gives = SSH_REMOVED;
     s_usb_on = s_keyboard = true;
     s_keys_locked = false;
     s_scrubs = 0;
@@ -744,6 +766,22 @@ static void test_start(void)
     CHECK("start: an empty passphrase asks again, a wrong one says so",
           count("Passphrase: ") >= 3 && saw("That is not it.") && saw("Unlocked.") &&
               s_unlocks == 2);
+
+    // A pause at the start brings up the lock screen over "Passphrase:", and the
+    // passphrase is typed there. The prompt underneath is still waiting: the
+    // next line typed into it is not a guess.
+    reset();
+    s_vault = VAULT_LOCKED;
+    shell(UNLOCKED "hostname" ENTER "help" ENTER);
+    CHECK("start: unlocked on the lock screen, the line typed after is no guess",
+          s_unlocks == 0 && !saw("That is not it.") && saw("Already unlocked") &&
+              !saw("hostname") && then_saw("Already unlocked", "this list"));
+    reset();
+    s_vault = VAULT_LOCKED;
+    shell(UNLOCKED CTRL_C "help" ENTER);
+    CHECK("start: unlocked on the lock screen, then Ctrl+C",
+          s_unlocks == 0 && !saw("The keys stay locked") && !saw("Already unlocked") &&
+              saw("this list"));
 
     reset();
     s_vault = VAULT_LOCKED;
@@ -1413,9 +1451,17 @@ static void test_host(void)
     CHECK("forget-host: the longest user@host:port keeps its port", strstr(s_forgot, ":2222"));
     shell("host unpin pc" ENTER);
     CHECK("host unpin, not pinned", saw("pc.local port 22 wasn't pinned."));
-    s_was_pinned = true;
+    s_unpin_gives = SSH_REMOVED;
     shell("host unpin pc.local:2200" ENTER);
     CHECK("host unpin", saw("pc.local port 2200 is no longer pinned."));
+    s_unpin_gives = SSH_OTHERS_IN_SLOT;
+    shell("host unpin pc.local:2200" ENTER);
+    CHECK("host unpin, another server's pin in its place: said once, nothing else",
+          count("Not changed:") == 1 && !saw("wasn't pinned") && !saw("no longer pinned"));
+    s_unpin_gives = SSH_REMOVE_FAILED;
+    shell("host unpin pc.local:2200" ENTER);
+    CHECK("host unpin, the settings can't be written",
+          saw("Could not change the settings.") && !saw("pinned."));
 
     shell("forget-host" ENTER);
     CHECK("forget-host: no host", saw("usage: forget-host"));
@@ -1426,6 +1472,19 @@ static void test_host(void)
     shell("forget-host pc.local:2200" ENTER);
     CHECK("forget-host: a pinned key stays",
           !strcmp(s_forgot, "pc.local:2200") && saw("Its pinned key stays"));
+    s_pinned = false;
+    s_forget_gives = SSH_OTHERS_IN_SLOT;
+    shell("forget-host pc" ENTER);
+    CHECK("forget-host, another server's key in its place: said once, nothing else",
+          count("Not changed:") == 1 && !saw("Forgot"));
+    s_forget_gives = SSH_NONE_SAVED;
+    shell("forget-host pc" ENTER);
+    CHECK("forget-host, nothing saved",
+          saw("No key of pc.local port 22 was saved.") && !saw("Forgot"));
+    s_forget_gives = SSH_REMOVE_FAILED;
+    shell("forget-host pc" ENTER);
+    CHECK("forget-host, the settings can't be written",
+          saw("Could not change the settings.") && !saw("Forgot"));
     s_forgets = 0;
     shell("forget-host a|b" ENTER);
     CHECK("forget-host: a bad name", s_forgets == 0 && saw("doesn't look like"));
@@ -1668,6 +1727,10 @@ static void test_passphrase(void)
     setting_set("sshhosts", "0011223344556677", "ssh-ed25519 SHA256:x hub:22");
     setting_set("sshpins", "0011223344556677", "ssh-ed25519 SHA256:x hub:22");
     setting_set(MY_SETTINGS, "auto", "hub");
+    setting_set(MY_SETTINGS, "claude", "me@hub");
+    setting_set(MY_SETTINGS, "claude_dir", "src");
+    setting_set(MY_SETTINGS, "update", "hub");
+    setting_set("vpn", "endpoint", "192.0.2.1:51820");
     setting_set(MY_SETTINGS, "font", "2");
     shell("passphrase forget" ENTER "Yes" ENTER);
     CHECK("passphrase forget: yes, also when damaged", s_forgets_all == 1 && s_vault == VAULT_OFF &&
@@ -1676,7 +1739,11 @@ static void test_passphrase(void)
     CHECK("passphrase forget: hosts, known and pinned keys, auto deleted; the rest stays",
           !get("hosts", "hub") && !get("sshhosts", "0011223344556677") &&
               !get("sshpins", "0011223344556677") && !get(MY_SETTINGS, "auto") &&
-              get(MY_SETTINGS, "font") && saw("auto" C_0 " go too"));
+              get(MY_SETTINGS, "font") && saw("auto" C_0 ", the "));
+    CHECK("passphrase forget: claude host and folder, update host deleted; the VPN stays",
+          !get(MY_SETTINGS, "claude") && !get(MY_SETTINGS, "claude_dir") &&
+              !get(MY_SETTINGS, "update") && get("vpn", "endpoint") &&
+              saw("claude" C_0 " host and folder") && saw("update from" C_0 ") go too"));
 
     reset();
     shell("passphrase x" ENTER "passphrase set now" ENTER);

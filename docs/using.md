@@ -278,8 +278,9 @@ Passwords for `ssh` are never stored. Other commands: `passphrase` (unlock, or s
 Choose a good one (at least 8 characters, and 12 or more is better: shorter ones are accepted with a warning;
 five random words are good): somebody who has the Tab5 can
 copy the encrypted keys and try passphrases on a fast computer. Nobody can recover it. If you forget it,
-`passphrase forget` deletes the keys, the saved hosts with their known and pinned keys, and `auto`: you
-add the new keys to your servers and the hub, and the hosts again. Checking it takes the Tab5
+`passphrase forget` deletes the keys, the saved hosts with their known and pinned keys, `auto`, the
+`claude` host and folder, and the update host (`update from`): you add the new keys to your servers and
+the hub, and set those again. The VPN settings stay. Checking it takes the Tab5
 about three seconds, on purpose. (A passphrase set with an earlier version of this firmware is made as strong as a new one
 the next time you unlock it, which takes a few seconds longer once.)
 

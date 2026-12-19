@@ -93,6 +93,9 @@ bool keys_get(key_event_t *k, uint32_t timeout_ms)
 {
     return false;
 }
+void keys_scrub(void)
+{
+}
 void status_left(const char *text)
 {
 }
@@ -276,7 +279,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     if (flags & 16) {
         const char *v = value_of("sshpins", slot);
         const bool was_mine = pinned_for_me(v, mine, pin_t, pin_fp);
-        const bool gone = ssh_unpin_host(t.host, t.port);
+        const bool gone = ssh_unpin_host(t.host, t.port) == SSH_REMOVED;
         if (gone != was_mine || (gone && value_of("sshpins", slot)) ||
             (!gone && v && !value_of("sshpins", slot)))
             __builtin_trap();
