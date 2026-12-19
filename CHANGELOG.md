@@ -25,6 +25,13 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 - `update back` warns when the Tab5 has a WireGuard preshared key and the version before knows none (versions
   before 20261219.154216, 0.2.0 among them): that version starts the tunnel without it, the hub refuses it, and with
   the update server behind the tunnel it can't fetch an update either. `vpn` and the docs say it too.
+- Scrolling inside full-screen programs that read the mouse: there touch and Sym + Aa + up/down turn the
+  mouse wheel, so tmux with `set -g mouse on` scrolls back through Claude Code's output, pane by pane.
+
+### Changed
+
+- The terminal bell sets the "needs you" mark too, when nobody has typed for two seconds. tmux passes
+  bells on, so Claude Code in tmux can call with its terminal-bell notifications.
 
 ### Fixed
 

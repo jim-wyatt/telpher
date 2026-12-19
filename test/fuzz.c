@@ -151,7 +151,8 @@ static int control_string(char *b) // DCS, OSC, APC, PM and SOS: short or long, 
 static int some_output(char *b)
 {
     static const char FINAL[] = "@ABCDEFGHIJKLMPSTXZ`abcdefghjklmnpqrs";
-    static const int MODES[] = {1, 5, 6, 7, 12, 25, 69, 1000, 1004, 1047, 1048, 1049, 2004};
+    static const int MODES[] = {1, 5, 6, 7, 12, 25, 69, 1004, 1047, 1048, 1049, 2004};
+    static const int MOUSE[] = {1000, 1002, 1003, 1006}; // mouse reports: what to send, and how
 #define FINAL_CHAR FINAL[rnd(sizeof(FINAL) - 1)]
     int n = 0, k;
     for (int todo = 1 + rnd(12); todo; todo--) {
@@ -162,7 +163,11 @@ static int some_output(char *b)
             for (k = rnd(22); k; k--) n += sprintf(b + n, "%u%c", rnd(256), rnd(9) ? ';' : ':');
             b[n++] = rnd(2) ? 'm' : FINAL_CHAR;
             break;
-        case 4: n += sprintf(b + n, "\x1b[?%d%c", MODES[rnd(13)], rnd(2) ? 'h' : 'l'); break;
+        case 4: {
+            const int mode = rnd(4) ? MODES[rnd(12)] : MOUSE[rnd(4)];
+            n += sprintf(b + n, "\x1b[?%d%c", mode, rnd(2) ? 'h' : 'l');
+            break;
+        }
         case 5: n += sprintf(b + n, "\x1b[%d%c", rnd(2) ? 4 : 20, rnd(2) ? 'h' : 'l'); break;
         case 6: b[n++] = 27; b[n++] = "78cDEHMNOn=>~}|"[rnd(15)]; break;
         case 7: n += sprintf(b + n, "\x1b#%c", "34568"[rnd(5)]); break;
@@ -207,6 +212,10 @@ int main(int argc, char **argv)
         feed(b, some_output(b));
         if (!rnd(12)) { const int k = rnd(3); term_resize(ROWS[k], COLS[k]); }
         if (!rnd(20)) term_scroll((int)rnd(60) - 25);
+        if (!rnd(20)) { // a touch: at a cell, which may be off the screen
+            const int row = (int)rnd(80) - 10, col = (int)rnd(160) - 10;
+            term_scroll_at((int)rnd(60) - 25, row, col);
+        }
         if (!rnd(200)) term_reset();
         if (!rnd(9)) {
             const key_event_t k = {.code = 1 + rnd(KEY_F12), .mods = rnd(8), .cp = rnd(128)};

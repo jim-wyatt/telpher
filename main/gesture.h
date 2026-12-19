@@ -4,10 +4,12 @@
  *
  * touch.c reads the touch panel about 50 times a second and hands each
  * reading to gesture_feed(), which says how many lines to scroll, or that the
- * finger tapped. Touch only ever scrolls: nothing goes to the program on the
- * other side, and it doesn't count as somebody being there for the lock
- * (only keys do, see keys_idle_ms() in app.h), so a Tab5 in a bag doesn't stay
- * unlocked. In docs/how-it-works.md this is `main/gesture.c`.
+ * finger tapped. Touch only ever scrolls: the history, or, in a full-screen
+ * program that reads the mouse (tmux with `set -g mouse on`), with mouse-wheel
+ * turns sent to it (term_scroll_at()). It never types, and it doesn't count as
+ * somebody being there for the lock (only keys do, see keys_idle_ms() in
+ * app.h), so a Tab5 in a bag doesn't stay unlocked. In docs/how-it-works.md
+ * this is `main/gesture.c`.
  */
 #pragma once
 #include <stdbool.h>
@@ -41,3 +43,9 @@ void gesture_landscape(int px, int py, bool flip, int *x, int *y);
 // so the text follows the finger at every size; the bottom cell_h pixels are
 // the status bar, where a touch that begins there does nothing.
 gesture_out_t gesture_feed(gesture_t *g, int fingers, int px, int py, bool flip, int cell_h, uint32_t now_ms);
+
+// The character cell where the touch began, on a terminal of cols columns:
+// where the mouse pointer goes for a full-screen program, so that tmux scrolls
+// the pane under the finger. The columns are centred on the screen with less
+// than one cell to spare, so this is off by one column at most.
+void gesture_cell(const gesture_t *g, int cell_h, int cols, int *row, int *col);

@@ -30,7 +30,7 @@ reaches the symbol at the top right of a key, and more:
 | Sym + 1 … 0, -, + | F1 … F12 |
 | Sym + arrows | Up: Page Up, Down: Page Down, Left: Home, Right: End |
 | Sym + Backspace | Insert |
-| Sym + Aa + up/down | scroll back through earlier text (the status bar shows how far) |
+| Sym + Aa + up/down | scroll back through earlier text (the status bar shows how far); in tmux, see below |
 | Ctrl + Alt + `+` / `-` | text size (the same as `font +` and `font -`): three sizes, up to 128 × 35 characters |
 | Ctrl + Alt + up/down | brightness |
 | Ctrl + Alt + Del | drop the SSH connection, if it hangs |
@@ -43,8 +43,21 @@ keyboard sits on the other side.
 follows the finger line by line. A tap while you are scrolled back returns to the live screen. Touch only
 scrolls: it never types anything, a touch on the status bar or with two fingers does nothing, and it does
 nothing while the Tab5 is locked. It doesn't count as using the Tab5 either: only key presses keep it from
-locking itself, so a touch in a bag can't keep it unlocked. Full-screen programs (vim, htop, tmux) have no
-history to scroll, as with the keys.
+locking itself, so a touch in a bag can't keep it unlocked.
+
+Full-screen programs (vim, htop, tmux) have no history of the Tab5's to scroll. If one of them reads the
+mouse, though, touch and Sym + Aa + up/down turn its mouse wheel instead: one turn for each line the finger
+moves (five per key press), at the place the finger first touched, so that tmux scrolls the pane under it.
+The program decides how far a turn goes; tmux moves five lines. tmux reads the mouse only with this line in
+`~/.tmux.conf` on the computer you connect to:
+
+```text
+set -g mouse on
+```
+
+Then a drag down over Claude Code in tmux scrolls back through what it wrote, in tmux's copy mode;
+scrolling down to the end, or `q`, leaves it. Without the mouse on, scrolling in a full-screen program does
+nothing, and nothing is sent.
 
 ## The status bar
 
@@ -320,6 +333,7 @@ What goes on while it is locked:
   again for 10 seconds, enough to type the passphrase; it is at your brightness again once unlocked.
 - The text size and brightness keys still work: the brightness you choose is kept, and the lock screen dims to a
   tenth of that. Touch does nothing.
+- The text size and brightness keys still work. The scroll keys and touch do nothing.
 - If the session asks for you, the lock screen shows the orange ` ✻ ` above `Locked`, without anything of the session.
 - The **WireGuard tunnel keeps running**: its key stays in the Tab5's memory. `lock` removes the means of
   unlocking the keys again (the SSH key, a new tunnel), not the tunnel that is up.
@@ -363,10 +377,15 @@ then the session goes on when the Tab5 loses its connection, and the next `claud
 isn't installed there, you see `Claude Code is not installed here.` Folder names may only have letters, digits and `~ / . _ -`.
 
 **When Claude needs you.** A program can ask for attention with the escape sequence that other terminals turn into
-a desktop notification, OSC 9 (`ESC ] 9 ; text ESC \`) or OSC 777. The Tab5 then shows an orange ` ✻ ` in the status
-bar and on the lock screen, and lights the keyboard's right light, until you press a key in the session. The text is
-thrown away unread, and the mark comes on at most once a second. Claude Code can send it from a
-[hook](https://docs.claude.com/en/docs/claude-code/hooks) when it stops or needs input. tmux doesn't pass the
+a desktop notification, OSC 9 (`ESC ] 9 ; text ESC \`) or OSC 777, or by ringing the terminal bell. The Tab5 then
+shows an orange ` ✻ ` in the status bar and on the lock screen, and lights the keyboard's right light, until you press
+a key in the session. The text is thrown away unread, and the mark comes on at most once a second. The bell counts
+only when nobody has typed for two seconds: a shell rings it when Tab finds nothing, vim at an Esc too many, and
+then you are there anyway.
+
+Claude Code can ring the bell when it is done or waits for you: in its `/config`, choose the terminal bell for
+notifications. tmux passes bells on, so this works inside tmux too. Claude Code can also send OSC 9 from a
+[hook](https://docs.claude.com/en/docs/claude-code/hooks) when it stops or needs input. tmux doesn't pass that
 sequence on, so the hook must write it to the terminal of the SSH session itself, not to the one tmux gives Claude Code.
 
 If that computer is Windows with WSL in "mirrored" network mode, its firewall

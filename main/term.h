@@ -89,19 +89,27 @@ void term_key(const key_event_t *k);                 // encode a key into the ou
 size_t term_read_output(char *buf, size_t cap);      // take what should be sent
 void term_discard_output(void);                      // drop it: nobody is connected
 
-void term_scroll(int lines);                         // > 0: back in history
+// Scrolling, by key or touch. > 0: back in the history. A full-screen program
+// (the alternate screen) has no history of ours; if it asked for mouse reports,
+// as tmux does with `set -g mouse on`, it gets mouse-wheel turns instead, one
+// per line: up for > 0. term_scroll_at() puts the mouse pointer on the cell at
+// row, col first (where a touch began); term_scroll() on the cursor.
+void term_scroll(int lines);
+void term_scroll_at(int lines, int row, int col);
 int term_scroll_offset(void);                        // 0 = live screen
 bool term_app_mode(void);                            // a full-screen program is running
 
 // "Claude needs you": a program on the server asked for attention with OSC 9
-// or OSC 777 (desktop notifications in other terminals). Claude Code on the
-// hub sends ESC ] 9 ; Claude ESC \ when it has finished or waits for an
-// answer. The text of the sequence is thrown away unread. The mark goes on at
-// most once a second, however many arrive, and off at the next key that goes
-// to the session (term_key) and in term_reset(). now_ms: any clock in
-// milliseconds; a request that came too soon is shown once a second has
-// passed, so the caller should ask now and then (screen.c does, 60 times a
-// second). Safe from any task.
+// or OSC 777 (desktop notifications in other terminals), or rang the bell
+// (BEL) when nobody had typed for two seconds. Claude Code on the hub sends
+// ESC ] 9 ; Claude ESC \ when it has finished or waits for an answer; inside
+// tmux, which doesn't pass that on, a program can ring the bell instead. The
+// text of the sequence is thrown away unread. The mark goes on at most once a
+// second, however many arrive, and off at the next key that goes to the
+// session (term_key) and in term_reset(). now_ms: any clock in milliseconds;
+// a request that came too soon is shown once a second has passed, so the
+// caller should ask now and then (screen.c does, 60 times a second). Safe from
+// any task.
 bool term_attention(uint32_t now_ms);
 
 // Changes whenever the picture does. The drawing task compares it with the

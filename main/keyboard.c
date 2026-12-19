@@ -76,8 +76,14 @@ static void push(const key_event_t *k)
 {
     s_last_key_ms = now_ms(); // any key counts as somebody being there, also scrolling
     switch (k->code) { // keys for the machine itself work everywhere, also during a session
-    case KEY_SCROLL_UP:    term_scroll(5); return;
-    case KEY_SCROLL_DOWN:  term_scroll(-5); return;
+    // Scrolling not while locked: in a program that reads the mouse it sends
+    // wheel turns to the session.
+    case KEY_SCROLL_UP:
+        if (!s_locked) term_scroll(5);
+        return;
+    case KEY_SCROLL_DOWN:
+        if (!s_locked) term_scroll(-5);
+        return;
     case KEY_FONT_BIGGER:  screen_font_step(1, NULL); return;
     case KEY_FONT_SMALLER: screen_font_step(-1, NULL); return;
     case KEY_BRIGHTER:     screen_brightness(10); return;

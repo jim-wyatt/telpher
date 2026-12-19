@@ -802,6 +802,48 @@ static void attention_unit(void)
     term_key(&key); // they all came before this key: answered
     ATTN("a key also drops a request still waiting", !term_attention(t));
     term_discard_output();
+
+    // The bell, as tmux passes it on. The last key went at t (just above).
+    t += 5000;
+    TW("before\aafter"); // \a is BEL
+    ATTN("a bell after two quiet seconds puts the mark on", term_attention(t));
+    ATTN("and rings nowhere else: nothing on the screen or sent back",
+         strstr(screen_text(), "beforeafter") && term_read_output(out, sizeof(out)) == 0);
+    term_key(&key);
+    term_discard_output();
+    ATTN("a key takes it off, as after OSC 9", !term_attention(t += 10));
+    TW("\x07"); // a shell's answer to a Tab that found nothing
+    ATTN("a bell right after a key doesn't", !term_attention(t += 300));
+    ATTN("not even later: it was an answer to the key", !term_attention(t += 5000));
+    t += 1000;
+    TW("\x07");
+    ATTN("but one two seconds after the key does", term_attention(t));
+    term_key(&key);
+    term_discard_output();
+    TW("\x07");
+    ATTN("a key and a bell after it, seen together later, are an answer too",
+         !term_attention(t += 5000));
+    TW("\x07");
+    term_key(&key);
+    term_discard_output();
+    ATTN("a bell rung before a key is answered by it", !term_attention(t += 5000));
+    t += 5000;
+    on = 0;
+    for (int i = 0; i < 1000; i++) {
+        TW("\x07\x07\x07");
+        on += term_attention(t + i);
+        term_key(&key);
+        term_attention(t + i); // the key is seen
+        t += 2000;             // and the next bell comes two seconds later
+    }
+    term_discard_output();
+    ATTN("a bell after each quiet spell puts it on each time", on == 1000);
+    t += 5000;
+    TW("\x07");
+    term_reset();
+    ATTN("term_reset() drops a bell still waiting", !term_attention(t));
+    TW("\x1b]2;title\x07\x1b]0;x\x07");
+    ATTN("the BEL that ends an OSC is not a bell of its own", !term_attention(t + 5000));
 }
 
 /* ---- Drawing cells into the frame buffer (render.c) -------------------------
@@ -1191,6 +1233,53 @@ static void term_unit(void)
     term_scroll(5);
     TERM("with its history", term_scroll_offset() == 5);
     term_scroll(-5);
+
+    // Scrolling a full-screen program that reads the mouse (tmux with `set -g
+    // mouse on`, vim with mouse=a) turns the mouse wheel instead: button 4 is
+    // up (back), 5 down, at the given cell or else at the cursor.
+    char big[1024];
+    term_discard_output();
+    TW("\x1b[?1049h\x1b[5;7H");
+    term_scroll(3);
+    term_scroll_at(-2, 1, 1);
+    TERM("without mouse reports a full-screen program gets nothing",
+         term_read_output(big, sizeof(big)) == 0 && term_scroll_offset() == 0);
+    TW("\x1b[?1000h");
+    term_scroll(1);
+    EXPECT("with them, a wheel turn up at the cursor (row 5, column 7)", "\x1b[M`'%");
+    TW("\x1b[?1006h");
+    term_scroll_at(2, 3, 10);
+    EXPECT("in SGR form (1006) once asked for: one turn per line, at the touched cell",
+           "\x1b[<64;11;4M\x1b[<64;11;4M");
+    term_scroll_at(-1, 3, 10);
+    EXPECT("down is button 5", "\x1b[<65;11;4M");
+    term_scroll_at(-1, 999, 999);
+    EXPECT("a cell beyond the screen is its last one", "\x1b[<65;80;24M");
+    term_scroll(0);
+    EXPECT("scrolling by nothing sends nothing", "");
+    TW("\x1b[?1003h");
+    term_scroll_at(1, 0, 0);
+    EXPECT("a program that follows every move hears of the pointer's first",
+           "\x1b[<35;1;1M\x1b[<64;1;1M");
+    term_scroll(10000);
+    size_t n = term_read_output(big, sizeof(big));
+    TERM("at most a screenful of turns at once (24 rows)",
+         n == 24 * 10 + 10 && term_scroll_offset() == 0);
+    TW("\x1b[?1049l");
+    term_scroll(5);
+    TERM("on the main screen the history scrolls, also with mouse reports on",
+         term_scroll_offset() == 5 && term_read_output(big, sizeof(big)) == 0);
+    term_scroll(-5);
+    TW("\x1b[?1049h\x1b[?1003l\x1b[?1006l");
+    term_scroll(2);
+    TERM("and once mouse reports are off again, nothing is sent",
+         term_read_output(big, sizeof(big)) == 0);
+    TW("\x1b[?1000h");
+    term_reset();
+    term_scroll(2);
+    TERM("nor after term_reset() (the session ended): the history scrolls again",
+         term_read_output(big, sizeof(big)) == 0 && term_scroll_offset() == 2);
+    term_scroll(-2);
 
     // Text dumps: what a character that doesn't fit in three bytes shows as
     TW("\x1b[2J\x1b[H\xc3\xa9\xe2\x82\xac\xf0\x9f\x98\x80 ok");
