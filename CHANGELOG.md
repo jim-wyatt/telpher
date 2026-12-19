@@ -39,6 +39,9 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 - When the Tab5 locked itself while the start-up "Passphrase:" waited and was unlocked on the lock
   screen, the next line typed (a command, say) went to that prompt as a wrong guess, which also
   made the next one wait. Now the prompt sees that the keys are open and lets it go.
+- SSH passwords, keyboard-interactive answers and Wi-Fi passwords are now also written over in the
+  keyboard's queue once they have been typed, as the passphrase already was: they stayed in its
+  memory until later keys replaced them.
 
 ### Security
 

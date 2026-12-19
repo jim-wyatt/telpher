@@ -186,6 +186,7 @@ srv() { # mode
 }
 runs() { SSHLOG=1 timeout 40 "${BIN:-$b/ta}" run "$USER" "$P2" "$@" 2>&1 | sed 's/\x1b\[[0-9;]*m//g'; }
 clean() { never "ERROR: AddressSanitizer" "$1"; never "runtime error" "$1"; never "CONTROL IN PROMPT" "$1"
+          never "[TYPED SECRET LEFT IN THE KEY QUEUE]" "$1"
           never "$pw" "$1"; never "wrong-guess" "$1"; never "$pw" "$(cat "$b/slog")"; }
 for mode in password kbd; do
     srv $mode; n="$mode login"
@@ -197,14 +198,14 @@ for mode in password kbd; do
     check "$n: gives up after three wrong ones" "asked 3," "$o"; clean "$o"
     o=$(runs "yes|wrong-guess|$pw" "" "echo hi"); check "$n: wrong, then right" "|greeting from the test server" "$o"; clean "$o"
     o=$(runs "yes" "" "echo hi");                 check "$n: Ctrl+C at the prompt" "(no answer)" "$o"; check "$n: ... ends the login" "Not logged in" "$o"; never "|greeting" "$o"
-    never "[HALF-TYPED SECRET" "$o"; echo "ok   $n: ... and what was typed is wiped"
+    never "[HALF-TYPED SECRET" "$o"; never "[TYPED SECRET LEFT IN THE KEY QUEUE]" "$o"; echo "ok   $n: ... and what was typed is wiped"
 done
 srv keypass
 o=$(runs "yes|$pw" "" "echo hi");                 check "key, then password" "|greeting from the test server" "$o"; clean "$o"
 check "key, then password: asked only for the password" "asked 2," "$o"
 o=$(runs "yes|wrong-guess" "" "echo hi");         check "key, then a wrong password" "Not logged in" "$o"; never "|greeting" "$o"; clean "$o"
 o=$(runs "yes" "" "echo hi");                     check "key, then Ctrl+C at the password" "(no answer)" "$o"; never "|greeting" "$o"
-never "[HALF-TYPED SECRET" "$o"; echo "ok   key, then Ctrl+C at the password: what was typed is wiped"
+never "[HALF-TYPED SECRET" "$o"; never "[TYPED SECRET LEFT IN THE KEY QUEUE]" "$o"; echo "ok   key, then Ctrl+C at the password: what was typed is wiped"
 # Hostile prompts: nothing in them may act on our screen, however many or long. The sanitizers watch for overflows.
 for mode in hostile long empty forever; do
     srv $mode

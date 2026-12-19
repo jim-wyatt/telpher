@@ -96,7 +96,9 @@ static void connect_to(const char *ssid, bool open, bool saved, bool hidden)
     if (!ok && !open) {
         con_printf("\x1b[%d;1H\x1b[J", rows - 1);
         snprintf(prompt, sizeof(prompt), "  %sPassword for %s%s: ", saved ? "That didn't work. " : "", ssid, hidden ? " (empty: none)" : "");
-        if (!con_ask(prompt, pass, sizeof(pass), true) || (!pass[0] && !hidden)) {
+        const bool asked = con_ask(prompt, pass, sizeof(pass), true);
+        keys_scrub(); // the key queue keeps what was typed until it is written over
+        if (!asked || (!pass[0] && !hidden)) {
             wipe(pass, sizeof(pass)); // Ctrl+C leaves what was typed so far in it
             draw("Cancelled.");
             return;

@@ -419,6 +419,7 @@ static int ask_interactive(ssh_session s)
             char echo = 0;
             const char *q = ssh_userauth_kbdint_getprompt(s, i, &echo);
             const bool answered = con_ask(q ? harmless(q) : "? ", secret, sizeof(secret), !echo);
+            keys_scrub(); // the key queue keeps what was typed until it is written over
             if (answered) ssh_userauth_kbdint_setanswer(s, i, secret);
             // Also after Ctrl+C: con_ask() types into SECRET, so what was typed until then is in it
             wipe(secret, sizeof(secret));
@@ -466,6 +467,7 @@ static bool login(ssh_session s, const ssh_target_t *t, ssh_result_t *why)
             char prompt[128], secret[128];
             snprintf(prompt, sizeof(prompt), "%s@%s's password: ", t->user, t->host);
             const bool answered = con_ask(prompt, secret, sizeof(secret), true);
+            keys_scrub(); // the key queue keeps what was typed until it is written over
             if (answered) rc = AUTH(s, ssh_userauth_password(s, NULL, secret));
             wipe(secret, sizeof(secret)); // also a password half typed before Ctrl+C
             if (!answered) return false;

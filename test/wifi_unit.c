@@ -11,7 +11,7 @@
  *
  * What matters most: a password is asked with nothing shown while typing, is
  * never printed, and is wiped from wifi_ui.c's buffer as soon as it is no
- * longer needed, also when you cancel; names from strangers' routers (which
+ * longer needed, also when you cancel (and from the key queue, by keys_scrub()); names from strangers' routers (which
  * net.c lets through only without control codes) are shown as text, whatever
  * else is in them, and can't change the rest of the screen.
  */
@@ -57,6 +57,14 @@ static void check_wiped(void)
             check("the password was wiped from wifi_ui.c's buffer", false, __LINE__);
             return;
         }
+}
+
+// The key queue keeps what was typed until it is written over: after a
+// password, keys_scrub() must come before anything else is asked or the screen ends.
+static bool s_unscrubbed;
+void keys_scrub(void)
+{
+    s_unscrubbed = false;
 }
 
 /* ---- The console ------------------------------------------------------------- */
@@ -123,6 +131,7 @@ static char s_prompts[1024];
 static bool s_masks[8];
 bool con_ask(const char *prompt, char *out, size_t cap, bool mask)
 {
+    check("the keys of the last password were scrubbed", !s_unscrubbed, __LINE__);
     con_printf("%s", prompt);
     const size_t len = strlen(s_prompts);
     snprintf(s_prompts + len, sizeof(s_prompts) - len, "%s|", prompt);
@@ -137,6 +146,7 @@ bool con_ask(const char *prompt, char *out, size_t cap, bool mask)
         s_pass_buf = out;
         s_pass_cap = cap;
         s_expect_wiped = !a->ok; // cancelled: no longer needed
+        s_unscrubbed = true;
     }
     return a->ok;
 }
@@ -635,6 +645,7 @@ static int run(const char *name, void (*test)(void))
         s_test = name;
         if (!term_init(ROWS, COLS)) abort();
         test();
+        check("the keys of the last password were scrubbed", !s_unscrubbed, __LINE__);
         exit(s_failed != 0);
     }
     int status;

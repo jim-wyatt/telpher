@@ -112,9 +112,23 @@ __attribute__((no_sanitize_address, noinline)) static void half_typed_check(void
     }
     s_half = NULL;
 }
+// The key queue keeps what was typed until it is written over: after a hidden
+// answer, keys_scrub() must come before the next question or the end.
+static bool s_unscrubbed;
+void keys_scrub(void)
+{
+    s_unscrubbed = false;
+}
+static void scrubbed_check(void)
+{
+    if (s_unscrubbed) printf("[TYPED SECRET LEFT IN THE KEY QUEUE]\n");
+    s_unscrubbed = false;
+}
 static int s_asked;
 bool con_ask(const char *prompt, char *out, size_t cap, bool mask)
 {
+    scrubbed_check();
+    s_unscrubbed = mask;
     const bool always = *s_answers == '*';
     const size_t n = strcspn(s_answers + always, "|");
     s_asked++;
@@ -227,6 +241,7 @@ int main(int argc, char **argv)
     s_keys = argv[5];
     const int files = open_files();
     const int r = ssh_run(&t, argv[6][0] ? argv[6] : NULL);
+    scrubbed_check();
     leaks(files);
     struct rusage use;
     getrusage(RUSAGE_SELF, &use); // the most memory it ever had, in KB on Linux
