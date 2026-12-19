@@ -141,7 +141,9 @@ shells and vim ring it while you type, and that is no request.
   key type is offered to the server, any other key is refused, and
   `forget-host` doesn't change that; `host unpin` does. Both are saved under a
   short hash of host:port, with host:port in the value, and an entry is used,
-  replaced or removed only for the host:port it names.
+  replaced or removed only for the host:port it names. `host known` lists
+  both groups, each value shown like text from a server (`harmless()`), since
+  whoever had the Tab5 could have changed the flash.
 - **Login.** This board's Ed25519 key first (made the first time you type
   `key`), then a password, or keyboard-interactive if the server offers that instead.
 - **Stack.** The key exchange includes a post-quantum part (ML-KEM) that needs

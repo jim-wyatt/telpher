@@ -4,6 +4,7 @@
  *   ssh_test key                           print the public key line
  *   ssh_test pin HOST PORT TYPE KEY        ssh_pin_host(); unpin HOST PORT: ssh_unpin_host()
  *   ssh_test forget HOST PORT              ssh_forget_host()
+ *   ssh_test known                         ssh_list_known(), then the screen
  *   ssh_test fetch USER PORT MAX KEYS CMD  ssh_fetch(): checksum of what came; stop after MAX bytes;
  *                                          KEYS as below, or - for none
  *   ssh_test run USER PORT ANSWERS KEYS CMD   ANSWERS: for questions, '|' between;
@@ -63,6 +64,19 @@ bool setting_set(const char *ns, const char *key, const char *v)
 }
 bool setting_exists(const char *ns, const char *key) { char p[300]; path(p, ns, key); return access(p, F_OK) == 0; }
 void setting_purge(const char *ns) {}
+// Every file NS.KEY. The real one leaves out values of 160 characters or more;
+// this one passes up to 4095 on, so that ssh.c's own limits are tested too.
+void setting_each(const char *ns, void (*fn)(const char *key, const char *value))
+{
+    DIR *d = opendir(s_dir);
+    const size_t n = strlen(ns);
+    for (struct dirent *e; d && (e = readdir(d));) {
+        char v[4096];
+        if (strncmp(e->d_name, ns, n) || e->d_name[n] != '.') continue;
+        if (setting_get(ns, e->d_name + n + 1, v, sizeof(v))) fn(e->d_name + n + 1, v);
+    }
+    if (d) closedir(d);
+}
 // What the real console does with text: it goes into the terminal, which is what the screen dump shows.
 static void to_screen(const char *s)
 {
@@ -225,6 +239,11 @@ int main(int argc, char **argv)
     // What they found: ssh_removal_t in main/app.h
     if (argc == 4 && !strcmp(argv[1], "unpin")) {
         printf("[removal %d]\n", ssh_unpin_host(argv[2], atoi(argv[3])));
+        return 0;
+    }
+    if (argc == 2 && !strcmp(argv[1], "known")) {
+        ssh_list_known();
+        term_dump_text(put, NULL);
         return 0;
     }
     if (argc == 4 && !strcmp(argv[1], "forget")) {

@@ -286,7 +286,7 @@ bool setting_clear(const char *ns)
 void setting_each(const char *ns, void (*fn)(const char *key, const char *value))
 {
     for (int i = 0; i < s_nset; i++)
-        if (!strcmp(s_set[i].ns, ns) && strlen(s_set[i].value) < 110)
+        if (!strcmp(s_set[i].ns, ns) && strlen(s_set[i].value) < 160)
             fn(s_set[i].key, s_set[i].value);
 }
 
@@ -403,7 +403,7 @@ void wifi_screen(void)
 }
 
 /* ---- ssh.c -------------------------------------------------------------------- */
-static int s_runs, s_shown_keys, s_new_keys, s_forgets;
+static int s_runs, s_shown_keys, s_new_keys, s_forgets, s_known_lists;
 static ssh_target_t s_ran;        // the last target of ssh_run()
 static char s_command[1024];      // and its command; "(none)": a login shell
 static ssh_result_t s_results[8]; // what each ssh_run() returns in turn, then SSH_ENDED
@@ -462,6 +462,11 @@ ssh_removal_t ssh_unpin_host(const char *host, int port)
 bool ssh_pinned(const char *host, int port)
 {
     return s_pinned;
+}
+void ssh_list_known(void)
+{
+    s_known_lists++;
+    con_printf("(the known keys)\n");
 }
 
 /* ---- vault.c: one passphrase, PASS ---------------------------------------------- */
@@ -632,7 +637,7 @@ static void reset(void)
     s_vpn_restarts = s_vpn_sets = s_psk_sets = 0;
     s_vpn_psk = SECRET_NONE;
     s_psk_given[0] = '\0';
-    s_runs = s_shown_keys = s_new_keys = s_forgets = 0;
+    s_runs = s_shown_keys = s_new_keys = s_forgets = s_known_lists = 0;
     memset(s_results, 0, sizeof(s_results));
     memset(&s_ran, 0, sizeof(s_ran));
     s_command[0] = s_forgot[0] = s_unpinned[0] = '\0';
@@ -1433,15 +1438,23 @@ static void test_host(void)
     setting_set("hosts", "pc", "u@pc.local");
     setting_set("sshpins", "p1", "ssh-ed25519 SHA256:abc pc.local:22");
     setting_set("sshpins", "p2", "broken");
-    setting_set("hosts", "long", rep('x', 110));
+    setting_set("hosts", "long", rep('x', 160));
     shell("host" ENTER);
     CHECK("host lists saved hosts and pins",
           saw("pc") && saw("u@pc.local") && saw("pc.local:22  ssh-ed25519 SHA256:abc") &&
-              !saw("broken") && !saw(rep('x', 110)) && saw("host add NAME"));
+              !saw("broken") && !saw(rep('x', 160)) && saw("host add NAME") && saw("host known") &&
+              s_known_lists == 0);
     shell("host add" ENTER "host add pc" ENTER "host pin pc t" ENTER "host unpin" ENTER
-          "host frob a b" ENTER);
+          "host frob a b" ENTER "host known x" ENTER);
     CHECK("host: wrong arguments show the list",
-          count("Saved hosts:") == 5 && !pinned() && !unpinned());
+          count("Saved hosts:") == 6 && !pinned() && !unpinned() && s_known_lists == 0);
+    // Shown like `host` itself, without the passphrase: it changes nothing
+    s_vault = VAULT_LOCKED;
+    shell(CTRL_C "host known" ENTER); // Ctrl+C: the question at the start
+    CHECK("host known: lists the known keys, locked too",
+          s_known_lists == 1 && saw("(the known keys)") && !saw("Saved hosts:") && saw("^C") &&
+              !then_saw("^C", "Passphrase:") && s_vault == VAULT_LOCKED);
+    s_vault = VAULT_OFF;
 
     shell("host add new u@pc.local:2222" ENTER);
     CHECK("host add",
