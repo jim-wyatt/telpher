@@ -265,6 +265,14 @@ bool setting_set(const char *ns, const char *key, const char *value)
     return true;
 }
 
+bool setting_clear(const char *ns)
+{
+    if (s_flash_broken) return false;
+    for (int i = s_nset - 1; i >= 0; i--)
+        if (!strcmp(s_set[i].ns, ns)) setting_set(ns, s_set[i].key, NULL);
+    return true;
+}
+
 void setting_each(const char *ns, void (*fn)(const char *key, const char *value))
 {
     for (int i = 0; i < s_nset; i++)
@@ -1516,10 +1524,19 @@ static void test_passphrase(void)
     shell(CTRL_C "passphrase forget" ENTER ENTER);
     CHECK("passphrase forget: an empty answer is no", s_forgets_all == 0);
     s_damaged = true;
+    setting_set("hosts", "hub", "me@hub");
+    setting_set("sshhosts", "0011223344556677", "ssh-ed25519 SHA256:x hub:22");
+    setting_set("sshpins", "0011223344556677", "ssh-ed25519 SHA256:x hub:22");
+    setting_set(MY_SETTINGS, "auto", "hub");
+    setting_set(MY_SETTINGS, "font", "2");
     shell("passphrase forget" ENTER "Yes" ENTER);
     CHECK("passphrase forget: yes, also when damaged", s_forgets_all == 1 && s_vault == VAULT_OFF &&
                                                            s_vpn_restarts == 1 &&
                                                            saw("No passphrase:"));
+    CHECK("passphrase forget: hosts, known and pinned keys, auto deleted; the rest stays",
+          !get("hosts", "hub") && !get("sshhosts", "0011223344556677") &&
+              !get("sshpins", "0011223344556677") && !get(MY_SETTINGS, "auto") &&
+              get(MY_SETTINGS, "font") && saw("auto" C_0 " go too"));
 
     reset();
     shell("passphrase x" ENTER "passphrase set now" ENTER);
@@ -1586,6 +1603,13 @@ static void test_lock(void)
     s_idle_ms = 99 * 60000;
     lock_task("", 26);
     CHECK("lock task: nothing to lock with", !s_covers[0] && s_locks == 1);
+    reset();
+    s_vault = VAULT_LOCKED; // the passphrase was skipped at start
+    shell("");
+    s_idle_ms = 15 * 60000 + 1;
+    lock_task(PASS ENTER, 2);
+    CHECK("lock task: also when the keys were never unlocked",
+          strstr(s_covers, "Locked|") && s_vault == VAULT_OPEN);
 
     // lock after
     reset();

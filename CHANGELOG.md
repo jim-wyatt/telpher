@@ -10,6 +10,16 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 
 - Locking no longer counts as a key press: when the Tab5 locked itself, `auto` stopped
   trying to connect again, and a session's "needs you" mark was cleared before the lock screen could show it.
+- The Tab5 now locks itself after the pause also when the passphrase was skipped at start: a session
+  logged in with a server's password stayed open on the screen for good.
+- The screen no longer stands still for seconds while a passphrase is set: the status bar
+  waited for the vault, which is busy then, and asked it 60 times a second.
+
+### Security
+
+- `passphrase forget` also deletes the saved hosts, their known and pinned server keys, and `auto`.
+  It needs no passphrase, and afterwards nothing asks for one: a stranger could otherwise have
+  sent a saved name, and `auto`, to a server of their own without the owner noticing.
 
 ## [0.2.0] - 2026-12-19
 

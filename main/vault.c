@@ -271,6 +271,15 @@ bool vault_damaged(void)
     return r;
 }
 
+bool vault_looks_locked(void)
+{
+    static volatile bool last;
+    if (pthread_mutex_trylock(&s_mutex) != 0) return last;
+    last = locked_away() && !s_open;
+    pthread_mutex_unlock(&s_mutex);
+    return last;
+}
+
 bool vault_lock(void)
 {
     pthread_mutex_lock(&s_mutex);
