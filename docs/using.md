@@ -333,6 +333,7 @@ What goes on while it is locked:
   again for 10 seconds, enough to type the passphrase; it is at your brightness again once unlocked.
 - The text size and brightness keys still work: the brightness you choose is kept, and the lock screen dims to a
   tenth of that. Touch does nothing.
+- The text size and brightness keys still work. The scroll keys and touch do nothing.
 - If the session asks for you, the lock screen shows the orange ` ✻ ` above `Locked`, without anything of the session.
 - The **WireGuard tunnel keeps running**: its key stays in the Tab5's memory. `lock` removes the means of
   unlocking the keys again (the SSH key, a new tunnel), not the tunnel that is up.

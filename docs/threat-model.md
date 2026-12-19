@@ -126,7 +126,7 @@ error message clear the screen, draw a fake prompt, or write the clipboard.
   clipboard (OSC 52 has no handler in `term.c`) and no window title. OSC 9 and
   777 ("needs you") are taken as a signal only: `cb_osc()` never looks at their
   text; so is the bell. A program that asked for mouse reports gets wheel turns
-  from a touch drag, nothing else, and only on the alternate screen, so a
+  from a touch drag or the scroll keys, nothing else, and only on the alternate screen, so a
   program that died with mouse reports on gets nothing typed at the prompt. Tested in `test/ssh.sh` ("hostile prompts": clear screen, OSC 52, C1
   controls as UTF-8 and as raw bytes; "a stranger's message is shown without
   its escape codes").
@@ -287,14 +287,17 @@ would make the hub refuse the Tab5's handshakes until its tunnel is reset.
 
 **(a) At the lock screen** (`lock`, or 15 minutes without a key press).
 - Stops it: every key goes to the lock screen's own queue (`push()` and
-  `keys_lock()` in `keyboard.c`); typed-ahead keys are wiped; touch does nothing
-  (`touch_task()`); the terminal is not drawn (`screen_cover()` in `screen.c`);
+  `keys_lock()` in `keyboard.c`); typed-ahead keys are wiped; touch and the
+  scroll keys do nothing (`touch_task()`, `push()`), as they could turn a
+  program's mouse wheel; the terminal is not drawn (`screen_cover()` in `screen.c`);
   the data key is wiped (`vault_lock()`). Each wrong passphrase makes the next
   guess wait 2, 4, 8 ... 60 seconds, counted in flash **before** it is checked,
   so pulling the power gives no free guess (`vault_unlock()`,
   `vault_wait_seconds()`). Tested in `test/vault.sh`, and in `test/run.sh`:
   `test/keyboard_unit.c` (keys while locked, typed-ahead keys wiped from the
   queue's memory, a lock or unlock in the middle of a key's send), `test/touch_unit.c` (touch while locked) and
+  `test/keyboard_unit.c` (keys and scroll keys while locked, typed-ahead keys
+  wiped from the queue's memory), `test/touch_unit.c` (touch while locked) and
   `test/screen_unit.c` (whatever the terminal holds, the locked screen shows
   the same pixels).
 - Remains: an open SSH session goes on running, and a program in it can go on

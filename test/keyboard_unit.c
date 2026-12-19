@@ -643,6 +643,36 @@ static void t_machine_keys(void)
     CHECK(!strcmp(keys(), "") && keys_idle_ms() < 20);
 }
 
+// Locked, the scroll keys do nothing: in a program that reads the mouse they
+// would send wheel turns to the session. Text size and brightness still work.
+static void scroll_and_brighten(void)
+{
+    kb_event(SYM, true);
+    kb_event(SHIFT, true);
+    kb_tap(UP);
+    kb_tap(DOWN);
+    kb_tap(DOWN);
+    kb_event(SHIFT, false);
+    kb_event(SYM, false);
+    kb_event(CTRL, true);
+    kb_event(ALT, true);
+    kb_tap(UP);
+    kb_event(ALT, false);
+    kb_event(CTRL, false);
+    run_kb(2);
+}
+static void t_machine_keys_locked(void)
+{
+    attached();
+    keys_lock(true);
+    scroll_and_brighten();
+    CHECK(s_scroll_calls == 0 && s_brightness == 10);
+    CHECK(!strcmp(keys(), "") && !strcmp(locked_keys(), ""));
+    keys_lock(false);
+    scroll_and_brighten();
+    CHECK(s_scroll_calls == 3 && s_scrolled == -5 && s_brightness == 20);
+}
+
 /* ---- The lock --------------------------------------------------------------- */
 // Typed ahead before the lock: gone, also from the slots. While locked, keys go
 // only to the lock screen. After the unlock the passphrase is gone from its
@@ -924,6 +954,7 @@ int main(void)
     RUN(t_removed);
     RUN(t_lights);
     RUN(t_machine_keys);
+    RUN(t_machine_keys_locked);
     RUN(t_lock);
     RUN(t_scrub);
     RUN(t_blank_while_waiting);
