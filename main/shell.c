@@ -915,7 +915,13 @@ static void cmd_vpn(int argc, char **argv)
     const secret_t have = vpn_psk();
     const char *damaged =
         C_ERR "The preshared key is damaged." C_0 " vpn psk (asks for it) or vpn psk off\n";
-    if (have == SECRET_OK) con_printf("With a preshared key.\n");
+    // An older version would start the tunnel without it, and the hub would
+    // refuse it: if updates come through the tunnel, that version can't update.
+    if (have == SECRET_OK) {
+        con_printf("With a preshared key. " C_DIM "Versions before " VPN_PSK_SINCE
+                   " (0.2.0 among them) know none:\n"
+                   "before going back to one, vpn psk off, and remove it on the hub too." C_0 "\n");
+    }
     if (have == SECRET_BAD) con_printf("%s", damaged);
     if (have == SECRET_NONE && tunnel) con_printf(C_DIM "No preshared key: vpn psk" C_0 "\n");
 }

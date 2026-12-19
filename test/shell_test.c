@@ -1222,12 +1222,15 @@ static void test_vpn_psk(void)
     s_vpn_psk = SECRET_OK;
     shell("vpn" ENTER);
     CHECK("vpn psk: one, no tunnel yet: said", saw("With a preshared key."));
+    CHECK("vpn psk: versions that know none are named",
+          saw("Versions before " VPN_PSK_SINCE " (0.2.0 among them) know none") &&
+              saw("vpn psk off"));
     s_vpn_psk = SECRET_NONE;
     setting_set("vpn", "endpoint", "hub.example:51820");
     setting_set("vpn", "addr", "192.0.2.5");
     setting_set("vpn", "net", "192.0.2.0/24");
     shell("vpn" ENTER);
-    CHECK("vpn psk: none", saw("No preshared key: vpn psk"));
+    CHECK("vpn psk: none", saw("No preshared key: vpn psk") && !saw("Versions before"));
 
     // Asked for, and never shown
     s_vpn = VPN_WAITING;

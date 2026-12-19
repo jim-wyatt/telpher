@@ -19,6 +19,12 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 - The lock screen dims the backlight to a tenth of your brightness (5% at the least). A key lights it for
   10 seconds; unlocking brings your brightness back. Your brightness setting is not changed by this.
 
+### Changed
+
+- `update back` warns when the Tab5 has a WireGuard preshared key and the version before knows none (versions
+  before 20261219.154216, 0.2.0 among them): that version starts the tunnel without it, the hub refuses it, and with
+  the update server behind the tunnel it can't fetch an update either. `vpn` and the docs say it too.
+
 ### Fixed
 
 - Locking no longer counts as a key press: when the Tab5 locked itself, `auto` stopped

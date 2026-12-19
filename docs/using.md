@@ -258,6 +258,12 @@ base64 is refused, so a typing mistake changes nothing.
 the passphrase, if there is one (`vpn psk` asks for that first). `vpn psk off` removes it (remove `PresharedKey` on the
 hub too). If the two keys differ, the tunnel doesn't come up: `vpn` says `no answer`, as with a wrong public key.
 
+**Before going back to an older version** (`update back`, or an older image over USB): versions before
+`20261219.154216` (0.2.0 among them; `info` shows which one runs) know no preshared key. They start the tunnel
+without it, and the hub refuses it. If updates come through the tunnel, such a version can't fetch one either,
+and it has no `vpn psk off`: only USB helps then. So first `vpn psk off` and remove `PresharedKey` on the hub.
+`vpn` and `update back` remind you of it ([updates.md](updates.md)).
+
 ## 5. The passphrase
 
 ```text
