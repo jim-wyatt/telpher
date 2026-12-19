@@ -1228,6 +1228,18 @@ static void test_host(void)
     shell(line("host add y u@pc.local:%s22" ENTER, rep('0', 100)));
     CHECK("host add: longer than can be read back",
           saw("Could not save that.") && !get("hosts", "y"));
+    // What ssh would refuse is not saved either
+    shell("host add b1 u@pc.local:0" ENTER "host add b2 u@pc.local:99999" ENTER
+          "host add b3 u@pc;reboot" ENTER "host add b4 u@" ENTER "host add b5 u@pc.local:x" ENTER);
+    CHECK("host add: a bad port or host is refused",
+          count("That doesn't look like user@host or user@host:port") == 5 && !get("hosts", "b1") &&
+              !get("hosts", "b2") && !get("hosts", "b3") && !get("hosts", "b4") &&
+              !get("hosts", "b5"));
+    shell("host add a@b u@pc.local" ENTER);
+    CHECK("host add: a name with @ is refused",
+          saw("The name can't have an @ in it.") && !get("hosts", "a@b"));
+    shell("host add nouser pc.local" ENTER);
+    CHECK("host add: the user may come later", get("hosts", "nouser"));
     s_flash_broken = true;
     shell("host add z u@pc.local" ENTER);
     CHECK("host add: flash trouble", saw("Could not save that.") && !get("hosts", "z"));
