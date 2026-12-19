@@ -18,6 +18,7 @@
 #include <time.h>
 
 #include "app.h"
+#include "battery_rule.h"
 #include "bsp/m5stack_tab5.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -191,9 +192,12 @@ battery_t board_battery(void)
     if (!s_ina || ina226_read_bus_voltage(s_ina, &b.volts) != ESP_OK || ina226_read_current(s_ina, &b.amps) != ESP_OK) return b;
     uint32_t level = 0;
     b.usb = s_exp1 && esp_io_expander_get_level(s_exp1, IO_EXPANDER_PIN_NUM_6, &level) == ESP_OK && level;
-    b.valid = b.volts > 5.0f;              // below that no battery is fitted
-    b.charging = b.usb && b.amps < -0.02f; // charging current reads negative
-    b.percent = (int)fminf(100, fmaxf(0, (b.volts - 6.0f) / (8.4f - 6.0f) * 100)); // two Li-ion cells, a rough guess
+    // what the last reading said: battery_charging() keeps the "+" from flickering
+    static bool s_charging;
+    b.valid = b.volts > BATTERY_NONE_V;
+    // charging current reads negative
+    b.charging = s_charging = battery_charging(s_charging, b.usb, b.amps);
+    b.percent = battery_percent(b.volts, b.amps, b.usb);
     return b;
 }
 
