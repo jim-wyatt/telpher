@@ -78,8 +78,8 @@ static void push(const key_event_t *k)
     switch (k->code) { // keys for the machine itself work everywhere, also during a session
     case KEY_SCROLL_UP:    term_scroll(5); return;
     case KEY_SCROLL_DOWN:  term_scroll(-5); return;
-    case KEY_FONT_BIGGER:  screen_font_step(1); return;
-    case KEY_FONT_SMALLER: screen_font_step(-1); return;
+    case KEY_FONT_BIGGER:  screen_font_step(1, NULL); return;
+    case KEY_FONT_SMALLER: screen_font_step(-1, NULL); return;
     case KEY_BRIGHTER:     screen_brightness(10); return;
     case KEY_DIMMER:       screen_brightness(-10); return;
     default:
@@ -162,10 +162,10 @@ bool keys_get_locked(key_event_t *k, uint32_t timeout_ms)
 
 bool keys_usb_on(void) { return s_usb_on; }
 
-void keys_usb(bool on)
+bool keys_usb(bool on)
 {
     s_usb_on = on;
-    setting_set(MY_SETTINGS, "usb_keys", on ? NULL : "off");
+    return setting_set(MY_SETTINGS, "usb_keys", on ? NULL : "off");
 }
 
 // The left light shows Shift (blue) and Caps Lock (purple), the right one is

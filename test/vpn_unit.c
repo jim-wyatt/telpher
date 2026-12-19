@@ -383,11 +383,14 @@ static void t_key_cant_be_saved(void)
 }
 
 /* ---- vpn_set(): everything checked first ----------------------------------------- */
+// vpn_valid() must say no too: the shell then says "That isn't right" instead
+// of "Could not save that".
 static void refused(const char *address, const char *peer, const char *endpoint,
                     const char *network, int line)
 {
     s_setting_writes = s_secret_sets = 0;
-    if (vpn_set(address, peer, endpoint, network) || !nothing_saved()) {
+    if (vpn_valid(address, peer, endpoint, network) || vpn_set(address, peer, endpoint, network) ||
+        !nothing_saved()) {
         printf("     %s, line %d: vpn_set(\"%s\", \"%s\", \"%s\", \"%s\") was taken\n", s_test,
                line, address, peer, endpoint, network);
         s_failed++;
@@ -481,6 +484,7 @@ static void t_set_saves(void)
     vpn_start();
     char pub[64];
     CHECK(strlen(PEER) == 44);
+    CHECK(vpn_valid(GOOD_ADDR, PEER, GOOD_EP, GOOD_NET) && nothing_saved()); // it only looks
     CHECK(vpn_set(GOOD_ADDR, PEER, GOOD_EP, GOOD_NET));
     CHECK(!strcmp(setting("addr"), GOOD_ADDR) && !strcmp(setting("peer"), PEER));
     CHECK(!strcmp(setting("endpoint"), GOOD_EP) && !strcmp(setting("net"), GOOD_NET));
@@ -491,14 +495,15 @@ static void t_set_saves(void)
     CHECK(s_secret_sets == 1);
     // the flash fills up half way: false, as vpn.h says
     s_settings_fail_after = 2;
-    CHECK(!vpn_set(GOOD_ADDR, PEER, GOOD_EP, GOOD_NET));
+    CHECK(!vpn_set(GOOD_ADDR, PEER, GOOD_EP, GOOD_NET) &&
+          vpn_valid(GOOD_ADDR, PEER, GOOD_EP, GOOD_NET));
 }
 
 // The vault is locked and there is no key yet: nothing is saved.
 static void t_set_needs_a_key(void)
 {
     s_vault = SECRET_LOCKED;
-    REFUSED(GOOD_ADDR, PEER, GOOD_EP, GOOD_NET);
+    CHECK(!vpn_set(GOOD_ADDR, PEER, GOOD_EP, GOOD_NET) && nothing_saved());
 }
 
 // What vpn_set() takes, the task must be able to read back and use.

@@ -276,7 +276,7 @@ bool ssh_pin_host(const char *host, int port, const char *type, const char *key)
     host_slot(host, port, slot);
     snprintf(v, sizeof(v), "%s %s %s:%d", ssh_key_type_to_char(kt), fp, host, port);
     if (!setting_set("sshpins", slot, v)) {
-        con_printf(C_ERR "Could not save that." C_0 "\n");
+        con_not_saved();
         return false;
     }
     con_printf("Pinned: %s port %d must show %s %s\n", host, port, ssh_key_type_to_char(kt), fp);
@@ -353,8 +353,10 @@ static bool check_host(ssh_session s, const ssh_target_t *t)
         if (con_ask("Trust it and continue? (yes/no) ", answer, sizeof(answer), false) && (answer[0] | 32) == 'y') {
             if (other)
                 con_printf("It can't be saved: %s has its place. You will be asked again.\n", other);
-            else if (!save_known(slot, fp, t))
-                con_printf("It can't be saved, so you will be asked again.\n");
+            else if (!save_known(slot, fp, t)) {
+                con_not_saved();
+                con_printf("So you will be asked again.\n");
+            }
             ok = true;
         }
     }

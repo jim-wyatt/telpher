@@ -15,6 +15,8 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   for a minute, once. It comes again only after the battery was charged above 10%.
 - Four libFuzzer targets (`test/fuzz.sh`): the vault, the tunnel's settings, and known and pinned server keys,
   as read back from flash, which whoever holds the Tab5 can change; and the clock chip's time.
+- `info` shows how much of the settings memory is in use (`settings  412 of 630 entries used`), and says
+  when it is nearly full: then nothing new can be saved ([what to do](docs/troubleshooting.md#settings-memory-full)).
 
 ### Changed
 
@@ -45,6 +47,10 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 - `forget-host` and `host unpin` now say what they did when another server's key is saved in the
   place of this one's: `forget-host` said it had forgotten a key it had left alone, and `host unpin`
   followed "Not changed" with "wasn't pinned". `forget-host` also says when there was no key to forget.
+- Every command that saves something says when it could not, and why, in the same words:
+  `Could not save that: the settings memory is full (see troubleshooting).` Before, `vpn set` said
+  "That isn't right", the Wi-Fi screen promised to use the network again, `forget-host` said it had
+  forgotten, and `update from`, `auto`, `font`, `flip`, `tz`, `usb keys` and `host rm` said nothing.
 
 ### Security
 
@@ -68,6 +74,9 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 - The WireGuard keys are wiped from `vpn.c`'s memory before they are read again and when the tunnel can't start: a
   removed preshared key stayed in RAM when the private key couldn't be read (after `passphrase forget`), and the
   private key stayed while the preshared key was damaged.
+- When the settings memory is full, the clock chip no longer takes a network time whose move can't be
+  saved: the next start would have begun from it with nothing counted, so a hostile Wi-Fi could have moved
+  the clock a day further at every start.
 - Switching Wi-Fi networks no longer fails when the old network's goodbye comes late: it made the Tab5 try the
   old network again, and the Wi-Fi chip then refused the new one as "already connecting".
 - A Wi-Fi network saved while the settings memory was full, or while the power went, could be remembered with

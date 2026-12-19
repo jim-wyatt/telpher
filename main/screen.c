@@ -430,7 +430,7 @@ bool screen_start(void)
     return xTaskCreatePinnedToCore(screen_task, "screen", 6144, NULL, 6, NULL, 1) == pdPASS;
 }
 
-bool screen_font_step(int step)
+bool screen_font_step(int step, bool *saved)
 {
     const int f = s_font_index + step;
     if (f < 0 || f >= N_FONTS) return false;
@@ -438,7 +438,8 @@ bool screen_font_step(int step)
     use_font(f);
     term_resize(s_rows, s_cols);
     xSemaphoreGive(s_lock);
-    setting_set_int("font", f);
+    const bool ok = setting_set_int("font", f);
+    if (saved) *saved = ok;
     return true;
 }
 
@@ -468,13 +469,13 @@ bool screen_view(bool *flip, int *cell_h)
     return open;
 }
 
-void screen_flip(void)
+bool screen_flip(void)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s_flip = !s_flip;
     s_redraw_all = true;
     xSemaphoreGive(s_lock);
-    setting_set_int("flip", s_flip);
+    return setting_set_int("flip", s_flip);
 }
 
 // Called from the keyboard task (Ctrl+Alt+Up/Down). Kept between 5 and 100 %,

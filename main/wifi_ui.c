@@ -87,11 +87,11 @@ static void connect_to(const char *ssid, bool open, bool saved, bool hidden)
     char pass[65] = "", prompt[110], msg[160];
     int rows, cols;
     term_get_size(&rows, &cols);
-    bool ok = false;
+    bool ok = false, remembered = true;
     if (saved) { // first with the password we have
         snprintf(msg, sizeof(msg), "Connecting to %s...", ssid);
         draw(msg);
-        ok = net_join(ssid, NULL);
+        ok = net_join(ssid, NULL, &remembered);
     }
     if (!ok && !open) {
         con_printf("\x1b[%d;1H\x1b[J", rows - 1);
@@ -107,10 +107,16 @@ static void connect_to(const char *ssid, bool open, bool saved, bool hidden)
     if (!ok) {
         snprintf(msg, sizeof(msg), "Connecting to %s...", ssid);
         draw(msg);
-        ok = net_join(ssid, pass);
+        ok = net_join(ssid, pass, &remembered);
     }
     wipe(pass, sizeof(pass));
-    if (ok) snprintf(msg, sizeof(msg), C_OK "Connected to %s." C_0 " It will be used again whenever it is in range.", ssid);
+    if (ok && remembered)
+        snprintf(msg, sizeof(msg),
+                 C_OK "Connected to %s." C_0 " It will be used again whenever it is in range.",
+                 ssid);
+    else if (ok)
+        snprintf(msg, sizeof(msg), C_OK "Connected to %s." C_0 " " C_ERR "%s" C_0, ssid,
+                 setting_not_saved());
     else snprintf(msg, sizeof(msg), C_ERR "Could not connect to %s:" C_0 " %s", ssid, net_problem());
     if (ok) collect();
     draw(msg);
@@ -147,10 +153,12 @@ void wifi_screen(void)
             draw("Scanning...");
             collect();
         } else if (c == 'f' && it && it->saved) {
-            char name[33], msg[80];
+            char name[33], msg[120];
             strlcpy(name, it->ap.ssid, sizeof(name));
-            net_forget(name);
-            snprintf(msg, sizeof(msg), "Forgot %s.", name);
+            if (net_forget(name))
+                snprintf(msg, sizeof(msg), "Forgot %s.", name);
+            else
+                snprintf(msg, sizeof(msg), C_ERR "%s" C_0, setting_not_saved());
             collect();
             draw(msg);
             continue;

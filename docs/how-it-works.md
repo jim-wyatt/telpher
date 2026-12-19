@@ -181,7 +181,8 @@ that `net.c` replaces, so every answer passes `clock_rule.c` first:
   far the network has moved it in all (setting `cyberdeck/clockmoved`): that,
   too, stays within a day, or a hostile network could add a day at every start.
   It begins again at zero when the clock starts from nothing or you say yes in
-  `date`.
+  `date`. If it can't be saved (the settings memory is full), the clock chip
+  is not set either: the next start begins from the time it kept.
 - Anything further only after you said yes to it in `date`.
 
 The SNTP client itself only takes an answer from the server it asked that

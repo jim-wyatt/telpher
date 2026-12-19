@@ -141,11 +141,11 @@ int setting_get_int(const char *key, int fallback)
     char t[16];
     return setting_get(MY_SETTINGS, key, t, sizeof(t)) ? atoi(t) : fallback;
 }
-void setting_set_int(const char *key, int value)
+bool setting_set_int(const char *key, int value)
 {
     char t[16];
     snprintf(t, sizeof(t), "%d", value);
-    setting_set(MY_SETTINGS, key, t);
+    return setting_set(MY_SETTINGS, key, t);
 }
 static const char *setting(const char *ns, const char *key) // NULL: not set
 {
@@ -594,7 +594,7 @@ static void radio_fails(void)
     net_ap_t aps[4];
     const int64_t before = stub_now_us;
     CHECK(net_scan(aps, 4) == -1 && stub_now_us - before == 15 * SEC);
-    CHECK(!net_join("home", "pw-home-1") && s_connects == 0 && s_scans == 0);
+    CHECK(!net_join("home", "pw-home-1", NULL) && s_connects == 0 && s_scans == 0);
     CHECK(s_setting_writes == 0 && radio_free());
 }
 static void t_power_fails(void)
@@ -685,7 +685,7 @@ static void t_full_length(void)
     // and the same when typed at the console
     air("abcdefghijklmnopqrstuvwxyz012345",
         secret("6543210987654321098765432109876543210987654321098765432109876543"), -70);
-    CHECK(net_join((char *)s_air[1].ssid, s_air[1].pass));
+    CHECK(net_join((char *)s_air[1].ssid, s_air[1].pass, NULL));
     CHECK(saved_is(0, (char *)s_air[1].ssid, s_air[1].pass) && saved_is(1, name, pass));
 }
 
@@ -814,15 +814,15 @@ static void t_console_join(void)
     air("cafe", "pw-cafe-1", -60);
     air("library", "", -65);
     start(1);
-    CHECK(net_join("cafe", secret("pw-cafe-1")));
+    CHECK(net_join("cafe", secret("pw-cafe-1"), NULL));
     CHECK(net_info().state == NET_UP && !strcmp(net_info().ip, "192.0.2.10"));
     CHECK(saved_is(0, "cafe", "pw-cafe-1") && net_is_saved("cafe"));
     // an open network: no password, and none asked of it
-    CHECK(net_join("library", ""));
+    CHECK(net_join("library", "", NULL));
     CHECK(s_cfg.sta.threshold.authmode == WIFI_AUTH_OPEN && !s_cfg.sta.password[0]);
     CHECK(saved_is(0, "library", "") && saved_is(1, "cafe", "pw-cafe-1"));
     // NULL: the remembered password
-    CHECK(net_join("cafe", NULL) && !memcmp(s_cfg.sta.password, "pw-cafe-1", 10));
+    CHECK(net_join("cafe", NULL, NULL) && !memcmp(s_cfg.sta.password, "pw-cafe-1", 10));
     CHECK(saved_is(0, "cafe", "pw-cafe-1") && saved_is(1, "library", "") &&
           saved_is(2, NULL, NULL));
     CHECK(radio_free());
@@ -833,18 +833,18 @@ static void t_console_join_fails(void)
     air("cafe", "pw-cafe-1", -60);
     air("open", "", -60);
     start(1);
-    CHECK(!net_join("cafe", secret("pw-cafe-WRONG")));
+    CHECK(!net_join("cafe", secret("pw-cafe-WRONG"), NULL));
     CHECK(!strcmp(net_problem(), "wrong password?"));
     CHECK(net_info().state == NET_IDLE && !net_info().ssid[0]);
     CHECK(!net_is_saved("cafe") && s_setting_writes == 0);
-    CHECK(!net_join("nowhere", "pw-nowhere-1"));
+    CHECK(!net_join("nowhere", "pw-nowhere-1", NULL));
     CHECK(!strcmp(net_problem(), "not found (too far away, or 5 GHz only?)"));
     // an open network given a password: it would accept no password at all
-    CHECK(!net_join("open", "pw-open-1"));
+    CHECK(!net_join("open", "pw-open-1", NULL));
     CHECK(!strcmp(net_problem(),
                   "its security type isn't supported (WPA2 or WPA3 with a password, or open)"));
     // NULL for one never saved: no password
-    CHECK(!net_join("cafe", NULL) && !s_cfg.sta.password[0]);
+    CHECK(!net_join("cafe", NULL, NULL) && !s_cfg.sta.password[0]);
     CHECK(s_setting_writes == 0 && radio_free());
 }
 
@@ -854,7 +854,7 @@ static void t_join_times_out(void)
     air("slow", "pw-slow-1", -60)->silent = true;
     start(1);
     const int64_t before = stub_now_us;
-    CHECK(!net_join("slow", secret("pw-slow-1")));
+    CHECK(!net_join("slow", secret("pw-slow-1"), NULL));
     CHECK(stub_now_us - before >= 25 * SEC && stub_now_us - before < 26 * SEC);
     CHECK(!strcmp(net_problem(), "no answer"));
     CHECK(net_info().state == NET_IDLE && s_disconnects == 2);
@@ -870,13 +870,13 @@ static void t_join_calls_fail(void)
     air("cafe", "pw-cafe-1", -60);
     start(1);
     s_config_err = ESP_ERR_INVALID_ARG;
-    CHECK(!net_join("cafe", "pw-cafe-1") && s_connects == 0);
+    CHECK(!net_join("cafe", "pw-cafe-1", NULL) && s_connects == 0);
     s_config_err = ESP_OK;
     s_connect_err = ESP_FAIL;
-    CHECK(!net_join("cafe", "pw-cafe-1") && s_connects == 1);
+    CHECK(!net_join("cafe", "pw-cafe-1", NULL) && s_connects == 1);
     CHECK(net_info().state == NET_IDLE && s_setting_writes == 0 && radio_free());
     s_connect_err = ESP_OK;
-    CHECK(net_join("cafe", "pw-cafe-1"));
+    CHECK(net_join("cafe", "pw-cafe-1", NULL));
 }
 
 // Switching from one network to another: the old one's goodbye must not count
@@ -889,7 +889,7 @@ static void t_switch_networks(void)
     start(2);
     CHECK(!strcmp(net_info().ssid, "home"));
     const int connects = s_connects;
-    CHECK(net_join("cafe", "pw-cafe-1"));
+    CHECK(net_join("cafe", "pw-cafe-1", NULL));
     CHECK(s_connects == connects + 1 && !strcmp(net_info().ssid, "cafe") &&
           !strcmp(net_info().ip, "192.0.2.11"));
     CHECK(saved_is(0, "cafe", "pw-cafe-1") && saved_is(1, "home", "pw-home-1"));
@@ -904,7 +904,7 @@ static void t_late_goodbye(void)
     s_late[s_nlate++] = WIFI_REASON_ASSOC_LEAVE;
     s_late[s_nlate++] = WIFI_REASON_BEACON_TIMEOUT;
     // delivered before the join's own: two tries go, the third works
-    CHECK(net_join("cafe", "pw-cafe-1") && s_connects == 3);
+    CHECK(net_join("cafe", "pw-cafe-1", NULL) && s_connects == 3);
     // events that net.c doesn't look at change nothing
     queue((event_t){.id = WIFI_EVENT_STA_START});
     queue((event_t){.id = WIFI_EVENT_SCAN_DONE});
@@ -924,7 +924,7 @@ static void t_late_goodbye_before_config(void)
     CHECK(net_info().state == NET_UP && !strcmp(net_info().ssid, "home"));
     const int connects = s_connects;
     s_early[s_nearly++] = WIFI_REASON_BEACON_TIMEOUT;
-    CHECK(net_join("cafe", "pw-cafe-1"));
+    CHECK(net_join("cafe", "pw-cafe-1", NULL));
     CHECK(!strcmp(net_info().ssid, "cafe") && !strcmp(net_info().ip, "192.0.2.11"));
     CHECK(s_connects > connects);
     for (int i = connects; i < s_connects && i < 32; i++)
@@ -944,7 +944,7 @@ static void t_flaky_router(void)
         s_late[s_nlate++] = WIFI_REASON_BEACON_TIMEOUT;
     // the first four get a new try each; the fifth ends it
     s_late[s_nlate++] = WIFI_REASON_HANDSHAKE_TIMEOUT;
-    CHECK(!net_join("flaky", "pw-flaky-1"));
+    CHECK(!net_join("flaky", "pw-flaky-1", NULL));
     CHECK(s_connects == 5 && !strcmp(net_problem(), "wrong password?"));
     CHECK(net_info().state == NET_IDLE);
 }
@@ -958,7 +958,7 @@ static void t_saved_full(void)
         snprintf(name, sizeof(name), "net%d", i);
         snprintf(pass, sizeof(pass), "pw-net-%d", i);
         air(name, pass, -60 - i);
-        CHECK(net_join(name, pass));
+        CHECK(net_join(name, pass, NULL));
     }
     char names[NET_MAX_SAVED][33];
     CHECK(net_saved(names) == NET_MAX_SAVED);
@@ -966,7 +966,7 @@ static void t_saved_full(void)
     CHECK(saved_is(0, "net8", "pw-net-8") && saved_is(7, "net1", "pw-net-1") &&
           saved_is(8, NULL, NULL));
     // one joined again moves to the front, once
-    CHECK(net_join("net3", NULL));
+    CHECK(net_join("net3", NULL, NULL));
     CHECK(net_saved(names) == NET_MAX_SAVED && !strcmp(names[0], "net3") &&
           !strcmp(names[1], "net8"));
     CHECK(saved_is(0, "net3", "pw-net-3") && saved_is(5, "net4", "pw-net-4") &&
@@ -1007,9 +1007,27 @@ static void t_saved_settings_full(void)
     CHECK(net_info().state == NET_UP && !strcmp(net_info().ssid, "home"));
     for (int room = 0; room < 4; room++) {
         s_room = room;
-        CHECK(net_join("attic", "pw-attic-1") && net_join("cafe", NULL));
+        CHECK(net_join("attic", "pw-attic-1", NULL) && net_join("cafe", NULL, NULL));
         CHECK(saved_pairs_right());
     }
+}
+
+// net_join() says when the network it joined could not be saved, so that the
+// Wi-Fi screen can tell you: after a restart it would be gone.
+static void t_saved_says_so(void)
+{
+    save(0, "home", "pw-home-1");
+    air("home", "pw-home-1", -50);
+    air("attic", "pw-attic-1", -70);
+    start(1);
+    bool remembered = false;
+    CHECK(net_join("attic", "pw-attic-1", &remembered) && remembered);
+    CHECK(net_forget("attic") && !net_is_saved("attic"));
+    s_room = 0;
+    CHECK(net_join("attic", "pw-attic-1", &remembered) && !remembered);
+    CHECK(net_is_saved("attic")); // until the next start
+    remembered = true;
+    CHECK(!net_join("attic", "wrong", &remembered) && remembered); // not joined: nothing to save
 }
 
 // What a save cut short leaves behind: a name without a password, an empty
@@ -1206,6 +1224,29 @@ static void t_time_small_step(void)
     CHECK(logged("Network time taken: +30 s from the clock"));
 }
 
+// The settings are full, so how far the network moved the clock can't be
+// saved: the clock chip keeps its time, or the next start would begin a day
+// further on with nothing counted, and a hostile network could add a day at
+// every start. The clock itself takes the time; the next answer tries again.
+static void t_time_moved_not_saved(void)
+{
+    const int64_t chip = s_floor + 10 * DAY;
+    set_clock(chip);
+    net_start();
+    s_room = 0;
+    answer(chip + 20 * 3600, 0);
+    CHECK(s_settime == 1 && time(NULL) == chip + 20 * 3600);
+    CHECK(run_task(2) == TASK_RUNS);
+    CHECK(s_rtc_sets == 0 && !setting(MY_SETTINGS, "clockmoved"));
+    CHECK(logged("The clock chip keeps its time"));
+    s_room = -1;
+    answer(time(NULL) + 5, 0);
+    CHECK(run_task(2) == TASK_RUNS);
+    CHECK(s_settime == 2 && s_rtc_sets == 1);
+    CHECK(setting(MY_SETTINGS, "clockmoved") &&
+          !strcmp(setting(MY_SETTINGS, "clockmoved"), "72005"));
+}
+
 // Steps of 20 hours, an hour apart, don't add up to more than a day.
 static void t_time_steps_dont_add_up(void)
 {
@@ -1388,6 +1429,7 @@ int main(void)
     RUN(t_flaky_router);
     RUN(t_saved_full);
     RUN(t_saved_settings_full);
+    RUN(t_saved_says_so);
     RUN(t_saved_cut_short);
     RUN(t_forget);
     RUN(t_scan);
@@ -1398,6 +1440,7 @@ int main(void)
     RUN(t_time_before_start);
     RUN(t_time_small_step);
     RUN(t_time_steps_dont_add_up);
+    RUN(t_time_moved_not_saved);
     RUN(t_time_moved_before);
     RUN(t_time_moved_damaged);
     RUN(t_time_from_nothing);

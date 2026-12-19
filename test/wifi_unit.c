@@ -246,13 +246,22 @@ bool net_is_saved(const char *ssid)
 {
     return saved_index(ssid) >= 0;
 }
-void net_forget(const char *ssid)
+// The settings memory is full: what changes is not saved, only kept until the
+// next start. The real reasons are board.c's.
+static bool s_settings_full;
+#define NOT_SAVED "Could not save that: the settings memory is full (see troubleshooting)."
+const char *setting_not_saved(void)
+{
+    return NOT_SAVED;
+}
+bool net_forget(const char *ssid)
 {
     const int i = saved_index(ssid);
-    if (i < 0) return;
+    if (i < 0) return true;
     s_nsaved--;
     memmove(s_saved[i], s_saved[i + 1], (size_t)(s_nsaved - i) * 33);
     memmove(s_saved_pass[i], s_saved_pass[i + 1], (size_t)(s_nsaved - i) * 65);
+    return !s_settings_full;
 }
 net_info_t net_info(void)
 {
@@ -264,7 +273,7 @@ const char *net_problem(void)
 }
 // Works if the password is the network's (in range, or hidden: s_hidden).
 static const char *s_hidden_name, *s_hidden_pass;
-bool net_join(const char *ssid, const char *pass)
+bool net_join(const char *ssid, const char *pass, bool *remembered)
 {
     s_njoins++;
     const size_t len = strlen(s_joins);
@@ -282,6 +291,7 @@ bool net_join(const char *ssid, const char *pass)
         return false;
     }
     if (k < 0) remember(ssid, use);
+    if (remembered) *remembered = !s_settings_full;
     s_info = (net_info_t){.state = NET_UP, .ip = "192.0.2.10", .rssi = -55};
     snprintf(s_info.ssid, sizeof(s_info.ssid), "%s", ssid);
     return true;
@@ -387,6 +397,20 @@ static void t_join_with_password(void)
     CHECK(!printed("their") && !printed("secret"));
 }
 
+// Joined, but the settings are full: it says so, instead of the promise that
+// the network will be used again (after a restart it is gone).
+static void t_join_not_saved(void)
+{
+    neighbourhood();
+    ANSWERS({"their secret", true});
+    s_settings_full = true;
+    s_idle = keep_screen;
+    KEYS(K(KEY_DOWN), K(KEY_DOWN), K(KEY_ENTER), WAIT, K(KEY_ESC));
+    open_screen();
+    CHECK(strstr(s_last, "Connected to Neighbour.") && strstr(s_last, NOT_SAVED));
+    CHECK(!strstr(s_last, "It will be used again"));
+}
+
 // A remembered password that no longer works: tried first, then asked for.
 static void t_saved_password_changed(void)
 {
@@ -450,6 +474,17 @@ static void t_forget(void)
     open_screen();
     CHECK(s_nsaved == 1 && !strcmp(s_saved[0], "Home"));
     CHECK(strstr(s_last, "Forgot Office.") && !strstr(s_last, "Office "));
+}
+
+// Forgotten, but that could not be saved: it says so instead of "Forgot".
+static void t_forget_not_saved(void)
+{
+    neighbourhood();
+    s_settings_full = true;
+    s_idle = keep_screen;
+    KEYS(CH('f'), WAIT, K(KEY_ESC));
+    open_screen();
+    CHECK(strstr(s_last, NOT_SAVED) && !strstr(s_last, "Forgot"));
 }
 
 // H: a hidden network, by name; an empty password is allowed (an open one).
@@ -663,11 +698,13 @@ int main(void)
     RUN(t_nothing);
     RUN(t_join_open);
     RUN(t_join_with_password);
+    RUN(t_join_not_saved);
     RUN(t_saved_password_changed);
     RUN(t_saved_password);
     RUN(t_wrong_password);
     RUN(t_password_cancelled);
     RUN(t_forget);
+    RUN(t_forget_not_saved);
     RUN(t_hidden);
     RUN(t_hidden_saved);
     RUN(t_hidden_cancelled);

@@ -96,6 +96,9 @@ bool keys_get(key_event_t *k, uint32_t timeout_ms)
 void keys_scrub(void)
 {
 }
+void con_not_saved(void)
+{
+}
 void status_left(const char *text)
 {
 }

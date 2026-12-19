@@ -61,18 +61,41 @@ bool setting_exists(const char *ns, const char *key)
     return err != ESP_ERR_NVS_NOT_FOUND;
 }
 
+// Why the last setting that could not be saved wasn't. Any task may save, so
+// this can be another task's failure; it is nearly always the same one, full.
+static volatile esp_err_t s_not_saved = ESP_FAIL;
+
 bool setting_set(const char *ns, const char *key, const char *value)
 {
     nvs_handle_t h;
     // PURGE: overwrite the old value. Otherwise it is only marked as deleted, and
-    // a key or password stays readable in the flash for a long time.
-    if (nvs_open(ns, NVS_READWRITE_PURGE, &h) != ESP_OK) return false;
-    esp_err_t err = value ? nvs_set_str(h, key, value) : nvs_erase_key(h, key);
-    if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_OK;
-    if (err == ESP_OK) err = nvs_commit(h);
-    nvs_close(h);
-    if (err != ESP_OK) ESP_LOGE(TAG, "Saving %s/%s: %s", ns, key, esp_err_to_name(err));
-    return err == ESP_OK;
+    // a key or password stays readable in the flash for a long time. Opening
+    // can fail for want of room too: a new group takes an entry of its own.
+    esp_err_t err = nvs_open(ns, NVS_READWRITE_PURGE, &h);
+    if (err == ESP_OK) {
+        err = value ? nvs_set_str(h, key, value) : nvs_erase_key(h, key);
+        if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_OK;
+        if (err == ESP_OK) err = nvs_commit(h);
+        nvs_close(h);
+    }
+    if (err == ESP_OK) return true;
+    ESP_LOGE(TAG, "Saving %s/%s: %s", ns, key, esp_err_to_name(err));
+    s_not_saved = err;
+    return false;
+}
+
+// NVS says why it refused, but in its own codes: these are the cases a person
+// can do something about. Names are ours and values are checked before they
+// get here, so "too long" means a mistake in the app.
+const char *setting_not_saved(void)
+{
+    const esp_err_t e = s_not_saved;
+    const bool too_long = e == ESP_ERR_NVS_KEY_TOO_LONG || e == ESP_ERR_NVS_INVALID_NAME ||
+                          e == ESP_ERR_NVS_VALUE_TOO_LONG;
+    if (e == ESP_ERR_NVS_NOT_ENOUGH_SPACE)
+        return "Could not save that: the settings memory is full (see troubleshooting).";
+    if (too_long) return "Could not save that: it is too long.";
+    return "Could not save that: the settings memory failed (see the serial log).";
 }
 
 void setting_purge(const char *ns)
@@ -97,6 +120,19 @@ bool setting_clear(const char *ns)
     return err == ESP_OK;
 }
 
+// NVS keeps one page of the settings memory empty, to tidy up into: it can't
+// hold settings, so it isn't counted. A page has 126 entries of 32 bytes.
+#define NVS_PAGE_ENTRIES 126
+
+bool setting_room(int *used, int *total)
+{
+    nvs_stats_t s;
+    if (nvs_get_stats(NULL, &s) != ESP_OK || s.total_entries <= NVS_PAGE_ENTRIES) return false;
+    *used = (int)s.used_entries;
+    *total = (int)(s.total_entries - NVS_PAGE_ENTRIES);
+    return true;
+}
+
 // Numbers are stored as text, like every other setting.
 int setting_get_int(const char *key, int fallback)
 {
@@ -104,11 +140,11 @@ int setting_get_int(const char *key, int fallback)
     return setting_get(MY_SETTINGS, key, t, sizeof(t)) ? atoi(t) : fallback;
 }
 
-void setting_set_int(const char *key, int value)
+bool setting_set_int(const char *key, int value)
 {
     char t[16];
     snprintf(t, sizeof(t), "%d", value);
-    setting_set(MY_SETTINGS, key, t);
+    return setting_set(MY_SETTINGS, key, t);
 }
 
 // Values longer than 109 characters are skipped: setting_get() can't read them
@@ -165,11 +201,11 @@ battery_t board_battery(void)
 // The system clock (what time() reads) always counts UTC, and so does the
 // clock chip. TZ only changes how localtime() shows it. The time zone is a POSIX
 // TZ string such as "UTC0" (see Kconfig.projbuild for the default).
-void board_set_tz(const char *tz)
+bool board_set_tz(const char *tz)
 {
-    setting_set(MY_SETTINGS, "tz", tz);
     setenv("TZ", tz, 1);
     tzset();
+    return setting_set(MY_SETTINGS, "tz", tz);
 }
 
 void board_clock_from_network(void)

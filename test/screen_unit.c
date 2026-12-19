@@ -191,10 +191,13 @@ int setting_get_int(const char *key, int fallback)
     return *v == -1 ? fallback : *v;
 }
 static int s_bright_writes; // how often the brightness setting was written
-void setting_set_int(const char *key, int value)
+static bool s_settings_full; // nothing more can be saved
+bool setting_set_int(const char *key, int value)
 {
+    if (s_settings_full) return false;
     *saved(key) = value;
     s_bright_writes += !strcmp(key, "bright");
+    return true;
 }
 
 /* ---- The keyboard ----------------------------------------------------------- */
@@ -562,11 +565,19 @@ static void t_fonts(void)
     s_font_saved = 0;
     CHECK(start());
     CHECK(s_rows == 35 && s_cols == 128 && !strcmp(screen_font_name(), "small"));
-    CHECK(!screen_font_step(-1) && s_resizes == 0 && s_font_saved == 0);
-    CHECK(screen_font_step(1) && s_rows == 29 && s_cols == 106 && s_font_saved == 1);
-    CHECK(screen_font_step(1) && s_rows == 21 && s_cols == 80 && s_font_saved == 2);
+    bool saved = false;
+    CHECK(!screen_font_step(-1, NULL) && s_resizes == 0 && s_font_saved == 0);
+    CHECK(screen_font_step(1, &saved) && saved && s_rows == 29 && s_cols == 106 &&
+          s_font_saved == 1);
+    CHECK(screen_font_step(1, NULL) && s_rows == 21 && s_cols == 80 && s_font_saved == 2);
     CHECK(!strcmp(screen_font_name(), "large"));
-    CHECK(!screen_font_step(1) && s_font_saved == 2);
+    CHECK(!screen_font_step(1, NULL) && s_font_saved == 2);
+    // Not saved: it changes all the same, and `font` can say so
+    s_settings_full = true;
+    CHECK(screen_font_step(-1, &saved) && !saved && s_rows == 29 && s_font_saved == 2);
+    CHECK(!screen_flip());
+    s_settings_full = false;
+    CHECK(screen_flip() && screen_font_step(1, &saved) && saved && s_font_saved == 2);
     bool flip;
     int cell_h;
     screen_view(&flip, &cell_h);

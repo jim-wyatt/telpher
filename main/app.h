@@ -45,12 +45,14 @@ bool keys_get_locked(key_event_t *k, uint32_t timeout_ms);
 void keys_scrub(void);                    // write over keys that were typed (a passphrase)
 // Typing over USB (and the screen dump). Off: a computer on the cable can't type.
 bool keys_usb_on(void);
-void keys_usb(bool on);                   // also remembered
+// Also remembered. False: not saved, so it holds only until the next start.
+bool keys_usb(bool on);
 
 /* ---- screen.c ----------------------------------------------------------- */
 bool screen_start(void);                  // false: the display could not be started
-bool screen_font_step(int step);          // -1 / +1; false at the end of the list
-void screen_flip(void);                   // turn the picture by 180 degrees
+// -1 / +1; false at the end of the list. saved (or NULL): whether it is remembered
+bool screen_font_step(int step, bool *saved);
+bool screen_flip(void);                   // turn the picture by 180 degrees. False: not saved
 int screen_brightness(int delta);         // returns the new value in percent
 void status_left(const char *text);       // left side of the status bar
 const char *screen_font_name(void);       // "small", "medium" or "large"
@@ -81,12 +83,14 @@ void net_start(void);                     // starts the radio; joining goes on i
 net_info_t net_info(void);                // a copy of the state now
 bool net_wait_up(uint32_t timeout_ms);    // false: no Wi-Fi in that time, or none to wait for
 int net_scan(net_ap_t *out, int max);     // how many found; blocks about 3 s; -1 on error
-bool net_join(const char *ssid, const char *pass); // blocks; remembers the network if it works. pass NULL: the remembered one
+// Blocks; remembers the network if it works. pass NULL: the remembered one.
+// remembered (or NULL): false when that could not be saved.
+bool net_join(const char *ssid, const char *pass, bool *remembered);
 const char *net_problem(void);            // why joining failed, in words
 #define NET_MAX_SAVED 8
 int net_saved(char out[][33]);            // names of remembered networks, newest first; how many
 bool net_is_saved(const char *ssid);
-void net_forget(const char *ssid);
+bool net_forget(const char *ssid); // false: could not be saved
 // A network time that was not used because it is too far from the clock,
 // moved on to now (seconds since 1970). False: there is none.
 bool net_time_refused(int64_t *net);
@@ -105,7 +109,9 @@ void board_log_stacks(const char *when);  // log each task's unused stack
 typedef struct { bool valid, charging, usb; float volts, amps; int percent; } battery_t;
 battery_t board_battery(void);            // valid false: no battery, or it could not be read
 void board_clock_from_network(void);      // after SNTP: also set the RTC
-void board_set_tz(const char *tz);        // POSIX TZ string, e.g. "UTC0"; also saved
+// POSIX TZ string, e.g. "UTC0"; also saved. False: not saved, so it holds only
+// until the next start.
+bool board_set_tz(const char *tz);
 
 // Settings in NVS (ESP-IDF's key-value store in flash, kept over restarts and power
 // cuts). ns is the group ("namespace"), key the name: 15 characters at most each.
@@ -115,15 +121,21 @@ void board_set_tz(const char *tz);        // POSIX TZ string, e.g. "UTC0"; also 
 #define MY_SETTINGS "cyberdeck"
 bool setting_get(const char *ns, const char *key, char *out, size_t cap);
 bool setting_set(const char *ns, const char *key, const char *value); // NULL: erase. False: not saved
+// Why the last setting_set() that failed did, as a sentence for the console
+// ("Could not save that: ..."). con_not_saved() prints it.
+const char *setting_not_saved(void);
 // Is there such a setting, even one that setting_get() can't read (too long,
 // another type, flash trouble)? False only when it is certainly not there.
 bool setting_exists(const char *ns, const char *key);
 // Numbers, in MY_SETTINGS only. get: fallback if not set.
 int setting_get_int(const char *key, int fallback);
-void setting_set_int(const char *key, int value);
+bool setting_set_int(const char *key, int value);
 void setting_purge(const char *ns);        // overwrite what was erased there before: it stays readable otherwise
 // Erases every setting in ns and overwrites them in the flash. False: not all gone.
 bool setting_clear(const char *ns);
+// How much of the settings memory is used, in entries of 32 bytes. A value
+// takes one entry, and one more for each 32 bytes of it. False: no reading.
+bool setting_room(int *used, int *total);
 // Calls fn for each string setting in ns (those up to 109 characters).
 void setting_each(const char *ns, void (*fn)(const char *key, const char *value));
 
@@ -136,6 +148,7 @@ bool shell_unlock(void);
 // printf() to the screen, from the shell's task only. The attribute lets the
 // compiler check the arguments against the format, as for printf().
 void con_printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+void con_not_saved(void); // setting_not_saved(), as an error
 // Ask for a line. mask: show nothing while typing. false: Ctrl+C / Ctrl+D,
 // or questions are off.
 bool con_ask(const char *prompt, char *out, size_t cap, bool mask);

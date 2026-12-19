@@ -80,6 +80,10 @@ void con_printf(const char *fmt, ...)
     fputs(buf, stdout); fflush(stdout);
     to_screen(buf);
 }
+void con_not_saved(void)
+{
+    con_printf("Could not save that.\n");
+}
 // Anything in a prompt that would start an escape sequence or move the cursor. C1 controls
 // (raw or as UTF-8) are not counted: the terminal runs in UTF-8 mode, where it ignores them;
 // the screen dump of the test shows that it really does.

@@ -210,7 +210,8 @@ would make the hub refuse the Tab5's handshakes until its tunnel is reset.
   passes `clock_judge()` in `clock_rule.c` before the clock is set: never before
   the running version was made (`clock_floor()`), at most 30 days after it when
   the clock had no time, and at most a day from where a known clock should be,
-  also added up over restarts (`clock_moved()`, setting `clockmoved`). Anything
+  also added up over restarts (`clock_moved()`, setting `clockmoved`; when that
+  can't be saved, the clock chip keeps its time). Anything
   more needs your yes in `date`. lwIP's SNTP client takes only an answer from the
   server it asked that repeats the time of the question (`SNTP_CHECK_RESPONSE=2`
   in `main/CMakeLists.txt`; `net.c` stops the build if it is missing), so a

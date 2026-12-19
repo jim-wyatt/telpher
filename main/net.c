@@ -154,19 +154,23 @@ static bool join(const char *ssid, const char *pass) // with s_radio held
 // the second can fail (the settings are full) or never come (a power cut).
 // So when a slot gets another name, its password is erased first: the slot is
 // then empty for a moment, never a name with another network's password.
-// Erasing needs no room in the settings.
-static void known_save(void)
+// Erasing needs no room in the settings. False: not all of it was saved.
+static bool known_save(void)
 {
     char s[14], p[14], had[33];
+    bool all = true;
     for (int i = 0; i < NET_MAX_SAVED; i++) {
         snprintf(s, sizeof(s), "s%d", i);
         snprintf(p, sizeof(p), "p%d", i);
         const known_t *k = i < s_nknown ? &s_known[i] : NULL;
         const bool same = k && setting_get("wifi", s, had, sizeof(had)) && !strcmp(had, k->ssid);
-        if (!same) setting_set("wifi", p, NULL);
+        if (!same) all = setting_set("wifi", p, NULL) && all;
         if (k && setting_set("wifi", s, k->ssid) && setting_set("wifi", p, k->pass)) continue;
-        if (!same) setting_set("wifi", s, NULL); // the same name keeps its old password
+        if (k) all = false;
+        // The same name keeps its old password.
+        if (!same) all = setting_set("wifi", s, NULL) && all;
     }
+    return all;
 }
 
 static int known_find(const char *ssid)
@@ -200,7 +204,7 @@ static void known_remove(int i)
     s_nknown--;
 }
 
-static void known_add(const char *ssid, const char *pass)
+static bool known_add(const char *ssid, const char *pass)
 {
     known_t k = {0};
     strlcpy(k.ssid, ssid, sizeof(k.ssid));
@@ -211,7 +215,7 @@ static void known_add(const char *ssid, const char *pass)
     memmove(&s_known[1], &s_known[0], s_nknown * sizeof(known_t));
     s_known[0] = k;
     s_nknown++;
-    known_save();
+    return known_save();
 }
 
 bool net_is_saved(const char *ssid)
@@ -243,7 +247,7 @@ const char *net_problem(void)
     }
 }
 
-bool net_join(const char *ssid, const char *pass)
+bool net_join(const char *ssid, const char *pass, bool *remembered)
 {
     if (!(xEventGroupWaitBits(s_events, BIT_READY, pdFALSE, pdTRUE, pdMS_TO_TICKS(15000)) & BIT_READY)) return false;
     xSemaphoreTake(s_radio, portMAX_DELAY);
@@ -254,7 +258,8 @@ bool net_join(const char *ssid, const char *pass)
     strlcpy(s_ssid, ssid, sizeof(s_ssid));
     const bool ok = join(ssid, pass ? pass : saved);
     if (ok) {
-        known_add(ssid, pass ? pass : saved);
+        const bool all = known_add(ssid, pass ? pass : saved);
+        if (remembered) *remembered = all;
     } else {
         s_ssid[0] = '\0'; // the watch task goes back to a network that works
     }
@@ -263,11 +268,15 @@ bool net_join(const char *ssid, const char *pass)
     return ok;
 }
 
-void net_forget(const char *ssid)
+bool net_forget(const char *ssid)
 {
     xSemaphoreTake(s_radio, portMAX_DELAY);
     const int k = known_find(ssid);
-    if (k >= 0) { known_remove(k); known_save(); }
+    bool all = true;
+    if (k >= 0) {
+        known_remove(k);
+        all = known_save();
+    }
     if (!strcmp(s_ssid, ssid) && (s_state == NET_UP || s_state == NET_JOINING)) {
         s_stay_off = true;
         esp_wifi_disconnect();
@@ -275,6 +284,7 @@ void net_forget(const char *ssid)
         s_state = NET_IDLE;
     }
     xSemaphoreGive(s_radio);
+    return all;
 }
 
 // The networks in range, strongest first, each name once. Names come from
@@ -496,16 +506,20 @@ clock_verdict_t net_time_news(int64_t *net, int64_t *then)
 // Saved before the clock chip is set: a power cut in between then errs on the
 // side of asking you. Not for every second, to spare the flash: the clock is
 // read in whole seconds, so it seems to move by one now and then. What isn't
-// saved is less than 2 seconds per start.
-static void save_moved(void)
+// saved is less than 2 seconds per start. False: it could not be saved (the
+// settings are full), so the clock chip must keep its time: else the next
+// start would begin from a move that isn't counted, and a hostile network
+// could add a day at every start.
+static bool save_moved(void)
 {
     xSemaphoreTake(s_time_lock, portMAX_DELAY);
     const int64_t moved = s_moved, saved = s_moved_saved;
     xSemaphoreGive(s_time_lock);
-    if (moved == saved || (moved != 0 && llabs(moved - saved) < 2)) return;
-    setting_set_int(MOVED_KEY, (int)moved);
+    if (moved == saved || (moved != 0 && llabs(moved - saved) < 2)) return true;
+    if (!setting_set_int(MOVED_KEY, (int)moved)) return false;
     s_moved_saved = moved;
     ESP_LOGI(TAG, "The network has moved the clock chip by %+lld s in all", (long long)moved);
+    return true;
 }
 
 // The start-up task, and then the watch task: brings the radio up once, then
@@ -549,8 +563,10 @@ static void net_task(void *arg)
         }
         if (s_new_time) {
             s_new_time = false;
-            save_moved();
-            board_clock_from_network();
+            if (save_moved())
+                board_clock_from_network();
+            else
+                ESP_LOGW(TAG, "The clock chip keeps its time: the move can't be saved");
         }
     }
 }

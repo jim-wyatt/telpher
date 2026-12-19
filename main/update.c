@@ -380,7 +380,11 @@ void cmd_update(int argc, char **argv)
     char from[110];
     if (argc == 3 && !strcmp(argv[1], "from")) {
         if (!shell_unlock()) return; // where code comes from is whom to trust: the passphrase, if there is one
-        if (setting_set(MY_SETTINGS, "update", argv[2])) con_printf("Updates come from %s.\n", argv[2]);
+        if (!setting_set(MY_SETTINGS, "update", argv[2])) {
+            con_not_saved();
+            return;
+        }
+        con_printf("Updates come from %s.\n", argv[2]);
         return;
     }
     if (argc == 2 && !strcmp(argv[1], "keep")) {

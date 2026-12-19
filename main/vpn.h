@@ -21,7 +21,7 @@ bool vpn_public_key(char *out, size_t cap); // makes this board's key the first 
 // Saves the tunnel's settings and restarts it: our address in the tunnel
 // ("192.0.2.5"), the hub's public key (base64), where the hub is ("host:port")
 // and the network behind it ("192.0.2.0/24"), which must hold our address.
-// False: something is not valid, nothing was changed; or saving failed.
+// False: something is not valid (see vpn_valid()), nothing was changed; or saving failed.
 bool vpn_set(const char *address, const char *peer_key, const char *endpoint, const char *network);
 // Saves the preshared key (32 bytes in base64, as `wg genpsk` prints it) and
 // restarts the tunnel; NULL removes it. False: not such a key, nothing was
@@ -33,4 +33,6 @@ secret_t vpn_psk(void);
 // CMakeLists.txt). An older one, after `update back`, starts the tunnel without
 // it, and the hub refuses that.
 #define VPN_PSK_SINCE "20261219.154216"
+// Would vpn_set() take these? It only looks: nothing is saved.
+bool vpn_valid(const char *address, const char *peer, const char *endpoint, const char *network);
 void vpn_restart(void);                     // use changed settings
