@@ -12,6 +12,9 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   when a program in the session asks for attention with OSC 9 or OSC 777 (Claude Code can, from a hook).
 - Touch scrolling: drag a finger over the text to scroll the history, tap to go back to the live screen.
 - The screen dump over USB (Ctrl+T) ends with the status bar as text.
+- A threat model and assurance case ([docs/threat-model.md](docs/threat-model.md)):
+  what the Tab5 protects, who could attack it and from where, the trust boundaries,
+  what in the code stops each threat, and the known gaps.
 
 ### Changed
 

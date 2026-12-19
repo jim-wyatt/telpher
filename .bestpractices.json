@@ -157,6 +157,8 @@
   "test_policy_mandated_justification": "https://github.com/jim-wyatt/telpher/blob/main/CONTRIBUTING.md (\"Build and test\", Policy): major new functionality must add tests to the automated test suite.",
   "implement_secure_design_status": "Met",
   "implement_secure_design_justification": "https://github.com/jim-wyatt/telpher/blob/main/docs/security.md and docs/how-it-works.md: untrusted input checked, server keys pinned, signed updates, encrypted keys, least privilege (no channels accepted from servers).",
+  "assurance_case_status": "Met",
+  "assurance_case_justification": "https://github.com/jim-wyatt/telpher/blob/main/docs/threat-model.md: threat model (assets, attackers, entry points), trust boundaries with a diagram, the secure design principles (Saltzer and Schroeder) with examples from the code, and the common weaknesses (CWE) with where each is countered and how it is tested; known gaps listed.",
   "crypto_credential_agility_status": "Met",
   "crypto_credential_agility_justification": "SSH and WireGuard keys are kept in their own encrypted settings, apart from other settings, and are replaced at run time (`key new`, `passphrase set`) without rebuilding. SSH passwords are never stored.",
   "crypto_tls12_status": "N/A",

@@ -13,4 +13,5 @@
 - [ ] The pre-commit hooks pass (`uvx pre-commit run --all-files`).
 - [ ] No keys, passwords, addresses or network names in the change, nor in the commit messages.
 - [ ] A line in `CHANGELOG.md` under "Unreleased", if users will notice the change.
+- [ ] `docs/threat-model.md` updated, if the change touches a trust boundary (see CONTRIBUTING.md, "Pull requests").
 - [ ] Tried on a Tab5: yes / no <!-- say which -->
