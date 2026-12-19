@@ -35,7 +35,8 @@ vulnerability ([SECURITY.md](../SECURITY.md)).
 |---|---|---|
 | The Tab5's SSH private key (Ed25519) | flash: `ssh/key`, or encrypted as `vault/ssh.key` with a passphrase; RAM only while logging in | someone logs in to your servers as you |
 | The WireGuard private key | flash: `vpn/priv`, or encrypted as `vault/vpn.priv`; RAM while the tunnel is configured | someone joins your home network through the hub |
-| The passphrase, and the data key it opens | never stored; the data key is in RAM while unlocked | both keys above can be read |
+| The WireGuard preshared key, if there is one | flash: `vpn/psk`, or encrypted as `vault/vpn.psk`; RAM while the tunnel is configured | recorded tunnel traffic loses its margin against a future break of Curve25519 |
+| The passphrase, and the data key it opens | never stored; the data key is in RAM while unlocked | the keys above can be read |
 | Whom the Tab5 trusts: saved hosts, known server keys, pinned keys, `auto`, `update from`, the hub's key and address | flash, in clear | the Tab5 talks to the wrong server, or fetches updates from it |
 | The update trust: the public update key built into the firmware; the signing key on the builder's computer | firmware image; builder's computer | someone else's firmware is installed |
 | Your sessions: what you type (passwords too), what the screen shows, the history | RAM | someone reads or changes them |
@@ -174,8 +175,12 @@ router sends your SSH connection elsewhere.
   time you are shown the fingerprint and asked; a key that changed is refused.
   With `host pin` only the pinned key is accepted, and only its type is offered
   to the server (`SSH_OPTIONS_HOSTKEYS` in `log_in_to()`), so it can't fall back
-  to another key. No certificates, no RSA with SHA-1. Tested in `test/ssh.sh`
-  (changed key, pinned key, a server that offers only another type).
+  to another key. No certificates, no RSA with SHA-1. Known keys and pins are
+  kept under a short hash of host:port, with host:port in the value: an entry
+  counts, and is replaced or removed, only for the host:port it names
+  (`other_host()`), so a name made to have another server's hash gets nothing
+  from that server's entry. Tested in `test/ssh.sh` (changed key, pinned key, a
+  server that offers only another type, another server's entry in the place).
 - Remains: the first connection to a server that isn't pinned. If someone is in
   the way at that moment and you answer yes, their key is saved. Compare the
   fingerprint with the server's (`ssh-keygen -l`), or pin it beforehand.
@@ -186,10 +191,16 @@ router sends your SSH connection elsewhere.
   (5.3), so who answers doesn't matter.
 
 **Reading or changing traffic** (I, T).
-- Stops it: SSH and WireGuard encrypt and authenticate everything. The key
+- Stops it: SSH and WireGuard encrypt and authenticate everything. SSH's key
   exchange includes ML-KEM against future quantum computers (`KEY_EXCHANGES`).
-- Remains: network time (NTP), name lookups (DNS), ping, and which servers you
-  connect to, when and how much, can be seen. Open Wi-Fi networks are allowed
+  WireGuard's handshake has nothing like it of its own; a preshared key
+  (`vpn psk`, `load()` in `vpn.c`) is mixed into it, so tunnel traffic recorded
+  now can't be read later even if Curve25519 is broken.
+- Remains: without a preshared key, someone who records the tunnel today and
+  can break Curve25519 later can read it then. The preshared key protects only
+  as well as it is kept, on the hub and in the vault on the Tab5. Network time
+  (NTP), name lookups (DNS), ping, and which servers you connect to, when and
+  how much, can be seen. Open Wi-Fi networks are allowed
   (`join()` in `net.c`); anyone who knows a WPA2 password can pretend to be
   that access point. That gives them A2's position, nothing more.
 
@@ -471,16 +482,16 @@ for C firmware that talks to a network.
 | Endless loops, resource exhaustion (CWE-835, 400) | libvterm width-0 loop; 16 combining characters; `refuse()`; login limits; elliptic curves only; manifest and image sizes; the trial ends a check that hangs (`CHECK_LIMIT_S`); full key queues drop keys | `test/ssh.sh`: channel flood, 300 prompts; fuzzers |
 | Escape sequence injection into the terminal (CWE-150) | `harmless()`; no clipboard or title; OSC 9/777 text never read; Wi-Fi names with control characters left out (`test/run.sh`); the manifest's note printable ASCII only | `test/ssh.sh` hostile prompts; `test/update.sh` control characters; fuzzers |
 | Command injection on the server (CWE-78) | `claude`'s folder from a short list of characters; `safe_name()`; update commands are fixed strings (`WAYS` in `update.c`) | review |
-| Wrong host verification (CWE-295, 322) | `check_host()` before any credential; pins limit the offered key type | `test/ssh.sh` |
+| Wrong host verification (CWE-295, 322) | `check_host()` before any credential; pins limit the offered key type; a known key or pin counts only for the host:port saved with it | `test/ssh.sh` |
 | Signature checked badly (CWE-347) | verify first, read after; fixed format; nothing after the signature; hash compared in constant time (`sodium_memcmp()`) | `test/update.sh`; manifest fuzzer |
 | Home-made or weak cryptography (CWE-327, 326) | none of our own: libsodium (Argon2id, ChaCha20-Poly1305, Ed25519, SHA-256), libssh on Mbed TLS (ML-KEM with Curve25519, Curve25519, P-256), the WireGuard library | `test/vault.sh`, `test/update.sh`, `test/ssh.sh` against OpenSSH |
 | Weak random numbers, nonce reuse (CWE-330, 323) | the hardware random number generator is libsodium's source (`app_main()` sets it before `sodium_init()`); on the ESP32-P4, which has no radio, ESP-IDF keeps its noise source on. Each sealing takes a new random 12-byte nonce (`seal()`); a data key seals only a handful of secrets in its life, and each lock has a new salt, so a fresh key | `test/vault.sh` |
 | Weak password hashing (CWE-916) | Argon2id, 16 MB, three passes, about 3 s on the Tab5; a weaker lock from an older version is made new at unlock | `test/vault.sh` |
 | Unlimited guessing (CWE-307) | 2 ... 60 s wait, counted before the check, kept in flash | `test/vault.sh` ("a restart doesn't start over", "counted before it is checked") |
 | Keys in the source or in clear (CWE-798, 312, 256) | no key in the repository (git ignore, hook, gitleaks); SSH passwords never stored or logged; the keys encrypted with a passphrase. **Not** countered: Wi-Fi passwords and settings are stored in clear | gitleaks in pre-commit and CI |
-| Secrets left in memory (CWE-226, 244) | `wipe()` loops the compiler can't drop, `sodium_memzero()`; the passphrase in the console's buffers, the key queues (`keys_scrub()`) and the USB buffer is overwritten; libssh burns a freed Ed25519 key; the data key is wiped at `lock`. **Not** countered: the WireGuard key stays in RAM; the USB driver's own buffer | `test/run.sh` (the key queues' slots and the USB buffer: `test/keyboard_unit.c`); review |
+| Secrets left in memory (CWE-226, 244) | `wipe()` loops the compiler can't drop, `sodium_memzero()`; an SSH password also when the login is given up with Ctrl+C; the passphrase in the console's buffers, the key queues (`keys_scrub()`) and the USB buffer is overwritten; libssh burns a freed Ed25519 key; the data key is wiped at `lock`. **Not** countered: the WireGuard keys stay in RAM; the USB driver's own buffer | `test/run.sh` (the key queues' slots and the USB buffer: `test/keyboard_unit.c`); `test/ssh.sh` (a half-typed password after Ctrl+C); review |
 | Time of check to time of use (CWE-367) | the image is fetched in a second connection, but bound by the signed hash and checked before it is made bootable; a guess is counted before it is checked; `engage_lock()` sets the lock in one atomic step; secrets are read and written under one mutex; `passphrase set` writes in an order a power cut can't break; a socket that libssh already closed is not closed again (`log_in_to()`, `hang_up()`) | `test/vault.sh`; review |
-| Unchecked input (CWE-20) | `vpn_set()` checks everything before it saves anything; `ssh_pin_host()` checks the fingerprint's form; `target_split()` refuses names that are too long instead of cutting them | `test/run.sh`, `test/update.sh` (`vpn_set()`), target fuzzer, `test/ssh.sh` |
+| Unchecked input (CWE-20) | `vpn_set()` and `vpn_set_psk()` check everything before they save anything; `ssh_pin_host()` checks the fingerprint's form; `target_split()` refuses names that are too long instead of cutting them | `test/run.sh`, `test/update.sh` (`vpn_set()`, `vpn_set_psk()`), target fuzzer, `test/ssh.sh` |
 | Code downloaded without a check (CWE-494) | signed updates; release attestation and reproducible builds | `test/update.sh`; CI job `same` |
 | Secrets in the log (CWE-532) | none of our log lines shows a key or a password | review of every `ESP_LOG` call |
 
@@ -497,7 +508,7 @@ What this document found missing, in one place. None of them is a secret.
    off` doesn't change that. Typing over USB is on by default.
 3. **Settings are stored in clear and can be changed by whoever has the flash**:
    Wi-Fi passwords, saved hosts, known and pinned server keys, the update host.
-4. **Under the lock**, sessions go on, the WireGuard key stays in RAM, the
+4. **Under the lock**, sessions go on, the WireGuard keys stay in RAM, the
    tunnel stays up, and the terminal's history stays in RAM.
 5. **Not behind the passphrase**: Wi-Fi networks, accepting a new server's key
    on first use, taking a refused network time in `date`, the time zone,

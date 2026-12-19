@@ -835,24 +835,46 @@ static void cmd_vpn(int argc, char **argv)
 {
     char key[48], addr[20], endpoint[80], network[24];
     if (!unlock()) return;
+    bool changed = false;
     if (argc >= 2 && !strcmp(argv[1], "set")) {
         if (argc != 6 || !vpn_set(argv[2], argv[3], argv[4], argv[5])) {
             con_printf("That isn't right. Example:\n  vpn set 192.0.2.5 <the hub's public key> hub.example.com:51820 192.0.2.0/24\n"
                        "The network has to contain our own address.\n");
             return;
         }
+        changed = true;
+    } else if (argc >= 2 && !strcmp(argv[1], "psk")) {
+        const bool off = argc == 3 && !strcmp(argv[2], "off");
+        if (argc != 3 || !vpn_set_psk(off ? NULL : argv[2])) {
+            con_printf("That isn't right. A preshared key is 32 bytes in base64,\n"
+                       "as " C_HI "wg genpsk" C_0 " prints it:\n"
+                       "  vpn psk <the PresharedKey in the hub's [Peer] for this Tab5>\n"
+                       "  vpn psk off\n");
+            return;
+        }
+        changed = vpn_state() != VPN_NONE; // with no tunnel there is nothing to wait for
+    }
+    if (changed) {
         con_printf(C_DIM "Connecting..." C_0 "\n");
         vTaskDelay(pdMS_TO_TICKS(1500)); // let it drop the old tunnel first
         vpn_wait_up(10000);
     }
     if (vpn_public_key(key, sizeof(key))) con_printf("This Tab5's WireGuard public key, for the hub:\n  " C_HI "%s" C_0 "\n", key);
-    if (setting_get("vpn", "endpoint", endpoint, sizeof(endpoint)) && setting_get("vpn", "addr", addr, sizeof(addr)) &&
-        setting_get("vpn", "net", network, sizeof(network))) {
+    bool tunnel = setting_get("vpn", "endpoint", endpoint, sizeof(endpoint));
+    tunnel = tunnel && setting_get("vpn", "addr", addr, sizeof(addr));
+    tunnel = tunnel && setting_get("vpn", "net", network, sizeof(network));
+    if (tunnel) {
         con_printf("Tunnel to %s: %s. We are %s; %s goes through it.\n", endpoint,
                    vpn_state() == VPN_UP ? C_OK "up" C_0 : C_ERR "no answer" C_0, addr, network);
     } else {
         con_printf("No tunnel yet: vpn set OUR-ADDRESS HUB-KEY HUB:PORT NETWORK/BITS\n");
     }
+    // Only whether there is one: the key itself is a secret, like our private key
+    const secret_t psk = vpn_psk();
+    const char *damaged = C_ERR "The preshared key is damaged." C_0 " vpn psk KEY or vpn psk off\n";
+    if (psk == SECRET_OK) con_printf("With a preshared key.\n");
+    if (psk == SECRET_BAD) con_printf("%s", damaged);
+    if (psk == SECRET_NONE && tunnel) con_printf(C_DIM "No preshared key: vpn psk KEY" C_0 "\n");
 }
 
 static void cmd_ping(int argc, char **argv)
@@ -990,7 +1012,7 @@ static const command_t COMMANDS[] = {
     {"usb", "keys [on | off]", "typing over the USB cable", cmd_usb},
     {"forget-host", "host[:port]", "accept a server's new identity", cmd_forget_host},
     {"wifi", "", "Wi-Fi settings", cmd_wifi},
-    {"vpn", "[set ADDRESS KEY HOST:PORT NET]", "WireGuard tunnel", cmd_vpn},
+    {"vpn", "[set ... | psk KEY|off]", "WireGuard tunnel", cmd_vpn},
     {"auto", "[NAME | off]", "connect to a saved host by itself", cmd_auto},
     {"update", "[from NAME | keep | back]", "new version of this app, over the network",
      cmd_update},

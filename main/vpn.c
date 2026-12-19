@@ -19,6 +19,7 @@
  * Settings, in NVS namespace "vpn" (NVS is ESP-IDF's key-value store in a
  * flash partition of its own; board.c has setting_get() and setting_set()):
  *   priv      our private key, made here and never shown (see vault.c)
+ *   psk       a preshared key, if the hub has one for us: a secret like priv
  *   addr      our address in the tunnel, e.g. 192.0.2.5
  *   peer      the hub's public key
  *   endpoint  where the hub is, host:port
@@ -30,10 +31,18 @@
  * (a task is a thread), and most of its functions must not be called from
  * any other task at the same time.
  *
+ * A preshared key is 32 random bytes that both sides know (`wg genpsk` makes
+ * one). WireGuard mixes it into the handshake, so traffic recorded today stays
+ * unreadable even if Curve25519 falls to a quantum computer one day: the
+ * same margin ML-KEM gives SSH. It is optional, and both sides must agree: if
+ * the Tab5's [Peer] section on the hub has a PresharedKey, the Tab5 needs the
+ * same one; if not, the Tab5 must not have one either.
+ *
  * Works with: shell.c (the `vpn` command calls vpn_set() and friends), vault.c
- * (the private key), net.c (is the Wi-Fi up?), ssh.c and update.c (is a host
- * reached through the tunnel?). docs/how-it-works.md, "WireGuard", lists three
- * build settings without which the tunnel connects but carries nothing.
+ * (the private key and the preshared key), net.c (is the Wi-Fi up?), ssh.c and
+ * update.c (is a host reached through the tunnel?). docs/how-it-works.md,
+ * "WireGuard", lists three build settings without which the tunnel connects
+ * but carries nothing.
  */
 #include "vpn.h"
 
@@ -61,6 +70,7 @@ static const char *TAG = "vpn";
 #define ENDPOINT_MAX 80 // "host:port" as saved, with the NUL: load() reads no more
 #define NETWORK_MAX  24 // "192.0.2.0/24" as saved, with the NUL
 static char s_priv[KEY_B64], s_peer[KEY_B64], s_addr[16], s_host[64], s_net[16], s_mask[16];
+static char s_psk[KEY_B64]; // the preshared key; "": there is none
 static wireguard_config_t s_cfg;
 static wireguard_ctx_t s_ctx;
 // Written by vpn_task, read by others: volatile so each read is fresh.
@@ -99,6 +109,28 @@ bool vpn_public_key(char *out, size_t cap)
     sodium_memzero(priv, sizeof(priv));
     sodium_memzero(b64, sizeof(b64));
     return ok;
+}
+
+// The preshared key is a secret like our private key: behind the passphrase,
+// if there is one. Checked before it is saved, so that a typing error can't
+// stop a tunnel that worked.
+bool vpn_set_psk(const char *psk)
+{
+    if (psk && !valid_key(psk)) return false;
+    if (!secret_set("vpn", "psk", psk)) return false;
+    vpn_restart();
+    return true;
+}
+
+// Whether there is one, never what it is. One that isn't a key any more counts
+// as damaged: the tunnel waits for a new one rather than go without it.
+secret_t vpn_psk(void)
+{
+    char b64[KEY_B64];
+    secret_t r = secret_get("vpn", "psk", b64, sizeof(b64));
+    if (r == SECRET_OK && !valid_key(b64)) r = SECRET_BAD;
+    sodium_memzero(b64, sizeof(b64));
+    return r;
 }
 
 // "192.0.2.0/24" -> address and mask
@@ -155,11 +187,19 @@ static vpn_state_t load(void) // VPN_WAITING: ready to connect
     if (!colon) return VPN_NONE;
     const secret_t key = secret_get("vpn", "priv", s_priv, sizeof(s_priv));
     if (key != SECRET_OK) return key == SECRET_LOCKED ? VPN_LOCKED : VPN_NONE;
+    // A damaged preshared key is not left out: the hub would refuse us anyway,
+    // and `vpn` says what is wrong.
+    sodium_memzero(s_psk, sizeof(s_psk)); // nothing left of one that was removed
+    const secret_t psk = secret_get("vpn", "psk", s_psk, sizeof(s_psk));
+    if (psk == SECRET_LOCKED) return VPN_LOCKED;
+    if (psk == SECRET_BAD || (psk == SECRET_OK && !valid_key(s_psk))) return VPN_NONE;
     *colon = '\0';
     strlcpy(s_host, endpoint, sizeof(s_host));
     s_cfg = (wireguard_config_t)ESP_WIREGUARD_CONFIG_DEFAULT();
     s_cfg.private_key = s_priv;
     s_cfg.public_key = s_peer;
+    // NULL: a handshake without one, as before there was a preshared key
+    s_cfg.preshared_key = psk == SECRET_OK ? s_psk : NULL;
     s_cfg.address = s_addr;
     s_cfg.netmask = s_mask; // also the route: lwIP sends this network to the tunnel
     s_cfg.endpoint = s_host;
