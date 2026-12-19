@@ -1507,8 +1507,7 @@ static void test_host(void)
           count("Not changed:") == 1 && !saw("wasn't pinned") && !saw("no longer pinned"));
     s_unpin_gives = SSH_REMOVE_FAILED;
     shell("host unpin pc.local:2200" ENTER);
-    CHECK("host unpin, the settings can't be written",
-          saw(NOT_SAVED) && !saw("pinned."));
+    CHECK("host unpin, the settings can't be written", saw(NOT_SAVED) && !saw("pinned."));
 
     shell("forget-host" ENTER);
     CHECK("forget-host: no host", saw("usage: forget-host"));
@@ -1530,8 +1529,7 @@ static void test_host(void)
           saw("No key of pc.local port 22 was saved.") && !saw("Forgot"));
     s_forget_gives = SSH_REMOVE_FAILED;
     shell("forget-host pc" ENTER);
-    CHECK("forget-host, the settings can't be written",
-          saw(NOT_SAVED) && !saw("Forgot"));
+    CHECK("forget-host, the settings can't be written", saw(NOT_SAVED) && !saw("Forgot"));
     s_forgets = 0;
     shell("forget-host a|b" ENTER);
     CHECK("forget-host: a bad name", s_forgets == 0 && saw("doesn't look like"));
