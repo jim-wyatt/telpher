@@ -55,9 +55,9 @@
 // under symbols named after the files; screen.c asks for those names. Here the
 // assembler puts the same files under the same names. FONT_DIR comes from
 // test/run.sh.
-#define FONT(name)                                                                                 \
-    ".balign 4\n.global _binary_" name "_bin_start\n_binary_" name "_bin_start:\n.incbin \"" FONT_DIR \
-    "/" name ".bin\"\n"
+#define FONT(name)                                                 \
+    ".balign 4\n.global _binary_" name "_bin_start\n_binary_" name \
+    "_bin_start:\n.incbin \"" FONT_DIR "/" name ".bin\"\n"
 __asm__(".section .rodata\n" FONT("term10x20") FONT("term12x24") FONT("term16x32") ".previous\n");
 
 /* ---- Checks ------------------------------------------------------------------ */
@@ -116,7 +116,8 @@ esp_err_t bsp_display_new(const bsp_display_config_t *cfg, esp_lcd_panel_handle_
     *io = NULL;
     return ESP_OK;
 }
-esp_err_t esp_lcd_dpi_panel_get_frame_buffer(esp_lcd_panel_handle_t panel, uint32_t n, void **fb0, ...)
+esp_err_t esp_lcd_dpi_panel_get_frame_buffer(esp_lcd_panel_handle_t panel, uint32_t n, void **fb0,
+                                             ...)
 {
     CHECK(panel == &s_panel && n == 1);
     if (s_fb_fails) return ESP_FAIL;
@@ -197,7 +198,7 @@ void setting_set_int(const char *key, int value)
 static int s_rows, s_cols, s_resizes, s_snapshots, s_scrolled;
 static uint32_t s_gen = 1;
 static bool s_init_fails, s_attention;
-static char s_text[64];            // what every row of the terminal shows
+static char s_text[64]; // what every row of the terminal shows
 static term_cursor_t s_cursor;
 
 bool term_init(int rows, int cols)
@@ -237,8 +238,10 @@ void term_snapshot(cell_t *out, term_cursor_t *cur)
     const size_t n = strlen(s_text);
     for (int r = 0; r < s_rows; r++)
         for (int c = 0; c < s_cols; c++)
-            out[r * s_cols + c] = (cell_t){.cp = n ? (unsigned char)s_text[(size_t)(r + c) % n] : ' ',
-                                           .fg = 0xffff, .bg = 0x0000};
+            out[r * s_cols + c] =
+                (cell_t){.cp = n ? (unsigned char)s_text[(size_t)(r + c) % n] : ' ',
+                         .fg = 0xffff,
+                         .bg = 0x0000};
     *cur = s_cursor;
 }
 uint16_t rgb565(uint32_t c)
@@ -259,7 +262,7 @@ static net_info_t s_net = {.state = NET_UP, .ssid = "home", .rssi = -55};
 static vpn_state_t s_vpn = VPN_UP;
 static vault_state_t s_vault = VAULT_OPEN;
 static battery_t s_battery = {.valid = true, .percent = 80};
-static int s_asked; // board_battery() and net_info() calls
+static int s_asked;               // board_battery() and net_info() calls
 static time_t s_now = 1797000000; // 2026-12-12, in UTC
 
 shift_state_t keymap_shift(void)
@@ -308,8 +311,9 @@ static int s_rounds_left;
 static void on_delay(TickType_t ticks)
 {
     CHECK(ticks <= 16); // the pace: a round every 16 ms, however long drawing took
+    // No lock is held through the pause: font, flip and cover would wait.
     for (int i = 0; i < stub_nmutexes; i++)
-        CHECK(!stub_mutexes[i]->held); // not held through the pause: font, flip and cover would wait
+        CHECK(!stub_mutexes[i]->held);
     CHECK(stub_critical_open == 0);
     check_synced();
     if (--s_rounds_left <= 0) longjmp(s_jump, 1);
@@ -356,7 +360,8 @@ static void t_start(void)
     // ST7121), the colour for "no data" set to black, then on.
     CHECK(s_features == (1 << BSP_FEATURE_LCD | 1 << BSP_FEATURE_TOUCH));
     CHECK(s_lane_mbps == BSP_LCD_MIPI_DSI_LANE_BITRATE_MBPS);
-    CHECK(MIPI_DSI_BRIDGE.dpi_rsv_dpi_data.val == 0 && MIPI_DSI_BRIDGE.dpi_config_update.dpi_config_update == 1);
+    CHECK(MIPI_DSI_BRIDGE.dpi_rsv_dpi_data.val == 0 &&
+          MIPI_DSI_BRIDGE.dpi_config_update.dpi_config_update == 1);
     CHECK(s_panel_on == 1);
     // Nothing saved: medium font, not turned, 70 %.
     CHECK(s_rows == 29 && s_cols == 106 && !strcmp(screen_font_name(), "medium"));
@@ -685,7 +690,8 @@ static void t_status_text(void)
     s_mods = MOD_CTRL | MOD_ALT;
     s_sym = true;
     rounds(1);
-    CHECK(strstr(status(), "CAPS") && strstr(status(), "Ctrl") && strstr(status(), "Alt") && strstr(status(), "Sym"));
+    CHECK(strstr(status(), "CAPS") && strstr(status(), "Ctrl") && strstr(status(), "Alt") &&
+          strstr(status(), "Sym"));
     s_shift = SHIFT_ONCE;
     rounds(1);
     CHECK(strstr(status(), "Shift"));
@@ -726,7 +732,8 @@ static void t_status_states(void)
 // text copy stays one whole string with the label at its end.
 static void t_status_odd_wifi_name(void)
 {
-    snprintf(s_net.ssid, sizeof(s_net.ssid), "caf\xc3\xa9 \xff\xc3 \xf0\x9f\x93\xb6 32-bytes-long-name");
+    snprintf(s_net.ssid, sizeof(s_net.ssid),
+             "caf\xc3\xa9 \xff\xc3 \xf0\x9f\x93\xb6 32-bytes-long-name");
     CHECK(start());
     rounds(1);
     const char *t = status();
