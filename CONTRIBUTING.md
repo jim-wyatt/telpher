@@ -59,7 +59,7 @@ uvx pre-commit run --all-files  # everything, without committing
 
 - **On every commit:** secrets (gitleaks), GitHub workflows (actionlint,
   zizmor), shell (shellcheck), Python (ruff), licence data (reuse), C
-  (cppcheck), a refusal of key files, the private-words check (below), and,
+  (cppcheck, and clang-format on the lines you changed), a refusal of key files, the private-words check (below), and,
   depending on which files changed, the fast unit tests and the site check.
 - **On every push** (slow, and only when the files they cover changed): the
   fuzz tests (`test/run.sh fuzz` and `test/fuzz.sh`), `test/update.sh`,
@@ -73,9 +73,9 @@ uvx pre-commit run --all-files  # everything, without committing
   contain one. Without the list, the hook does nothing.
 
 CI runs the same kinds of checks, so a pull request that skipped the hooks is
-caught there, only later. clang-format is the exception: CI's `format` job runs
-it (version 18, from Ubuntu's apt) on the lines your pull request changes;
-`git clang-format-18 <base>` does the same on your computer.
+caught there, only later. CI's `format` job runs clang-format 18 on all the lines
+your pull request changes; the hook brings the same version along, so the two agree.
+`git clang-format --staged` fixes the staged lines for you.
 
 ## Style
 
