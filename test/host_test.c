@@ -802,6 +802,48 @@ static void attention_unit(void)
     term_key(&key); // they all came before this key: answered
     ATTN("a key also drops a request still waiting", !term_attention(t));
     term_discard_output();
+
+    // The bell, as tmux passes it on. The last key went at t (just above).
+    t += 5000;
+    TW("before\aafter"); // \a is BEL
+    ATTN("a bell after two quiet seconds puts the mark on", term_attention(t));
+    ATTN("and rings nowhere else: nothing on the screen or sent back",
+         strstr(screen_text(), "beforeafter") && term_read_output(out, sizeof(out)) == 0);
+    term_key(&key);
+    term_discard_output();
+    ATTN("a key takes it off, as after OSC 9", !term_attention(t += 10));
+    TW("\x07"); // a shell's answer to a Tab that found nothing
+    ATTN("a bell right after a key doesn't", !term_attention(t += 300));
+    ATTN("not even later: it was an answer to the key", !term_attention(t += 5000));
+    t += 1000;
+    TW("\x07");
+    ATTN("but one two seconds after the key does", term_attention(t));
+    term_key(&key);
+    term_discard_output();
+    TW("\x07");
+    ATTN("a key and a bell after it, seen together later, are an answer too",
+         !term_attention(t += 5000));
+    TW("\x07");
+    term_key(&key);
+    term_discard_output();
+    ATTN("a bell rung before a key is answered by it", !term_attention(t += 5000));
+    t += 5000;
+    on = 0;
+    for (int i = 0; i < 1000; i++) {
+        TW("\x07\x07\x07");
+        on += term_attention(t + i);
+        term_key(&key);
+        term_attention(t + i); // the key is seen
+        t += 2000;             // and the next bell comes two seconds later
+    }
+    term_discard_output();
+    ATTN("a bell after each quiet spell puts it on each time", on == 1000);
+    t += 5000;
+    TW("\x07");
+    term_reset();
+    ATTN("term_reset() drops a bell still waiting", !term_attention(t));
+    TW("\x1b]2;title\x07\x1b]0;x\x07");
+    ATTN("the BEL that ends an OSC is not a bell of its own", !term_attention(t + 5000));
 }
 
 /* ---- Drawing cells into the frame buffer (render.c) -------------------------

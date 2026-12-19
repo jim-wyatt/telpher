@@ -47,12 +47,21 @@ static volatile bool s_snapshot_waiting;
 static char s_out[8192];
 static size_t s_out_len;
 
-// A call for attention (OSC 9 / OSC 777, see term_attention()). volatile: read
-// without the lock by the drawing and keyboard tasks.
+// A call for attention (OSC 9 / OSC 777 or the bell, see term_attention()).
+// volatile: read without the lock by the drawing and keyboard tasks.
 static volatile bool s_attn;        // the mark is on
 static volatile bool s_attn_asked;  // a request came that is not shown yet
 static bool s_attn_ever;            // the mark has been on before, at s_attn_ms
 static uint32_t s_attn_ms;
+// The bell counts only when nobody typed in the last BELL_QUIET_MS: a shell
+// rings it for a Tab that found nothing, vim for an Esc too many, and that is
+// an answer to somebody who is there. term_key() has no clock, so it leaves
+// s_typed, and term_attention() notes the time it sees it.
+#define BELL_QUIET_MS 2000
+static volatile bool s_bell;  // the bell rang, not looked at yet
+static volatile bool s_typed; // a key went to the session, not looked at yet
+static bool s_typed_ever;     // a key went, at s_typed_ms
+static uint32_t s_typed_ms;
 
 #define LOCK()   pthread_mutex_lock(&s_lock)
 #define UNLOCK() pthread_mutex_unlock(&s_lock)
@@ -173,11 +182,25 @@ static int cb_osc(int command, VTermStringFragment frag, void *u)
     return 1;
 }
 
+// BEL (0x07) on its own; the one that ends an OSC is part of that sequence
+// and never gets here. tmux passes on the bells of all its windows, so this is
+// how a program inside it can call; Claude Code can ring it when it is done.
+static int cb_bell(void *u)
+{
+    s_bell = true;
+    return 1;
+}
+
 static const VTermStateFallbacks FALLBACKS = {.osc = cb_osc};
 
 static const VTermScreenCallbacks CALLBACKS = {
-    .damage = cb_damage, .moverect = cb_moverect, .movecursor = cb_movecursor,
-    .settermprop = cb_prop, .sb_pushline = cb_pushline, .sb_clear = cb_sb_clear,
+    .damage = cb_damage,
+    .moverect = cb_moverect,
+    .movecursor = cb_movecursor,
+    .settermprop = cb_prop,
+    .bell = cb_bell,
+    .sb_pushline = cb_pushline,
+    .sb_clear = cb_sb_clear,
 };
 
 // Everything that should go to the program on the other side ends up here.
@@ -271,7 +294,7 @@ void term_reset(void)
     vterm_screen_flush_damage(s_scr);
     s_out_len = 0;
     s_cursor_shape = 1;
-    s_attn = s_attn_asked = false; // the session that asked is over
+    s_attn = s_attn_asked = s_bell = false; // the session that asked is over
     UNLOCK();
 }
 
@@ -316,7 +339,8 @@ void term_key(const key_event_t *k)
     LOCK();
     s_offset = 0; // typing jumps back to the live screen
     s_gen++;
-    s_attn = s_attn_asked = false; // somebody is there and answering
+    s_attn = s_attn_asked = s_bell = false; // somebody is there and answering
+    s_typed = true;
     if (k->code == KEY_CHAR) {
         // The classic encoding every server understands: Alt sends ESC first,
         // Ctrl clears the upper bits (Ctrl+C = 0x03). libvterm would send
@@ -416,8 +440,18 @@ void term_scroll_at(int lines, int row, int col)
 // Unsigned subtraction gives the right difference also when the clock wraps.
 bool term_attention(uint32_t now_ms)
 {
-    if (!s_attn_asked) return s_attn; // the usual case: no need to wait for the lock
+    // The usual case: nothing new, so no need to wait for the lock
+    if (!s_attn_asked && !s_bell && !s_typed) return s_attn;
     LOCK();
+    if (s_typed) {
+        s_typed = false;
+        s_typed_ever = true;
+        s_typed_ms = now_ms;
+    }
+    if (s_bell) {
+        s_bell = false;
+        if (!s_typed_ever || now_ms - s_typed_ms >= BELL_QUIET_MS) s_attn_asked = true;
+    }
     if (s_attn) {
         s_attn_asked = false; // already on
     } else if (s_attn_asked && (!s_attn_ever || now_ms - s_attn_ms >= 1000)) {

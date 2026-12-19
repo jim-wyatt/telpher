@@ -376,10 +376,15 @@ then the session goes on when the Tab5 loses its connection, and the next `claud
 isn't installed there, you see `Claude Code is not installed here.` Folder names may only have letters, digits and `~ / . _ -`.
 
 **When Claude needs you.** A program can ask for attention with the escape sequence that other terminals turn into
-a desktop notification, OSC 9 (`ESC ] 9 ; text ESC \`) or OSC 777. The Tab5 then shows an orange ` ✻ ` in the status
-bar and on the lock screen, and lights the keyboard's right light, until you press a key in the session. The text is
-thrown away unread, and the mark comes on at most once a second. Claude Code can send it from a
-[hook](https://docs.claude.com/en/docs/claude-code/hooks) when it stops or needs input. tmux doesn't pass the
+a desktop notification, OSC 9 (`ESC ] 9 ; text ESC \`) or OSC 777, or by ringing the terminal bell. The Tab5 then
+shows an orange ` ✻ ` in the status bar and on the lock screen, and lights the keyboard's right light, until you press
+a key in the session. The text is thrown away unread, and the mark comes on at most once a second. The bell counts
+only when nobody has typed for two seconds: a shell rings it when Tab finds nothing, vim at an Esc too many, and
+then you are there anyway.
+
+Claude Code can ring the bell when it is done or waits for you: in its `/config`, choose the terminal bell for
+notifications. tmux passes bells on, so this works inside tmux too. Claude Code can also send OSC 9 from a
+[hook](https://docs.claude.com/en/docs/claude-code/hooks) when it stops or needs input. tmux doesn't pass that
 sequence on, so the hook must write it to the terminal of the SSH session itself, not to the one tmux gives Claude Code.
 
 If that computer is Windows with WSL in "mirrored" network mode, its firewall

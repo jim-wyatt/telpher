@@ -28,6 +28,11 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 - Scrolling inside full-screen programs that read the mouse: there touch and Sym + Aa + up/down turn the
   mouse wheel, so tmux with `set -g mouse on` scrolls back through Claude Code's output, pane by pane.
 
+### Changed
+
+- The terminal bell sets the "needs you" mark too, when nobody has typed for two seconds. tmux passes
+  bells on, so Claude Code in tmux can call with its terminal-bell notifications.
+
 ### Fixed
 
 - Locking no longer counts as a key press: when the Tab5 locked itself, `auto` stopped
