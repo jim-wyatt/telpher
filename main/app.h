@@ -172,7 +172,8 @@ typedef enum {
     SSH_OTHERS_IN_SLOT, // another server's is in its place and stays; ssh.c said whose
     SSH_REMOVE_FAILED,  // the settings could not be written
 } ssh_removal_t;
-ssh_removal_t ssh_forget_host(const char *host, int port); // the next connection asks about its key again
+// The next connection asks about its key again
+ssh_removal_t ssh_forget_host(const char *host, int port);
 bool ssh_pin_host(const char *host, int port, const char *type, const char *key); // only this key from now on
 ssh_removal_t ssh_unpin_host(const char *host, int port);
 bool ssh_pinned(const char *host, int port); // true: a key is pinned, only that one is taken
