@@ -44,7 +44,7 @@ elif [[ "${1:-}" == cast ]]; then
 else
     "$b/host_test" unit
     gcc -funsigned-char -O1 -g -Wall -Wno-unused-parameter -fsanitize=address,undefined -fno-sanitize-recover=all -I"$here/stubs" -I"$l/main" \
-        "$here/shell_test.c" "$here/stubs/stubs.c" "$l"/main/{shell,clock_rule}.c -o "$b/shell_test"
+        "$here/shell_test.c" "$here/stubs/stubs.c" "$l"/main/{shell,clock_rule}.c -lm -o "$b/shell_test"
     "$b/shell_test"
     gcc -funsigned-char -O1 -g -Wall -Wno-unused-parameter -fsanitize=address,undefined -fno-sanitize-recover=all -I"$here/stubs" -I"$l/main" \
         "$here/net_unit.c" "$here/stubs/stubs.c" "$l"/main/{net,clock_rule}.c -o "$b/net_unit"
@@ -56,8 +56,10 @@ else
     "$b/touch_unit"
     "${unit[@]}" "$here/ping_unit.c" "$here/stubs/stubs.c" "$l/main/ping.c" -o "$b/ping_unit"
     "$b/ping_unit"
+    "${unit[@]}" "$here/battery_unit.c" "$l/main/battery_rule.c" -lm -o "$b/battery_unit"
+    "$b/battery_unit"
     "${unit[@]}" -I"$l/components/ina226/include" -I"$l/components/rx8130/include" "$here/board_unit.c" "$here/stubs/stubs.c" \
-        "$l/main/board.c" -lm -o "$b/board_unit"
+        "$l"/main/{board,battery_rule}.c -lm -o "$b/board_unit"
     "$b/board_unit"
     # FONT_DIR: the test builds the fonts in as the firmware does. --wrap=time: the status
     # bar's clock is the test's.

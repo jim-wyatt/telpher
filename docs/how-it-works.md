@@ -27,6 +27,7 @@ Wi-Fi link to the ESP32-C6.
 | `main/update.c`, `main/manifest.c`, `main/trial_rule.h` | updates: download and trial (a new version is kept only once it has worked); signature check; which failures count against a new version (all tested on the PC; `update.c` with stand-ins for ESP-IDF and a fake flash) |
 | `main/net.c`, `main/ssid.h`, `main/wifi_ui.c` | Wi-Fi and network time; which network names are fit to show (fuzzed against Unicode's table); the Wi-Fi settings screen (all tested on the PC) |
 | `main/clock_rule.c` | which network time the clock may take |
+| `main/battery_rule.c` | the battery percent and the `+` from the INA226's volts and amps (tested on the PC): the volts are corrected for the current, then read against the resting voltage of two Li-ion cells; on a charger a tapered current near the top means 100% |
 | `main/board.c` | battery, clock, settings in flash (NVS: ESP-IDF's key-value store in its own flash area); tested on the PC, with a fake NVS that can fail in each of the ways the real one can |
 | `main/fonts/` | character bitmaps from DejaVu Sans Mono (`tools/make_term_font.py`) |
 | `components/libvterm/` | the terminal emulator core from Neovim, with some memory bugs fixed |

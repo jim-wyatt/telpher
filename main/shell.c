@@ -17,6 +17,7 @@
  * Each command is a cmd_... function, listed in COMMANDS near the end.
  * In docs/how-it-works.md this is "line editor, history, commands".
  */
+#include <math.h>
 #include <ctype.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -1014,7 +1015,16 @@ static void cmd_info(int argc, char **argv)
     ROW(3, "screen", "%d x %d characters (%s font)", cols, rows, screen_font_name());
     if (n.state == NET_UP) ROW(4, "wi-fi", "%s, %s, %d dBm", n.ssid, n.ip, n.rssi);
     else ROW(4, "wi-fi", n.state == NET_STARTING || n.state == NET_JOINING ? "connecting..." : "not connected");
-    if (b.valid) ROW(5, "power", "%.2f V, %d %%%s", b.volts, b.percent, b.charging ? ", charging" : b.usb ? ", on USB" : "");
+    // Volts, amps and watts as a USB power meter shows them; the direction is
+    // the battery's: "in" while it charges, "out" while it gives.
+    const char *way = fabsf(b.amps) < 0.005f ? "" : b.amps < 0 ? " in" : " out";
+    const char *state = b.charging                  ? ", charging"
+                        : b.usb && b.percent == 100 ? ", full, on USB"
+                        : b.usb                     ? ", on USB"
+                                                    : "";
+    if (b.valid)
+        ROW(5, "power", "%.2f V, %.2f A%s, %.1f W, %d %%%s", b.volts, fabsf(b.amps), way,
+            fabsf(b.volts * b.amps), b.percent, state);
     else ROW(5, "power", "no battery reading");
     ROW(6, "uptime", "%lu h %lu min, ESP-IDF %s", (unsigned long)up / 3600, (unsigned long)up / 60 % 60, esp_get_idf_version());
     ROW(7, "version", "%s%s", update_version(), update_on_trial() ? ", on trial (see: update)" : "");

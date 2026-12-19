@@ -759,11 +759,12 @@ static void test_start(void)
 {
     reset();
     s_settings_lost = true;
-    s_battery = (battery_t){.valid = true, .volts = 7.6f, .percent = 80, .charging = true};
+    s_battery =
+        (battery_t){.valid = true, .volts = 7.6f, .amps = -0.52f, .percent = 80, .charging = true};
     shell("");
     CHECK("start: greets with the board's details",
           saw("M5Stack Tab5, keyboard attached") && saw("ESP32-P4 rev 1.0, 2 cores, 360 MHz") &&
-              saw("7.60 V, 80 %, charging") && saw("20261219.120000"));
+              saw("7.60 V, 0.52 A in, 4.0 W, 80 %, charging") && saw("20261219.120000"));
     CHECK("start: says when all settings were lost", saw("All settings were lost"));
     CHECK("start: the lock task gets 16 KB",
           stub_task_fn && !strcmp(stub_task_name, "lock") && stub_task_stack == 16384);
@@ -822,14 +823,23 @@ static void test_start(void)
           saw("is damaged") && !saw("Passphrase:"));
 
     reset();
-    s_battery = (battery_t){.valid = true, .volts = 7.0f, .percent = 20, .usb = true};
+    s_battery = (battery_t){.valid = true, .volts = 7.0f, .amps = 0.3f, .percent = 20, .usb = true};
     s_net.state = NET_JOINING;
     s_keyboard = false;
     s_trial = true;
     shell("info" ENTER);
-    CHECK("info: on USB, joining, on trial, no keyboard", saw(", on USB") && saw("connecting...") &&
-                                                              saw("on trial") &&
-                                                              saw("keyboard not attached"));
+    CHECK("info: on USB, joining, on trial, no keyboard",
+          saw("7.00 V, 0.30 A out, 2.1 W, 20 %, on USB") && saw("connecting...") &&
+              saw("on trial") && saw("keyboard not attached"));
+    reset();
+    s_battery =
+        (battery_t){.valid = true, .volts = 8.4f, .amps = -0.01f, .percent = 100, .usb = true};
+    shell("info" ENTER);
+    CHECK("info: full on USB", saw("8.40 V, 0.01 A in, 0.1 W, 100 %, full, on USB"));
+    reset();
+    s_battery = (battery_t){.valid = true, .volts = 8.4f, .percent = 100, .usb = true};
+    shell("info" ENTER);
+    CHECK("info: no current, no direction", saw("8.40 V, 0.00 A, 0.0 W, 100 %, full, on USB"));
     reset();
     s_net.state = NET_IDLE;
     shell("info" ENTER);
