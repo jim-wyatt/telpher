@@ -32,10 +32,11 @@ bool rx8130_decode_time(const uint8_t r[7], struct tm *utc)
     utc->tm_wday = (r[3] & 0x7F) ? __builtin_ctz(r[3] & 0x7F) : 0;
 
     // A digit above 9 can still give a field in range (0x1A minutes is "20"),
-    // so every digit is checked, not only the fields.
+    // so every digit is checked, not only the fields. The year's tens too: no
+    // range check catches 0xA0 to 0xF9, which would be the years 2100 to 2159.
     int year = utc->tm_year + 1900, month = utc->tm_mon + 1;
     return utc->tm_sec < 60 && utc->tm_min < 60 && utc->tm_hour < 24 && month >= 1 && month <= 12 &&
            utc->tm_mday >= 1 && utc->tm_mday <= days_in_month(year, month) && (r[0] & 0x0F) <= 9 &&
            (r[1] & 0x0F) <= 9 && (r[2] & 0x0F) <= 9 && (r[4] & 0x0F) <= 9 && (r[5] & 0x0F) <= 9 &&
-           (r[6] & 0x0F) <= 9;
+           (r[6] & 0x0F) <= 9 && r[6] >> 4 <= 9;
 }
