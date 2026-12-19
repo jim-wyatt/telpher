@@ -72,6 +72,14 @@ static void draw(const char *message)
     con_printf("\x1b[%d;1H  %s\n" C_DIM "  Up/Down choose   Enter connect   F forget   H hidden network   R scan again   Esc done" C_0, rows - 1, message);
 }
 
+// A plain memset() of a buffer that is not used afterwards may be left out by
+// the compiler; through a volatile pointer it can't be.
+static void wipe(char *p, size_t n)
+{
+    for (volatile char *v = p; n-- > 0;)
+        *v++ = 0;
+}
+
 // Join a network: with the remembered password first, then by asking for one
 // (unless the network is open). The password is wiped from the stack at the end.
 static void connect_to(const char *ssid, bool open, bool saved, bool hidden)
@@ -88,14 +96,18 @@ static void connect_to(const char *ssid, bool open, bool saved, bool hidden)
     if (!ok && !open) {
         con_printf("\x1b[%d;1H\x1b[J", rows - 1);
         snprintf(prompt, sizeof(prompt), "  %sPassword for %s%s: ", saved ? "That didn't work. " : "", ssid, hidden ? " (empty: none)" : "");
-        if (!con_ask(prompt, pass, sizeof(pass), true) || (!pass[0] && !hidden)) { draw("Cancelled."); return; }
+        if (!con_ask(prompt, pass, sizeof(pass), true) || (!pass[0] && !hidden)) {
+            wipe(pass, sizeof(pass)); // Ctrl+C leaves what was typed so far in it
+            draw("Cancelled.");
+            return;
+        }
     }
     if (!ok) {
         snprintf(msg, sizeof(msg), "Connecting to %s...", ssid);
         draw(msg);
         ok = net_join(ssid, pass);
     }
-    memset(pass, 0, sizeof(pass));
+    wipe(pass, sizeof(pass));
     if (ok) snprintf(msg, sizeof(msg), C_OK "Connected to %s." C_0 " It will be used again whenever it is in range.", ssid);
     else snprintf(msg, sizeof(msg), C_ERR "Could not connect to %s:" C_0 " %s", ssid, net_problem());
     if (ok) collect();

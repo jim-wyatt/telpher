@@ -33,6 +33,18 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 - A key that is in flash but can't be read (flash trouble) counted as missing, so a new SSH or
   WireGuard key could be made in its place, which the servers and the hub don't know. Now it counts
   as damaged, and nothing is replaced.
+- `ping`: when esp_ping fell silent for ten seconds in the middle, `ping` freed the queue its task
+  still used for the answers that came later. It now leaves that queue.
+- `usb keys off`: an Esc typed over USB just before typing over USB was switched off could still
+  reach the console afterwards.
+- The Wi-Fi screen wiped a password from memory once it was used, but not one cancelled with Ctrl+C
+  halfway through typing it.
+- `vpn set` with an address, `host:port` or network longer than the tunnel reads back (leading zeros, a
+  port with many digits) said yes and saved it, but the tunnel then never started, as if nothing was set.
+  These are now refused.
+- A new version on trial whose check of the update path hung for three minutes, and which then could
+  not restart into the version before, was kept after all if the check came back with the manifest
+  later. Now it stays given up, and the next restart goes back, as the trial intends.
 - `host pin`, `host unpin` and `forget-host` with the longest `user@host:port` cut off the end of the port
   (`:2222` became port 2) and acted on the wrong port.
 - `claude user@host FOLDER` with a folder of 100 characters or more saved it, but then started in `~`

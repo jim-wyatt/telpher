@@ -15,14 +15,14 @@ Wi-Fi link to the ESP32-C6.
 | `main/keymap.c` | key positions → characters and special keys |
 | `main/screen.c` | panel, 60 Hz drawing task, status bar |
 | `main/statusbar.c` | what goes where in the bottom row, and what is dropped or shortened when it is full (tested on the PC) |
-| `main/keyboard.c`, `main/usbkeys.c` | the I2C keyboard (can be plugged in at any time) and typing over USB; what the bytes typed over USB mean (tested on the PC) |
-| `main/touch.c`, `main/gesture.c` | the touch panel: drag to scroll the history, tap to go back; what a touch means (tested on the PC) |
-| `main/shell.c`, `main/ping.c` | line editor, history, commands (`shell.c` is tested on the PC, with stand-ins for ESP-IDF from `test/stubs`) |
+| `main/keyboard.c`, `main/usbkeys.c` | the I2C keyboard (can be plugged in at any time) and typing over USB; what the bytes typed over USB mean (both tested on the PC; `keyboard.c` with stand-ins for ESP-IDF, a fake keyboard and a fake USB cable) |
+| `main/touch.c`, `main/gesture.c` | the touch panel: drag to scroll the history, tap to go back; what a touch means (both tested on the PC) |
+| `main/shell.c`, `main/ping.c` | line editor, history, commands (both tested on the PC, with stand-ins for ESP-IDF from `test/stubs`) |
 | `main/ssh.c` | the SSH client |
 | `main/vpn.c` | the WireGuard tunnel |
 | `main/vault.c` | the SSH and WireGuard private keys, behind a passphrase if there is one |
-| `main/update.c`, `main/manifest.c`, `main/trial_rule.h` | updates: download and trial (a new version is kept only once it has worked); signature check; which failures count against a new version (tested on the PC) |
-| `main/net.c`, `main/wifi_ui.c` | Wi-Fi and network time; the Wi-Fi settings screen |
+| `main/update.c`, `main/manifest.c`, `main/trial_rule.h` | updates: download and trial (a new version is kept only once it has worked); signature check; which failures count against a new version (all tested on the PC; `update.c` with stand-ins for ESP-IDF and a fake flash) |
+| `main/net.c`, `main/wifi_ui.c` | Wi-Fi and network time; the Wi-Fi settings screen (both tested on the PC) |
 | `main/clock_rule.c` | which network time the clock may take |
 | `main/board.c` | battery, clock, settings in flash (NVS: ESP-IDF's key-value store in its own flash area) |
 | `main/fonts/` | character bitmaps from DejaVu Sans Mono (`tools/make_term_font.py`) |

@@ -6,10 +6,6 @@ and plans change. Changes go into [CHANGELOG.md](../CHANGELOG.md) when they ship
 
 ## Planned
 
-- **Tests for the rest of the firmware.** The PC tests cover nearly all of the
-  files they build, but those are about 40% of the firmware's code. Next: the
-  console's commands (`shell.c`), updates and the network code, on the PC with
-  small stand-ins for ESP-IDF, until 80% of the code is tested. In progress.
 - **OpenSSF Best Practices silver**, then gold where one maintainer can meet it.
   In progress.
 - **A camera feature.** Take a photo and send it to a Claude session, only when you
@@ -25,6 +21,9 @@ Shipped on the main branch; the next release carries them.
 - **Scrolling the terminal history by touch**, besides Sym + Aa + up/down.
 - **Reproducible builds.** Building the same source twice gives the same image, so
   that anybody can check a release against its source.
+- **Tests for the rest of the firmware.** The PC tests now build every file of
+  `main/` but the screen driver, the board setup and `main.c`, with small stand-ins
+  for ESP-IDF, and run 87% of all of `main/`'s statements (`tools/coverage.sh`).
 - **A threat model** ([threat-model.md](threat-model.md)): who could attack the Tab5,
   from where, what stops them, what remains, and the known gaps.
 

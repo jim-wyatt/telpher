@@ -90,7 +90,7 @@ repos:
         name: unit tests (test/run.sh)
         entry: test/run.sh
         language: system
-        files: ^(main/(term|render|keymap|clock_rule|statusbar|gesture|usbkeys|shell|app|target|vault|vpn|update|ping)\.[ch]|components/rx8130/rx8130_decode\.[ch]|components/libvterm/|test/(host_test\.c|shell_test\.c|run\.sh|stubs/))
+        files: ^(main/(term|render|keymap|clock_rule|statusbar|gesture|usbkeys|shell|net|app|target|vault|vpn|update|ping|keyboard|touch|wifi_ui)\.[ch]|components/rx8130/rx8130_decode\.[ch]|components/libvterm/|test/(host_test\.c|shell_test\.c|(net|keyboard|touch|ping|wifi)_unit\.c|run\.sh|stubs/))
         pass_filenames: false
       - id: site-check
         name: site build and check
@@ -119,7 +119,7 @@ repos:
         entry: test/update.sh
         language: system
         stages: [pre-push]
-        files: ^(main/(manifest|update).*\.[ch]|tools/publish\.py|test/update)
+        files: ^(main/(manifest|update|trial_rule|app|vault|vpn)\.[ch]|tools/publish\.py|test/(update|vpn_unit\.c|stubs/))
         pass_filenames: false
       - id: vault-test
         name: vault passphrase (test/vault.sh)

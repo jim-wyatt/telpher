@@ -11,9 +11,12 @@
  */
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 
 extern int64_t stub_now_us; // what esp_timer_get_time() returns
@@ -25,8 +28,41 @@ extern void (*stub_on_delay)(TickType_t ticks);
 // esp_restart() calls this, which must not return (longjmp). Without one it aborts.
 extern void (*stub_on_restart)(void);
 
+// vTaskDelete(NULL) calls this: a task that ends itself never returns from it,
+// so this must not either (longjmp). Without one it aborts.
+extern void (*stub_on_task_end)(void);
+
 // The last task that xTaskCreate() was asked for. It is not started: the test
 // runs it itself, if it wants to.
+// true: the next xTaskCreate() fails (no memory for the task), and remembers nothing.
+extern bool stub_task_create_fails;
 extern TaskFunction_t stub_task_fn;
 extern const char *stub_task_name;
 extern uint32_t stub_task_stack;
+// Every task asked for so far, in order (keyboard.c starts two at once).
+#define STUB_TASKS 8
+extern struct stub_task {
+    TaskFunction_t fn;
+    const char *name;
+    uint32_t stack;
+    UBaseType_t priority;
+} stub_tasks[STUB_TASKS];
+extern int stub_ntasks;
+
+// Called when xEventGroupWaitBits() or xQueueReceive() would block: return
+// true if something happened meanwhile (the test delivered an event, or put an
+// item into the queue), and the wait looks again. false: nothing will come, the
+// wait times out (its ticks pass).
+extern bool (*stub_on_wait)(void);
+
+// Every queue made so far, in order; one that vQueueDelete() freed is NULL here. true: the next xQueueCreate() fails (no memory).
+#define STUB_QUEUES 8
+extern QueueHandle_t stub_queues[STUB_QUEUES];
+extern int stub_nqueues;
+extern bool stub_queue_create_fails;
+
+// Every mutex made so far, in order: a test can hold one as another task would
+// (held = 1), or check that each was given back.
+#define STUB_MUTEXES 8
+extern SemaphoreHandle_t stub_mutexes[STUB_MUTEXES];
+extern int stub_nmutexes;
