@@ -11,9 +11,11 @@
  */
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 
 extern int64_t stub_now_us; // what esp_timer_get_time() returns
@@ -31,6 +33,19 @@ extern void (*stub_on_task_end)(void);
 
 // The last task that xTaskCreate() was asked for. It is not started: the test
 // runs it itself, if it wants to.
+// true: the next xTaskCreate() fails (no memory for the task), and remembers nothing.
+extern bool stub_task_create_fails;
 extern TaskFunction_t stub_task_fn;
 extern const char *stub_task_name;
 extern uint32_t stub_task_stack;
+
+// Called when xEventGroupWaitBits() would block: return true if something
+// happened meanwhile (the test delivered an event), and the wait looks again.
+// false: nothing will come, the wait times out (its ticks pass).
+extern bool (*stub_on_wait)(void);
+
+// Every mutex made so far, in order: a test can hold one as another task would
+// (held = 1), or check that each was given back.
+#define STUB_MUTEXES 8
+extern SemaphoreHandle_t stub_mutexes[STUB_MUTEXES];
+extern int stub_nmutexes;

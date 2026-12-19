@@ -2,6 +2,7 @@
 # Test main/manifest.c on the PC: a genuine update is accepted, and nothing else. Also
 # main/trial_rule.h: which failures send a new version back. And main/update.c,
 # which fetches, checks and installs updates and runs the trial (test/update_unit.c).
+# And main/vpn.c, the WireGuard tunnel (test/vpn_unit.c), which needs libsodium too.
 # Uses a throw-away key and tools/publish.py's own signing code.
 # So the same manifest text that publishing makes is what the test checks: the
 # PC signs as publish.py would, and test/update_test.c reads it with main/manifest.c.
@@ -46,3 +47,6 @@ for v in key nokey; do
 done
 "$b/u-key" "$b"
 "$b/u-nokey" "$b" nokey
+"${cc[@]}" -fno-sanitize-recover=all -Wno-unused-parameter -I"$here/stubs" -I"$l/main" "${sodium[@]}" "$here/vpn_unit.c" "$here/stubs/stubs.c" \
+    "$l/main/vpn.c" -l:libsodium.so.23 -o "$b/vpn"
+"$b/vpn"

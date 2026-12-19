@@ -15,3 +15,12 @@ typedef int esp_err_t;
 #define ESP_ERR_OTA_VALIDATE_FAILED 0x1503
 
 const char *esp_err_to_name(esp_err_t code); // "ESP_ERR_NO_MEM" ...
+
+// As in ESP-IDF: a call that fails stops the app (there, with a message and a
+// restart; here, abort()).
+void stub_error_check_failed(esp_err_t code, const char *what);
+#define ESP_ERROR_CHECK(x)                                     \
+    do {                                                       \
+        const esp_err_t err_ = (x);                            \
+        if (err_ != ESP_OK) stub_error_check_failed(err_, #x); \
+    } while (0)

@@ -183,10 +183,10 @@ first, which downloads them. `test/ssh.sh` also needs an SSH server and libssh's
 on Debian or Ubuntu, `sudo apt install openssh-server libssh-dev libsodium-dev`.
 
 ```bash
-test/run.sh                                  # keymap, key encoding, terminal
+test/run.sh                                  # keymap, key encoding, terminal, console, Wi-Fi, clock
 test/run.sh fuzz                             # hostile terminal output, with memory checks
 test/fuzz.sh                                 # libFuzzer: terminal, manifest, clock, ... (needs clang)
-test/update.sh                               # which updates are accepted and installed (after a build)
+test/update.sh                               # which updates are accepted and installed; the tunnel (after a build)
 test/vault.sh                                # the passphrase (after a build)
 test/ssh.sh                                  # the SSH client against a real sshd
 SECS=3 test/run.sh shot vim.png vim README.md   # any program, as the Tab5 would show it

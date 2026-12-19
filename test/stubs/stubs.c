@@ -5,22 +5,48 @@
  */
 #include "stubs.h"
 
+#include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 
 #include "esp_chip_info.h"
 #include "esp_err.h"
 #include "esp_heap_caps.h"
+#include "esp_log.h"
 #include "esp_private/esp_clk.h"
 #include "esp_system.h"
 #include "esp_timer.h"
+#include "freertos/event_groups.h"
 
 int64_t stub_now_us;
 void (*stub_on_delay)(TickType_t ticks);
 void (*stub_on_restart)(void);
 void (*stub_on_task_end)(void);
+bool stub_task_create_fails;
 TaskFunction_t stub_task_fn;
 const char *stub_task_name;
 uint32_t stub_task_stack;
+bool (*stub_on_wait)(void);
+SemaphoreHandle_t stub_mutexes[STUB_MUTEXES];
+int stub_nmutexes;
+void (*stub_on_log)(const char *tag, const char *line);
+
+void esp_log_stub(const char *tag, const char *fmt, ...)
+{
+    if (!stub_on_log) return;
+    char line[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+    stub_on_log(tag, line);
+}
+
+void stub_error_check_failed(esp_err_t code, const char *what)
+{
+    fprintf(stderr, "ESP_ERROR_CHECK failed: %s is %s\n", what, esp_err_to_name(code));
+    abort();
+}
 
 int64_t esp_timer_get_time(void)
 {
@@ -38,11 +64,20 @@ BaseType_t xTaskCreate(TaskFunction_t fn, const char *name, uint32_t stack, void
 {
     (void)arg;
     (void)priority;
+    if (stub_task_create_fails) {
+        stub_task_create_fails = false;
+        return pdFALSE;
+    }
     stub_task_fn = fn;
     stub_task_name = name;
     stub_task_stack = stack;
     if (handle) *handle = NULL;
     return pdPASS;
+}
+
+TickType_t xTaskGetTickCount(void)
+{
+    return (TickType_t)(stub_now_us / 1000);
 }
 
 void vTaskDelete(TaskHandle_t task)
@@ -91,4 +126,77 @@ const char *esp_err_to_name(esp_err_t code)
     case ESP_ERR_OTA_VALIDATE_FAILED: return "ESP_ERR_OTA_VALIDATE_FAILED";
     default:                          return "UNKNOWN ERROR";
     }
+}
+
+/* ---- Event groups and mutexes ------------------------------------------------ */
+struct stub_event_group {
+    EventBits_t bits;
+};
+
+EventGroupHandle_t xEventGroupCreate(void)
+{
+    return calloc(1, sizeof(struct stub_event_group));
+}
+EventBits_t xEventGroupSetBits(EventGroupHandle_t g, EventBits_t bits)
+{
+    return g->bits |= bits;
+}
+EventBits_t xEventGroupClearBits(EventGroupHandle_t g, EventBits_t bits)
+{
+    const EventBits_t before = g->bits;
+    g->bits &= ~bits;
+    return before;
+}
+EventBits_t xEventGroupGetBits(EventGroupHandle_t g)
+{
+    return g->bits;
+}
+
+// As FreeRTOS: the bits as they were when the wait ended (before clearing).
+EventBits_t xEventGroupWaitBits(EventGroupHandle_t g, EventBits_t bits, BaseType_t clear,
+                                BaseType_t all, TickType_t ticks)
+{
+    for (;;) {
+        const EventBits_t now = g->bits, have = now & bits;
+        if (all ? have == bits : have != 0) {
+            if (clear) g->bits &= ~bits;
+            return now;
+        }
+        if (stub_on_wait && stub_on_wait()) continue;
+        if (ticks == portMAX_DELAY) {
+            fprintf(stderr, "xEventGroupWaitBits: waits for ever for bits nothing sets\n");
+            abort();
+        }
+        stub_now_us += (int64_t)ticks * 1000;
+        return g->bits;
+    }
+}
+
+SemaphoreHandle_t xSemaphoreCreateMutex(void)
+{
+    SemaphoreHandle_t m = calloc(1, sizeof(*m));
+    if (stub_nmutexes < STUB_MUTEXES) stub_mutexes[stub_nmutexes++] = m;
+    return m;
+}
+BaseType_t xSemaphoreTake(SemaphoreHandle_t m, TickType_t ticks)
+{
+    if (!m->held) {
+        m->held = 1;
+        m->takes++;
+        return pdTRUE;
+    }
+    if (ticks == 0) return pdFALSE;
+    // Only another task could give it back, and there is none: on the Tab5
+    // this would hang (or, if this task holds it already, hang for ever).
+    fprintf(stderr, "xSemaphoreTake: waits for a mutex that is held\n");
+    abort();
+}
+BaseType_t xSemaphoreGive(SemaphoreHandle_t m)
+{
+    if (!m->held) {
+        fprintf(stderr, "xSemaphoreGive: the mutex was not taken\n");
+        abort();
+    }
+    m->held = 0;
+    return pdTRUE;
 }

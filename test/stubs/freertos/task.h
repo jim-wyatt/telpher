@@ -13,3 +13,4 @@ BaseType_t xTaskCreate(TaskFunction_t fn, const char *name, uint32_t stack, void
                        UBaseType_t priority,
                        TaskHandle_t *handle); // remembers the task, doesn't run it
 void vTaskDelete(TaskHandle_t task);          // NULL: the calling task. Calls stub_on_task_end
+TickType_t xTaskGetTickCount(void);           // stub_now_us in ticks

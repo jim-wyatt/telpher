@@ -169,7 +169,7 @@ jobs:
           tools/coverage.sh "$RUNNER_TEMP/coverage" | tee "$RUNNER_TEMP/coverage.txt"
           {
             echo "### Coverage of main/ by the PC tests"
-            echo "Files that only build for the board (Wi-Fi, screen, shell, ...) are not counted."
+            echo "Files that only build for the board (screen, touch, board, ...) are not counted."
             echo '```'
             sed -n '/GCC Code Coverage Report/,$p' "$RUNNER_TEMP/coverage.txt"
             echo '```'
