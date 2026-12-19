@@ -6,7 +6,7 @@
 #   test/fuzz.sh [SECONDS]                 every target, at the same time, SECONDS each (60)
 #   test/fuzz.sh TARGET [SECONDS]          one target
 #   test/fuzz.sh TARGET FILE...            these inputs once each: to repeat a crash
-# Targets: term manifest clock statusbar target
+# Targets: term manifest clock statusbar target ssid usbkeys
 # Settings, all optional:
 #   FUZZ_OUT=DIR     where a crashing input is saved (crash-*, leak-*, timeout-*); default: here
 #   FUZZ_CORPUS=DIR  keep the inputs found in DIR/TARGET, to start from them next time
@@ -14,7 +14,7 @@
 #   CC=clang-18      another clang
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; l="$here/.."; jobs=()
-all=(term manifest clock statusbar target)
+all=(term manifest clock statusbar target ssid usbkeys)
 cc="${CC:-clang}"
 out="$(mkdir -p "${FUZZ_OUT:-.}" && cd "${FUZZ_OUT:-.}" && pwd)" keep=""
 [[ -n "${FUZZ_CORPUS:-}" ]] && keep="$(mkdir -p "$FUZZ_CORPUS" && cd "$FUZZ_CORPUS" && pwd)"
@@ -46,6 +46,8 @@ build() {
     clock) "$cc" "${flags[@]}" "$here/libfuzzer/clock.c" "$l/main/clock_rule.c" -o "$b/clock" ;;
     statusbar) "$cc" "${flags[@]}" "$here/libfuzzer/statusbar.c" "$l/main/statusbar.c" "$l/main/render.c" -o "$b/statusbar" ;;
     target) "$cc" "${flags[@]}" "$here/libfuzzer/target.c" -o "$b/target" ;;
+    ssid) "$cc" "${flags[@]}" "$here/libfuzzer/ssid.c" -o "$b/ssid" ;;
+    usbkeys) "$cc" "${flags[@]}" "$here/libfuzzer/usbkeys.c" "$l/main/usbkeys.c" -o "$b/usbkeys" ;;
     *) echo "no such target: $t (there are: ${all[*]})" >&2; exit 2 ;;
     esac
 }
