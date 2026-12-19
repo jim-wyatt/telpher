@@ -1444,6 +1444,16 @@ static void test_host(void)
           saw("pc") && saw("u@pc.local") && saw("pc.local:22  ssh-ed25519 SHA256:abc") &&
               !saw("broken") && !saw(rep('x', 160)) && saw("host add NAME") && saw("host known") &&
               s_known_lists == 0);
+    // Whoever had the Tab5 could have put escape codes into the flash: shown, not done
+    setting_set("hosts", "evil\x1b[2J", "u@\x1b]0;owned\x07pc.local");
+    setting_set("sshpins", "p3", "ssh-ed25519\x1b[31m SHA256:\x1b[2Jx \x1b[1mpc.local:22");
+    shell("host" ENTER);
+    CHECK("host: escape codes in saved values are shown harmlessly",
+          saw("evil?[2J") && saw("u@?]0;owned?pc.local") &&
+              saw("?[1mpc.local:22  ssh-ed25519?[31m SHA256:?[2Jx") && !saw("\x1b[2J") &&
+              !saw("\x1b]0;") && !saw("\x07") && !saw("\x1b[31m") && !saw("\x1b[1m"));
+    setting_set("hosts", "evil\x1b[2J", NULL);
+    setting_set("sshpins", "p3", NULL);
     shell("host add" ENTER "host add pc" ENTER "host pin pc t" ENTER "host unpin" ENTER
           "host frob a b" ENTER "host known x" ENTER);
     CHECK("host: wrong arguments show the list",

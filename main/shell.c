@@ -742,12 +742,26 @@ static void cmd_auto(int argc, char **argv)
 }
 
 // setting_each() callbacks for `host`. A pin is stored as "type fingerprint
-// host:port" (see ssh.c).
-static void print_host(const char *name, const char *value) { con_printf("  " C_HI "%-16s" C_0 "%s\n", name, value); }
+// host:port" (see ssh.c). Whoever had the Tab5 could have changed the flash:
+// control characters in what is read back become '?', as in ssh.c's harmless().
+static char *harmless(char *s)
+{
+    for (char *c = s; *c; c++)
+        if ((unsigned char)*c < 0x20 || *c == 0x7f) *c = '?';
+    return s;
+}
+static void print_host(const char *name, const char *value)
+{
+    char n[16], v[160];
+    snprintf(n, sizeof(n), "%s", name);
+    snprintf(v, sizeof(v), "%s", value);
+    con_printf("  " C_HI "%-16s" C_0 "%s\n", harmless(n), harmless(v));
+}
 static void print_pin(const char *slot, const char *value)
 {
     char type[32], fp[64], where[100];
-    if (sscanf(value, "%31s %63s %99s", type, fp, where) == 3) con_printf("  %s  %s %s\n", where, type, fp);
+    if (sscanf(value, "%31s %63s %99s", type, fp, where) == 3)
+        con_printf("  %s  %s %s\n", harmless(where), harmless(type), harmless(fp));
 }
 
 // A saved name or host[:port], without asking for a user name: for what concerns the server only

@@ -98,12 +98,11 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   question in the text, just as a long output ends: the rest of the output is shown and the session ends normally.
 - An SSH session shows the server's error output (stderr) when the server sends it apart from the rest. Unread,
   it kept the session open after the server had ended it.
-
-### Security
-
 - The SSH client offers a fixed list of ciphers (ChaCha20-Poly1305, AES-GCM, AES-CTR) and MACs (HMAC with
   SHA-2) instead of libssh's defaults, so a newer libssh can't widen it; aes192-ctr is no longer offered.
   If libssh refuses one of the lists, the login stops instead of going on with its defaults.
+- `host` shows saved hosts and pins without their control characters: escape codes put into the
+  flash no longer reach the screen.
 
 ## [0.2.0] - 2026-12-19
 
