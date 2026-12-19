@@ -33,6 +33,9 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 - A key that is in flash but can't be read (flash trouble) counted as missing, so a new SSH or
   WireGuard key could be made in its place, which the servers and the hub don't know. Now it counts
   as damaged, and nothing is replaced.
+- A new version on trial whose check of the update path hung for three minutes, and which then could
+  not restart into the version before, was kept after all if the check came back with the manifest
+  later. Now it stays given up, and the next restart goes back, as the trial intends.
 - `host pin`, `host unpin` and `forget-host` with the longest `user@host:port` cut off the end of the port
   (`:2222` became port 2) and acted on the wrong port.
 - `claude user@host FOLDER` with a folder of 100 characters or more saved it, but then started in `~`

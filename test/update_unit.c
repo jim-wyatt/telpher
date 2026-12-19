@@ -1499,6 +1499,21 @@ static void t_going_back_fails(void)
     CHECK(update_on_trial());
 }
 
+// The trial's task found the check hanging and could not go back. When the
+// check then comes back after all, it must not keep the version.
+static void t_hang_then_cant_go_back(void)
+{
+    start_trial();
+    s_back_err = ESP_FAIL;
+    s_hang_s = 200;
+    reply(SSH_ENDED, s_publish_manifest, s_publish_len, hang);
+    CHECK(!trial_check());
+    CHECK(s_backs == 1 && !shown("It can."));
+    CHECK(shown(C_ERR "The check hung." C_0 " The next restart goes back.\n"));
+    CHECK(run_task(120) == TASK_RUNS && s_valid_calls == 0);
+    CHECK(!trial_check() && s_fetches == 1 && update_on_trial());
+}
+
 /* ---- The tests: built without a key ---------------------------------------------- */
 static void t_nokey_update(void)
 {
@@ -1625,6 +1640,7 @@ int main(int argc, char **argv)
     RUN(t_good_seconds);
     RUN(t_keep_by_hand);
     RUN(t_going_back_fails);
+    RUN(t_hang_then_cant_go_back);
     printf(failed ? "%d test(s) of update.c failed\n" : "update.c: all tests passed\n", failed);
     return failed != 0;
 }
