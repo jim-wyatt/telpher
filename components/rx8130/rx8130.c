@@ -6,6 +6,7 @@
  * step fails, so each function stops at the first problem.
  */
 #include "rx8130.h"
+#include "rx8130_decode.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -27,10 +28,9 @@ struct rx8130_dev_t {
 };
 
 /* ---------------------------------------------------------------------------
- * BCD helpers: the chip stores each decimal digit in its own nibble,
- * so 45 seconds is stored as 0x45 (not 0x2D).
+ * BCD: the chip stores each decimal digit in its own nibble, so 45 seconds
+ * is stored as 0x45 (not 0x2D). Reading it back is in rx8130_decode.c.
  * ------------------------------------------------------------------------- */
-static uint8_t bcd_to_bin(uint8_t v) { return (uint8_t)((v >> 4) * 10 + (v & 0x0F)); }
 static uint8_t bin_to_bcd(uint8_t v) { return (uint8_t)(((v / 10) << 4) | (v % 10)); }
 
 /* ---------------------------------------------------------------------------
@@ -156,13 +156,6 @@ time_t rx8130_tm_to_epoch_utc(const struct tm *t)
     return (time_t)(days * 86400 + t->tm_hour * 3600 + t->tm_min * 60 + t->tm_sec);
 }
 
-static int days_in_month(int year, int month /* 1..12 */)
-{
-    static const uint8_t dim[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-    bool leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
-    return (month == 2 && leap) ? 29 : dim[month - 1];
-}
-
 esp_err_t rx8130_get_time(rx8130_handle_t rtc, struct tm *utc)
 {
     ESP_RETURN_ON_FALSE(utc, ESP_ERR_INVALID_ARG, TAG, "bad args");
@@ -172,23 +165,7 @@ esp_err_t rx8130_get_time(rx8130_handle_t rtc, struct tm *utc)
     uint8_t r[7];
     ESP_RETURN_ON_ERROR(rx8130_read_regs(rtc, RX8130_REG_SEC, r, sizeof(r)), TAG, "read time");
 
-    memset(utc, 0, sizeof(*utc));
-    utc->tm_sec = bcd_to_bin(r[0] & 0x7F);
-    utc->tm_min = bcd_to_bin(r[1] & 0x7F);
-    utc->tm_hour = bcd_to_bin(r[2] & 0x3F); // always 24-hour mode
-    utc->tm_mday = bcd_to_bin(r[4] & 0x3F);
-    utc->tm_mon = bcd_to_bin(r[5] & 0x1F) - 1; // chip: 1..12, struct tm: 0..11
-    utc->tm_year = bcd_to_bin(r[6]) + 100;     // chip: 00..99 = 2000..2099
-    // Weekday is "one-hot": bit 0 = Sunday ... bit 6 = Saturday.
-    utc->tm_wday = (r[3] & 0x7F) ? __builtin_ctz(r[3] & 0x7F) : 0;
-
-    int year = utc->tm_year + 1900, month = utc->tm_mon + 1;
-    bool sane = utc->tm_sec < 60 && utc->tm_min < 60 && utc->tm_hour < 24 &&
-                month >= 1 && month <= 12 && utc->tm_mday >= 1 &&
-                utc->tm_mday <= days_in_month(year, month) &&
-                (r[0] & 0x0F) <= 9 && (r[1] & 0x0F) <= 9 && (r[2] & 0x0F) <= 9 &&
-                (r[4] & 0x0F) <= 9 && (r[5] & 0x0F) <= 9 && (r[6] & 0x0F) <= 9;
-    if (!sane) {
+    if (!rx8130_decode_time(r, utc)) {
         return ESP_ERR_INVALID_RESPONSE;
     }
 
