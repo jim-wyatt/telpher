@@ -34,6 +34,7 @@ QueueHandle_t stub_queues[STUB_QUEUES];
 int stub_nqueues;
 bool stub_queue_create_fails;
 bool (*stub_on_wait)(void);
+void (*stub_on_send)(QueueHandle_t q, const void *item);
 SemaphoreHandle_t stub_mutexes[STUB_MUTEXES];
 int stub_nmutexes;
 void (*stub_on_log)(const char *tag, const char *line);
@@ -283,6 +284,7 @@ QueueHandle_t xQueueCreate(UBaseType_t length, UBaseType_t item_size)
 }
 BaseType_t xQueueSend(QueueHandle_t q, const void *item, TickType_t ticks)
 {
+    if (stub_on_send) stub_on_send(q, item);
     if (q->count == q->length) {
         if (ticks) {
             fprintf(stderr, "xQueueSend: waits for room in a full queue that nothing empties\n");

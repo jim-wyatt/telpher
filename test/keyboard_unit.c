@@ -731,6 +731,52 @@ static void t_blank_while_waiting(void)
     }
 }
 
+// The lock on the other core, in the middle of a key's way. push() takes two
+// steps: it chooses a queue (locked or not), then sends to it. The keyboard and
+// USB tasks are not pinned to a core, so the lock task (keys_lock()) can run on
+// the other one between the two steps. Here it runs there, at the start of the
+// key's send, unless keyboard.c holds a mutex then: on the Tab5 the lock task
+// would wait for it, so here it runs after the send.
+static bool s_lock_on, s_lock_ran, s_lock_waits;
+static void lock_meanwhile(QueueHandle_t q, const void *item)
+{
+    const key_event_t *k = item;
+    if (s_lock_ran || k->code == KEY_NONE) return; // the scrub's blanks are the lock's own sends
+    s_lock_ran = true;
+    for (int i = 0; i < stub_nmutexes; i++)
+        if (stub_mutexes[i]->held) s_lock_waits = true;
+    if (!s_lock_waits) keys_lock(s_lock_on);
+}
+static void type_while_locking(const char *text, bool on)
+{
+    s_lock_on = on;
+    s_lock_ran = s_lock_waits = false;
+    stub_on_send = lock_meanwhile;
+    kb_type(text);
+    run_kb(1);
+    stub_on_send = NULL;
+    CHECK(s_lock_ran);
+    if (s_lock_waits) keys_lock(on);
+}
+static void t_lock_during_send(void)
+{
+    attached();
+    // A key typed as the Tab5 locks itself: it must not land in the console's
+    // queue after the lock wiped it. The shell, waiting in keys_get(), would
+    // take it behind the lock screen, and send it to a session.
+    type_while_locking("x", true);
+    CHECK(!strcmp(keys(), "") && blank(keyq()));
+    // A key typed as the passphrase is taken: it must not stay in the lock
+    // screen's queue after the unlock wiped it, to be the first letter of the
+    // next passphrase.
+    type_while_locking("y", false);
+    CHECK(blank(lockq()));
+    keys_lock(true);
+    CHECK(!strcmp(locked_keys(), ""));
+    for (int i = 0; i < stub_nmutexes; i++)
+        CHECK(!stub_mutexes[i]->held);
+}
+
 /* ---- Typing over USB --------------------------------------------------------- */
 static void t_usb_keys(void)
 {
@@ -878,6 +924,7 @@ int main(void)
     RUN(t_lock);
     RUN(t_scrub);
     RUN(t_blank_while_waiting);
+    RUN(t_lock_during_send);
     RUN(t_usb_keys);
     RUN(t_usb_dump);
     RUN(t_usb_locked);

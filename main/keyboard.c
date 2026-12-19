@@ -32,6 +32,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "keymap.h"
 #include "usbkeys.h"
@@ -51,6 +52,9 @@ static const char *TAG = "keyboard";
 #define REG_VERSION    0xFE
 
 static QueueHandle_t s_queue, s_lock_queue; // 64 and 32 keys
+// Held while a key chooses its queue and goes in (push()), and while the lock
+// switches queues and wipes one (keys_lock()). See push() for why.
+static SemaphoreHandle_t s_route;
 static i2c_master_dev_handle_t s_dev;
 // volatile: written by one task and read by others, so the compiler must not
 // keep a copy in a register.
@@ -79,8 +83,17 @@ static void push(const key_event_t *k)
     case KEY_BRIGHTER:     screen_brightness(10); return;
     case KEY_DIMMER:       screen_brightness(-10); return;
     default:
-        // Locked: only the lock screen gets keys, never the console or a session
+        // Locked: only the lock screen gets keys, never the console or a session.
+        // Choosing the queue and sending to it are two steps, and this task and
+        // the lock task can run on different cores at once. Without the mutex
+        // the lock could switch and wipe the console's queue in between, and the
+        // key would land there after the wipe: the shell would get it behind
+        // the lock screen. The same at the unlock: it would stay in the lock
+        // screen's queue, the first letter of the next passphrase. The send
+        // never waits (0), so the mutex is held only for a moment.
+        xSemaphoreTake(s_route, portMAX_DELAY);
         xQueueSend(s_locked ? s_lock_queue : s_queue, k, 0);
+        xSemaphoreGive(s_route);
     }
 }
 
@@ -129,6 +142,8 @@ void keys_scrub(void)
 
 void keys_lock(bool on)
 {
+    // No key may go in between the switch and the wipe (push())
+    xSemaphoreTake(s_route, portMAX_DELAY);
     if (on) {
         s_locked = true; // from now on keys go to the lock screen
         scrub(s_queue, 64); // what was typed ahead must not reach a session after the unlock
@@ -137,6 +152,7 @@ void keys_lock(bool on)
         s_locked = false;
         scrub(s_lock_queue, 32);
     }
+    xSemaphoreGive(s_route);
 }
 
 bool keys_get_locked(key_event_t *k, uint32_t timeout_ms)
@@ -281,6 +297,7 @@ static void serial_task(void *arg)
 // is read even while the shell is busy) and the USB serial one (5).
 void keyboard_start(void)
 {
+    s_route = xSemaphoreCreateMutex();
     s_queue = xQueueCreate(64, sizeof(key_event_t));
     s_lock_queue = xQueueCreate(32, sizeof(key_event_t));
     s_last_key_ms = now_ms();

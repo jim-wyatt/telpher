@@ -39,6 +39,10 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 
 ### Security
 
+- A key typed at the moment the Tab5 locks could reach the console or a session behind the lock
+  screen: on the other core the lock could wipe the console's queue between the key's choice of
+  queue and its arrival there. A key typed at the moment of the unlock could likewise stay behind
+  for the lock screen, and become the first letter of the next passphrase.
 - `passphrase forget` also deletes the saved hosts, their known and pinned server keys, and `auto`.
   It needs no passphrase, and afterwards nothing asks for one: a stranger could otherwise have
   sent a saved name, and `auto`, to a server of their own without the owner noticing.
