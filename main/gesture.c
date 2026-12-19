@@ -47,3 +47,9 @@ gesture_out_t gesture_feed(gesture_t *g, int fingers, int px, int py, bool flip,
     g->anchor += out.lines * cell_h;
     return out;
 }
+
+void gesture_cell(const gesture_t *g, int cell_h, int cols, int *row, int *col)
+{
+    *row = g->y0 / (cell_h < 1 ? 1 : cell_h);
+    *col = g->x0 * cols / SCREEN_W;
+}

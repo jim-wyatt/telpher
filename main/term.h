@@ -89,7 +89,13 @@ void term_key(const key_event_t *k);                 // encode a key into the ou
 size_t term_read_output(char *buf, size_t cap);      // take what should be sent
 void term_discard_output(void);                      // drop it: nobody is connected
 
-void term_scroll(int lines);                         // > 0: back in history
+// Scrolling, by key or touch. > 0: back in the history. A full-screen program
+// (the alternate screen) has no history of ours; if it asked for mouse reports,
+// as tmux does with `set -g mouse on`, it gets mouse-wheel turns instead, one
+// per line: up for > 0. term_scroll_at() puts the mouse pointer on the cell at
+// row, col first (where a touch began); term_scroll() on the cursor.
+void term_scroll(int lines);
+void term_scroll_at(int lines, int row, int col);
 int term_scroll_offset(void);                        // 0 = live screen
 bool term_app_mode(void);                            // a full-screen program is running
 

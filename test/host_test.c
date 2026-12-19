@@ -1192,6 +1192,53 @@ static void term_unit(void)
     TERM("with its history", term_scroll_offset() == 5);
     term_scroll(-5);
 
+    // Scrolling a full-screen program that reads the mouse (tmux with `set -g
+    // mouse on`, vim with mouse=a) turns the mouse wheel instead: button 4 is
+    // up (back), 5 down, at the given cell or else at the cursor.
+    char big[1024];
+    term_discard_output();
+    TW("\x1b[?1049h\x1b[5;7H");
+    term_scroll(3);
+    term_scroll_at(-2, 1, 1);
+    TERM("without mouse reports a full-screen program gets nothing",
+         term_read_output(big, sizeof(big)) == 0 && term_scroll_offset() == 0);
+    TW("\x1b[?1000h");
+    term_scroll(1);
+    EXPECT("with them, a wheel turn up at the cursor (row 5, column 7)", "\x1b[M`'%");
+    TW("\x1b[?1006h");
+    term_scroll_at(2, 3, 10);
+    EXPECT("in SGR form (1006) once asked for: one turn per line, at the touched cell",
+           "\x1b[<64;11;4M\x1b[<64;11;4M");
+    term_scroll_at(-1, 3, 10);
+    EXPECT("down is button 5", "\x1b[<65;11;4M");
+    term_scroll_at(-1, 999, 999);
+    EXPECT("a cell beyond the screen is its last one", "\x1b[<65;80;24M");
+    term_scroll(0);
+    EXPECT("scrolling by nothing sends nothing", "");
+    TW("\x1b[?1003h");
+    term_scroll_at(1, 0, 0);
+    EXPECT("a program that follows every move hears of the pointer's first",
+           "\x1b[<35;1;1M\x1b[<64;1;1M");
+    term_scroll(10000);
+    size_t n = term_read_output(big, sizeof(big));
+    TERM("at most a screenful of turns at once (24 rows)",
+         n == 24 * 10 + 10 && term_scroll_offset() == 0);
+    TW("\x1b[?1049l");
+    term_scroll(5);
+    TERM("on the main screen the history scrolls, also with mouse reports on",
+         term_scroll_offset() == 5 && term_read_output(big, sizeof(big)) == 0);
+    term_scroll(-5);
+    TW("\x1b[?1049h\x1b[?1003l\x1b[?1006l");
+    term_scroll(2);
+    TERM("and once mouse reports are off again, nothing is sent",
+         term_read_output(big, sizeof(big)) == 0);
+    TW("\x1b[?1000h");
+    term_reset();
+    term_scroll(2);
+    TERM("nor after term_reset() (the session ended): the history scrolls again",
+         term_read_output(big, sizeof(big)) == 0 && term_scroll_offset() == 2);
+    term_scroll(-2);
+
     // Text dumps: what a character that doesn't fit in three bytes shows as
     TW("\x1b[2J\x1b[H\xc3\xa9\xe2\x82\xac\xf0\x9f\x98\x80 ok");
     const char *shown = screen_text();

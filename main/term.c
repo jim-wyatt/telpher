@@ -29,6 +29,7 @@ static int s_rows, s_cols;
 static uint32_t s_gen;
 static VTermPos s_cursor;
 static bool s_cursor_visible = true, s_altscreen;
+static bool s_mouse; // the program asked for mouse reports (ESC [ ? 1000 h and the like)
 static int s_cursor_shape = 1;
 
 // History: a ring of lines that scrolled off the top
@@ -128,6 +129,7 @@ static int cb_prop(VTermProp prop, VTermValue *val, void *u)
     case VTERM_PROP_CURSORVISIBLE: s_cursor_visible = val->boolean; break;
     case VTERM_PROP_CURSORSHAPE:   s_cursor_shape = val->number; break;
     case VTERM_PROP_ALTSCREEN:     s_altscreen = val->boolean; s_offset = 0; break;
+    case VTERM_PROP_MOUSE:         s_mouse = val->number != VTERM_PROP_MOUSE_NONE; break;
     default: break;
     }
     s_gen++;
@@ -365,9 +367,43 @@ void term_discard_output(void)
     UNLOCK();
 }
 
+// Mouse-wheel turns for a full-screen program that reads the mouse: tmux
+// scrolls its own history with them, vim and less their text. libvterm writes
+// them in the form the program asked for (SGR 1006 and the older ones). The
+// pointer goes to the given cell first, so that tmux scrolls the pane under the
+// finger; without one, to the cursor, which tmux keeps in the active pane.
+static void wheel(int lines, int row, int col)
+{
+    if (row < 0 || col < 0) {
+        row = s_cursor.row;
+        col = s_cursor.col;
+    }
+    if (row >= s_rows) row = s_rows - 1;
+    if (col >= s_cols) col = s_cols - 1;
+    vterm_mouse_move(s_vt, row, col, VTERM_MOD_NONE);
+    // One turn per line, at most a screenful at once: each is a dozen bytes
+    // for the output buffer.
+    const int n = lines < 0 ? -lines : lines;
+    for (int i = 0; i < n && i < s_rows; i++)
+        vterm_mouse_button(s_vt, lines > 0 ? 4 : 5, true, VTERM_MOD_NONE);
+}
+
 void term_scroll(int lines)
 {
+    term_scroll_at(lines, -1, -1);
+}
+
+void term_scroll_at(int lines, int row, int col)
+{
     LOCK();
+    // Only on the alternate screen: on the main one our history is worth more,
+    // and a program that ended without switching mouse reports off (killed,
+    // say) would otherwise get the turns typed at the shell prompt.
+    if (s_altscreen && s_mouse) {
+        if (lines) wheel(lines, row, col);
+        UNLOCK();
+        return;
+    }
     int o = s_offset + lines;
     if (s_altscreen || o < 0) o = 0; // full-screen programs have no history
     if (o > s_hist_count) o = s_hist_count;

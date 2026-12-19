@@ -1,8 +1,10 @@
 /*
  * The touch panel: drag a finger up and down to scroll through the history,
- * tap to go back to the live screen. That is all touch does: it sends nothing
- * to a session, and it doesn't keep the Tab5 from locking itself (only keys
- * do, keys_idle_ms()), so a touch in a pocket can't keep it unlocked.
+ * tap to go back to the live screen. That is all touch does: it never types,
+ * and it doesn't keep the Tab5 from locking itself (only keys do,
+ * keys_idle_ms()), so a touch in a pocket can't keep it unlocked. The one
+ * thing it may send to a session is mouse-wheel turns, to a full-screen
+ * program that asked for the mouse (term_scroll_at()).
  *
  * The panel's controller sits on the board's internal I2C bus (address 0x55 on
  * the ST7123 / ST712x of newer Tab5s, 0x14 for the GT911 of the first ones);
@@ -12,9 +14,9 @@
  * glass, 20 times while not.
  *
  * Works with: gesture.c (what a touch means, tested on the PC), screen.c
- * (flip, font size, lock screen), term.c (term_scroll(), with its own lock, as
- * the keyboard's scroll keys use it). In docs/how-it-works.md this is
- * `main/touch.c`.
+ * (flip, font size, lock screen), term.c (term_scroll_at(), with its own
+ * lock, as the keyboard's scroll keys use the terminal too). In
+ * docs/how-it-works.md this is `main/touch.c`.
  */
 #include "app.h"
 #include "bsp/m5stack_tab5.h"
@@ -48,7 +50,12 @@ static void touch_task(void *arg)
         // A failed read counts as no finger: it ends a touch rather than leaving it hanging.
         if (esp_lcd_touch_read_data(tp) != ESP_OK || esp_lcd_touch_get_data(tp, p, &n, 2) != ESP_OK) n = 0;
         const gesture_out_t out = gesture_feed(&g, n, n ? p[0].x : 0, n ? p[0].y : 0, flip, cell_h, esp_timer_get_time() / 1000);
-        if (out.lines) term_scroll(out.lines);
+        if (out.lines) {
+            int rows, cols, row, col;
+            term_get_size(&rows, &cols);
+            gesture_cell(&g, cell_h, cols, &row, &col);
+            term_scroll_at(out.lines, row, col);
+        }
         if (out.tap && term_scroll_offset() > 0) term_scroll(-TERM_SCROLLBACK); // back to the live screen
         vTaskDelay(pdMS_TO_TICKS(g.down ? 20 : 50));
     }

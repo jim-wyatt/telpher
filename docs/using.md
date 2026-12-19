@@ -30,7 +30,7 @@ reaches the symbol at the top right of a key, and more:
 | Sym + 1 … 0, -, + | F1 … F12 |
 | Sym + arrows | Up: Page Up, Down: Page Down, Left: Home, Right: End |
 | Sym + Backspace | Insert |
-| Sym + Aa + up/down | scroll back through earlier text (the status bar shows how far) |
+| Sym + Aa + up/down | scroll back through earlier text (the status bar shows how far); in tmux, see below |
 | Ctrl + Alt + `+` / `-` | text size (the same as `font +` and `font -`): three sizes, up to 128 × 35 characters |
 | Ctrl + Alt + up/down | brightness |
 | Ctrl + Alt + Del | drop the SSH connection, if it hangs |
@@ -43,8 +43,21 @@ keyboard sits on the other side.
 follows the finger line by line. A tap while you are scrolled back returns to the live screen. Touch only
 scrolls: it never types anything, a touch on the status bar or with two fingers does nothing, and it does
 nothing while the Tab5 is locked. It doesn't count as using the Tab5 either: only key presses keep it from
-locking itself, so a touch in a bag can't keep it unlocked. Full-screen programs (vim, htop, tmux) have no
-history to scroll, as with the keys.
+locking itself, so a touch in a bag can't keep it unlocked.
+
+Full-screen programs (vim, htop, tmux) have no history of the Tab5's to scroll. If one of them reads the
+mouse, though, touch and Sym + Aa + up/down turn its mouse wheel instead: one turn for each line the finger
+moves (five per key press), at the place the finger first touched, so that tmux scrolls the pane under it.
+The program decides how far a turn goes; tmux moves five lines. tmux reads the mouse only with this line in
+`~/.tmux.conf` on the computer you connect to:
+
+```text
+set -g mouse on
+```
+
+Then a drag down over Claude Code in tmux scrolls back through what it wrote, in tmux's copy mode;
+scrolling down to the end, or `q`, leaves it. Without the mouse on, scrolling in a full-screen program does
+nothing, and nothing is sent.
 
 ## The status bar
 
