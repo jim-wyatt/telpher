@@ -591,6 +591,401 @@ static void attention_unit(void)
     term_discard_output();
 }
 
+/* ---- Drawing cells into the frame buffer (render.c) -------------------------
+ * A font made here, small enough to know every pixel: 4 x 5 cells, so a glyph
+ * column is 3 bytes and its last nibble is padding. Each glyph is a table of
+ * grey levels (0 to 15) by column and row, which is also what the test expects
+ * to find on the "glass", read back through its own picture of where a landscape
+ * pixel lives (the same one gesture_unit() relies on, written out again). */
+#define FW 4
+#define FH 5
+enum { G_A, G_B, G_UNKNOWN, G_B_BOLD, G_COUNT };
+static uint8_t s_level[G_COUNT][FW][FH];
+static uint8_t s_fontdata[24 + G_COUNT * FW * 3];
+
+static void put16(uint8_t *p, unsigned v)
+{
+    p[0] = v & 255;
+    p[1] = v >> 8;
+}
+
+static void make_font(font_t *f)
+{
+    for (int gx = 0; gx < FW; gx++)
+        for (int gy = 0; gy < FH; gy++) {
+            s_level[G_A][gx][gy] =
+                (gx * 3 + gy * 5 + 1) % 16; // no symmetry: a transposed or mirrored draw shows
+            s_level[G_B][gx][gy] = 15;      // solid
+            s_level[G_UNKNOWN][gx][gy] = gx == gy ? 15 : 0;          // a diagonal
+            s_level[G_B_BOLD][gx][gy] = gx == 0 && gy == 0 ? 15 : 0; // one dot
+        }
+    uint8_t *d = s_fontdata;
+    memcpy(d, "T5FN0001", 8);
+    put16(d + 8, FW);
+    put16(d + 10, FH);
+    put16(d + 12, 3);
+    put16(d + 14, 1);
+    put16(d + 16, 'A');
+    put16(d + 18, 'B');
+    put16(d + 20, 0xfffd);
+    put16(d + 22, 'B');
+    uint8_t *g = d + 24;
+    for (int i = 0; i < G_COUNT; i++)
+        for (int gx = 0; gx < FW; gx++, g += 3)
+            for (int gy = 0; gy < FH; gy++)
+                g[gy >> 1] |= s_level[i][gx][gy] << (gy & 1 ? 4 : 0);
+    assert(font_open(f, d));
+}
+
+// Where landscape (x, y) is in the portrait panel's memory.
+static const uint16_t *glass(bool flip, int x, int y);
+
+static uint16_t s_fb[PANEL_W * PANEL_H];
+#define FB_N (sizeof(s_fb) / sizeof(s_fb[0]))
+static const uint16_t *glass(bool flip, int x, int y)
+{
+    return flip ? &s_fb[x * PANEL_W + (PANEL_W - 1 - y)] : &s_fb[(PANEL_H - 1 - x) * PANEL_W + y];
+}
+
+// The colour a/15 of the way from bg to fg, per channel, rounded.
+static uint16_t shade(uint16_t fg, uint16_t bg, int a)
+{
+    const int r = ((fg >> 11) * a + (bg >> 11) * (15 - a) + 7) / 15;
+    const int g = ((fg >> 5 & 63) * a + (bg >> 5 & 63) * (15 - a) + 7) / 15;
+    const int b = ((fg & 31) * a + (bg & 31) * (15 - a) + 7) / 15;
+    return r << 11 | g << 5 | b;
+}
+
+#define REND(what, cond)                      \
+    do {                                      \
+        if (!(cond)) {                        \
+            printf("FAIL render %s\n", what); \
+            exit(1);                          \
+        }                                     \
+        printf("ok   render %s\n", what);     \
+    } while (0)
+#define OUTSIDE 0x1234 // what the frame buffer holds before drawing: must survive outside the cell
+
+static void clear_fb(void)
+{
+    for (size_t i = 0; i < FB_N; i++)
+        s_fb[i] = OUTSIDE;
+}
+
+// A cell was drawn from glyph (G_*; -1: none, so only background); paint() may
+// replace what is expected at a pixel (a line over it). True if the pixels in the
+// cell are exactly that and the ring of pixels around it was left alone.
+typedef uint16_t (*paint_fn)(int gx, int gy, uint16_t expected);
+static bool cell_is(bool flip, int x, int y, int glyph, uint16_t fg, uint16_t bg, paint_fn paint)
+{
+    for (int px = x - 2; px < x + FW + 2; px++)
+        for (int py = y - 2; py < y + FH + 2; py++) {
+            if (px < 0 || py < 0 || px >= SCREEN_W || py >= SCREEN_H) continue;
+            const bool inside = px >= x && px < x + FW && py >= y && py < y + FH;
+            uint16_t want = OUTSIDE;
+            if (inside) {
+                want = glyph < 0 ? bg : shade(fg, bg, s_level[glyph][px - x][py - y]);
+                if (paint) want = paint(px - x, py - y, want);
+            }
+            if (*glass(flip, px, py) != want) {
+                printf("  pixel (%d,%d) is %04x, not %04x\n", px, py, *glass(flip, px, py), want);
+                return false;
+            }
+        }
+    return true;
+}
+
+static void draw(bool flip, const font_t *f, int x, int y, uint32_t cp, uint8_t attr, uint16_t fg,
+                 uint16_t bg, int cursor)
+{
+    clear_fb();
+    const cell_t c = {.cp = cp, .fg = fg, .bg = bg, .attr = attr};
+    render_cell(s_fb, flip, f, x, y, &c, cursor);
+}
+
+static const uint16_t FG = 0xf81f, BG = 0x07e0;
+
+static uint16_t p_underline(int gx, int gy, uint16_t e)
+{
+    return gy == 3 ? FG : e;
+}
+static uint16_t p_underline_bg(int gx, int gy, uint16_t e)
+{
+    return gy == 3 ? BG : e;
+}
+static uint16_t p_strike(int gx, int gy, uint16_t e)
+{
+    return gy == 2 ? FG : e;
+}
+static uint16_t p_both(int gx, int gy, uint16_t e)
+{
+    return gy == 2 || gy == 3 ? FG : e;
+}
+static uint16_t p_cursor_line(int gx, int gy, uint16_t e)
+{
+    return gy >= 2 ? FG : e;
+}
+static uint16_t p_cursor_bar(int gx, int gy, uint16_t e)
+{
+    return gx < 2 ? FG : e;
+}
+
+static void render_unit(void)
+{
+    font_t f;
+    make_font(&f);
+    uint8_t bad[sizeof(s_fontdata)];
+    memcpy(bad, s_fontdata, sizeof(bad));
+    bad[7] = '2';
+    font_t junk;
+    REND("a file with another version number is not a font", !font_open(&junk, bad));
+    REND("the font's size and glyph counts are read",
+         f.w == FW && f.h == FH && f.nreg == 3 && f.nbold == 1 && f.glyph_bytes == FW * 3);
+    REND("the shade table's rounding, by hand: 4/15 of the way from black to white",
+         shade(0xffff, 0, 4) == 0x4228);
+
+    for (int flip = 0; flip <= 1; flip++) {
+        char what[96];
+#define CHECK(text, cond)                                                           \
+    do {                                                                            \
+        snprintf(what, sizeof(what), "%s: %s", flip ? "flipped" : "upright", text); \
+        REND(what, cond);                                                           \
+    } while (0)
+        draw(flip, &f, 10, 7, 'A', 0, FG, BG, 0);
+        CHECK("a letter's pixels are its grey levels, column by column",
+              cell_is(flip, 10, 7, G_A, FG, BG, NULL));
+        draw(flip, &f, 10, 7, 'B', 0, FG, BG, 0);
+        CHECK("a solid glyph is all text colour", cell_is(flip, 10, 7, G_B, FG, BG, NULL));
+        draw(flip, &f, 10, 7, 'B', CELL_BOLD, FG, BG, 0);
+        CHECK("bold uses the bold picture if there is one",
+              cell_is(flip, 10, 7, G_B_BOLD, FG, BG, NULL));
+        draw(flip, &f, 10, 7, 'A', CELL_BOLD, FG, BG, 0);
+        CHECK("bold without a bold picture falls back to the regular one",
+              cell_is(flip, 10, 7, G_A, FG, BG, NULL));
+        draw(flip, &f, 10, 7, 'Z', 0, FG, BG, 0);
+        CHECK("a character the font lacks shows the unknown-character sign",
+              cell_is(flip, 10, 7, G_UNKNOWN, FG, BG, NULL));
+        draw(flip, &f, 10, 7, 'Z', CELL_BOLD, FG, BG, 0);
+        CHECK("also in bold", cell_is(flip, 10, 7, G_UNKNOWN, FG, BG, NULL));
+        draw(flip, &f, 10, 7, 0x1f600, 0, FG, BG, 0);
+        CHECK("also beyond 16 bits, which the font file can't hold",
+              cell_is(flip, 10, 7, G_UNKNOWN, FG, BG, NULL));
+        draw(flip, &f, 10, 7, ' ', 0, FG, BG, 0);
+        CHECK("a space is only background", cell_is(flip, 10, 7, -1, FG, BG, NULL));
+        draw(flip, &f, 10, 7, 0xa0, CELL_BOLD, FG, BG, 0);
+        CHECK("so is a no-break space, bold too", cell_is(flip, 10, 7, -1, FG, BG, NULL));
+
+        draw(flip, &f, 10, 7, 'A', CELL_UNDERLINE, FG, BG, 0);
+        CHECK("underline: one line in the text colour, over the letter",
+              cell_is(flip, 10, 7, G_A, FG, BG, p_underline));
+        draw(flip, &f, 10, 7, 'A', CELL_STRIKE, FG, BG, 0);
+        CHECK("strike-through: one line through the middle",
+              cell_is(flip, 10, 7, G_A, FG, BG, p_strike));
+        draw(flip, &f, 10, 7, 'A', CELL_STRIKE | CELL_UNDERLINE, FG, BG, 0);
+        CHECK("both at once", cell_is(flip, 10, 7, G_A, FG, BG, p_both));
+        draw(flip, &f, 10, 7, ' ', CELL_UNDERLINE, FG, BG, 0);
+        CHECK("an underlined space is a line on the background",
+              cell_is(flip, 10, 7, -1, FG, BG, p_underline));
+
+        draw(flip, &f, 10, 7, 'A', 0, FG, BG, 1);
+        CHECK("block cursor: the letter in the colours swapped",
+              cell_is(flip, 10, 7, G_A, BG, FG, NULL));
+        draw(flip, &f, 10, 7, ' ', 0, FG, BG, 1);
+        CHECK("block cursor on a space: a block of the text colour",
+              cell_is(flip, 10, 7, -1, BG, FG, NULL));
+        draw(flip, &f, 10, 7, 'A', CELL_UNDERLINE, FG, BG, 1);
+        CHECK("block cursor: the underline takes the swapped colour too",
+              cell_is(flip, 10, 7, G_A, BG, FG, p_underline_bg));
+        draw(flip, &f, 10, 7, 'A', 0, FG, BG, 2);
+        CHECK("underline cursor: the bottom three rows in the text colour",
+              cell_is(flip, 10, 7, G_A, FG, BG, p_cursor_line));
+        draw(flip, &f, 10, 7, 'A', 0, FG, BG, 3);
+        CHECK("bar cursor: two columns at the left edge",
+              cell_is(flip, 10, 7, G_A, FG, BG, p_cursor_bar));
+        draw(flip, &f, 10, 7, 'A', 0, FG, BG, 9);
+        CHECK("an unknown cursor shape draws no cursor", cell_is(flip, 10, 7, G_A, FG, BG, NULL));
+
+        draw(flip, &f, 0, 0, 'A', 0, FG, BG, 0);
+        CHECK("a cell in the top left corner", cell_is(flip, 0, 0, G_A, FG, BG, NULL));
+        draw(flip, &f, SCREEN_W - FW, SCREEN_H - FH, 'A', 0, FG, BG, 0);
+        CHECK("a cell in the bottom right corner",
+              cell_is(flip, SCREEN_W - FW, SCREEN_H - FH, G_A, FG, BG, NULL));
+        draw(flip, &f, SCREEN_W - FW, 0, 'A', 0, FG, BG, 2);
+        CHECK("a cell in the top right corner, with a cursor",
+              cell_is(flip, SCREEN_W - FW, 0, G_A, FG, BG, p_cursor_line));
+        int changed = 0;
+        for (size_t i = 0; i < FB_N; i++)
+            changed += s_fb[i] != OUTSIDE;
+        CHECK("and nothing else in the frame buffer changed", changed <= FW * FH);
+
+        clear_fb();
+        render_fill(s_fb, flip, 0, 0, 3, 2, 0xabcd);
+        render_fill(s_fb, flip, SCREEN_W - 2, SCREEN_H - 3, 2, 3, 0x4321);
+        render_fill(s_fb, flip, 100, 100, 0, 5, 0x1111);
+        render_fill(s_fb, flip, 100, 100, 5, 0, 0x1111);
+        int a = 0, b = 0, other = 0;
+        for (size_t i = 0; i < FB_N; i++) {
+            a += s_fb[i] == 0xabcd;
+            b += s_fb[i] == 0x4321;
+            other += s_fb[i] != OUTSIDE && s_fb[i] != 0xabcd && s_fb[i] != 0x4321;
+        }
+        CHECK("a fill covers its rectangle and no more, at both corners; an empty one nothing",
+              a == 6 && b == 6 && other == 0 && *glass(flip, 2, 1) == 0xabcd &&
+                  *glass(flip, 3, 0) == OUTSIDE && *glass(flip, 0, 2) == OUTSIDE &&
+                  *glass(flip, SCREEN_W - 2, SCREEN_H - 3) == 0x4321 &&
+                  *glass(flip, SCREEN_W - 3, SCREEN_H - 1) == OUTSIDE);
+    }
+
+    // The shade table keeps recent colour pairs: many pairs in turn, black on
+    // black, and pairs that share a slot must not give each other's colours.
+    bool ok = true;
+    for (int round = 0; round < 2; round++)
+        for (uint32_t k = 0; k < 100; k++) {
+            const uint16_t fg = k * 2654435761u >> 7, bg = k % 7 ? (uint16_t)(k * 40503u) : 0;
+            draw(false, &f, 10, 7, 'A', 0, fg, bg, 0);
+            ok &= cell_is(false, 10, 7, G_A, fg, bg, NULL);
+        }
+    draw(false, &f, 10, 7, 'A', 0, 0, 0, 0);
+    ok &= cell_is(false, 10, 7, G_A, 0, 0, NULL);
+    REND("many colour pairs in turn, black on black among them, all come out right", ok);
+}
+
+/* ---- The terminal's paths a real server or user takes less often (term.c) ----- */
+#define TERM(what, cond)                    \
+    do {                                    \
+        if (!(cond)) {                      \
+            printf("FAIL term %s\n", what); \
+            exit(1);                        \
+        }                                   \
+        printf("ok   term %s\n", what);     \
+    } while (0)
+
+static void term_unit(void)
+{
+    int rows, cols;
+    term_get_size(&rows, &cols);
+    static cell_t cells[TERM_MAX_ROWS * TERM_MAX_COLS];
+    term_cursor_t cur;
+
+    // Keys that are not plain ASCII
+    key_event_t k = {.code = KEY_CHAR, .cp = 0xe9};
+    term_discard_output();
+    term_key(&k);
+    EXPECT("a letter with an accent goes out as two UTF-8 bytes", "\xc3\xa9");
+    k.cp = 0x20ac;
+    term_key(&k);
+    EXPECT("the euro sign as three", "\xe2\x82\xac");
+    k.cp = 0x1f600;
+    term_key(&k);
+    EXPECT("an emoji as four", "\xf0\x9f\x98\x80");
+    k = (key_event_t){.code = KEY_BACKSPACE};
+    term_key(&k);
+    EXPECT("Backspace is DEL", "\x7f");
+    k.mods = MOD_CTRL;
+    term_key(&k);
+    EXPECT("Ctrl+Backspace is BS", "\x08");
+    k.mods = MOD_ALT;
+    term_key(&k);
+    EXPECT("Alt+Backspace is ESC DEL (delete a word)", "\x1b\x7f");
+    k = (key_event_t){.code = KEY_ESC};
+    term_key(&k);
+    EXPECT("Esc", "\x1b");
+
+    // Dim text is halfway between its colour and the background
+    TW("\x1b[2J\x1b[H\x1b[38;2;200;100;50mA\x1b[2;38;2;200;100;50mB\x1b[0m");
+    term_snapshot(cells, &cur);
+    const cell_t plain = cells[0], dim = cells[1];
+    TERM("snapshot: the characters", plain.cp == 'A' && dim.cp == 'B' && cells[2].cp == ' ');
+    TERM("dim keeps the background and leaves the colour not dimmed alone",
+         dim.bg == plain.bg && dim.fg != plain.fg);
+    bool half = true;
+    const int shifts[] = {0, 5, 11}, widths[] = {31, 63, 31}; // blue, green, red of RGB565
+    for (int i = 0; i < 3; i++) {
+        const int p = plain.fg >> shifts[i] & widths[i], bg = plain.bg >> shifts[i] & widths[i],
+                  d = dim.fg >> shifts[i] & widths[i];
+        half &= d >= (p + bg) / 2 - 1 && d <= (p + bg) / 2 + 1;
+    }
+    TERM("dim text is halfway between the colour and the background, in each channel", half);
+    TERM("the cursor is after the text",
+         cur.visible && cur.row == 0 && cur.col == 2 && cur.shape == 1);
+    TW("\x1b[?25l\x1b[5 q");
+    term_snapshot(cells, &cur);
+    TERM("a hidden cursor and its shape (ESC [ 5 q: a bar) are passed on",
+         !cur.visible && cur.shape == 3);
+    TW("\x1b[?25h\x1b[0 q");
+
+    // History: a hundred lines through a screen of 24
+    TW("\x1b[2J\x1b[H");
+    for (int i = 0; i < 100; i++) {
+        char l[16];
+        int n = snprintf(l, sizeof(l), "line %d\r\n", i);
+        term_write(l, n);
+    }
+    TERM("nothing scrolled back at first", term_scroll_offset() == 0 && !term_app_mode());
+    uint32_t gen = term_generation();
+    term_scroll(10);
+    TERM("scrolling back moves the view and is noticed by the drawing task",
+         term_scroll_offset() == 10 && term_generation() != gen);
+    gen = term_generation();
+    term_scroll(0);
+    TERM("scrolling by nothing changes nothing",
+         term_scroll_offset() == 10 && term_generation() == gen);
+    term_snapshot(cells, &cur);
+    // 100 lines on a screen of 24: lines 0..76 are in the history, the screen has 77..99 and the empty line
+    TERM("scrolled back 10: the top row is history, 10 lines older than the screen's",
+         !strncmp(screen_text(), "line 67\nline 68\n", 16) && cells[0].cp == 'l' &&
+             cells[5].cp == '6' && cells[6].cp == '7' && cur.row == 10 + 23);
+    TERM("the cursor is below the screen when it has been scrolled out of sight", !cur.visible);
+    term_scroll(-3);
+    TERM("scrolling forward again", term_scroll_offset() == 7);
+    term_scroll(-1000);
+    TERM("not past the live screen", term_scroll_offset() == 0);
+    term_scroll(100000);
+    TERM("nor past the oldest line", term_scroll_offset() == 77);
+    term_snapshot(cells, &cur);
+    TERM("the oldest line is the first one", !strncmp(screen_text(), "line 0\nline 1\n", 14));
+    TERM("a short history line is padded with blanks",
+         cells[6].cp == ' ' && cells[79].cp == ' ' && cells[79].bg == cells[6].bg);
+    TW("more\r\n");
+    TERM("new output while reading back keeps the view still",
+         term_scroll_offset() == 78 && !strncmp(screen_text(), "line 0\nline 1\n", 14));
+    TW("\x1b[3J");
+    TERM("ESC [ 3 J (clear) throws the history away and returns to the live screen",
+         term_scroll_offset() == 0);
+    term_scroll(5);
+    TERM("and there is nothing to scroll back to", term_scroll_offset() == 0);
+    TW("x\r\n");
+    term_key(&(key_event_t){.code = KEY_CHAR, .cp = 'q'});
+    term_discard_output();
+
+    // A full-screen program has no history; typing returns to the live screen
+    TW("\x1b[2J\x1b[H");
+    for (int i = 0; i < 40; i++)
+        TW("scroll me\r\n");
+    term_scroll(5);
+    TERM("scrolled back on the main screen", term_scroll_offset() == 5);
+    term_key(&(key_event_t){.code = KEY_CHAR, .cp = 'q'});
+    term_discard_output();
+    TERM("a key press jumps back to the live screen", term_scroll_offset() == 0);
+    term_scroll(5);
+    TW("\x1b[?1049h");
+    TERM("the alternate screen is a full-screen program",
+         term_app_mode() && term_scroll_offset() == 0);
+    term_scroll(5);
+    TERM("which can't be scrolled back", term_scroll_offset() == 0);
+    TW("\x1b[?1049l");
+    TERM("and the main screen is back", !term_app_mode());
+    term_scroll(5);
+    TERM("with its history", term_scroll_offset() == 5);
+    term_scroll(-5);
+
+    // Text dumps: what a character that doesn't fit in three bytes shows as
+    TW("\x1b[2J\x1b[H\xc3\xa9\xe2\x82\xac\xf0\x9f\x98\x80 ok");
+    const char *shown = screen_text();
+    TERM("a dump gives 2 and 3 byte characters as UTF-8 and a 4 byte one as ?",
+         !strncmp(shown, "\xc3\xa9\xe2\x82\xac?  ok", 10));
+}
+
 // All the unit tests; each prints "ok ..." and the first failure ends the
 // program with "FAIL ...". The key checks compare what the terminal would send
 // to the server (EXPECT) with the bytes a PC terminal sends for the same keys.
@@ -623,6 +1018,8 @@ static int unit(void)
     printf("ok   Ctrl+Alt+plus: font\n");
     keymap_release_all();
     attention_unit();
+    render_unit();
+    term_unit();
     return 0;
 }
 
