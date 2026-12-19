@@ -133,6 +133,9 @@ bool setting_set_int(const char *key, int value);
 void setting_purge(const char *ns);        // overwrite what was erased there before: it stays readable otherwise
 // Erases every setting in ns and overwrites them in the flash. False: not all gone.
 bool setting_clear(const char *ns);
+// How much of the settings memory is used, in entries of 32 bytes. A value
+// takes one entry, and one more for each 32 bytes of it. False: no reading.
+bool setting_room(int *used, int *total);
 // Calls fn for each string setting in ns (those up to 109 characters).
 void setting_each(const char *ns, void (*fn)(const char *key, const char *value));
 

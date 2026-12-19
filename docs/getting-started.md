@@ -232,7 +232,7 @@ Done
 ```
 
 The Tab5 restarts by itself, and within a few seconds its screen shows a small Tab5 drawing with the
-lines `board`, `chip`, `memory`, `screen`, `wi-fi`, `power`, `uptime`, `version`, and below them
+lines `board`, `chip`, `memory`, `screen`, `wi-fi`, `power`, `uptime`, `version`, `settings`, and below them
 `Type help for commands, keys for the special keys.` and the prompt `tab5 >`.
 
 (One step is skipped on purpose: the Wi-Fi chip, an ESP32-C6, keeps the firmware M5Stack put on it. Don't

@@ -130,9 +130,10 @@ The messages of `update` and of the trial of a new version are explained in [upd
 
 ## Settings memory full
 
-The settings have 24 KB of flash (`nvs` in [partitions.csv](../partitions.csv)). Each server whose key you
-trusted takes about 130 bytes of it, so after Wi-Fi, hosts, keys and the rest there is room for about a
-hundred.
+The settings have 24 KB of flash (`nvs` in [partitions.csv](../partitions.csv)): 630 entries of 32 bytes.
+`info` shows how many are in use, `settings  412 of 630 entries used`, and adds `nearly full` from 90 %
+on. Each server whose key you trusted takes about four entries, so after Wi-Fi, hosts, keys and the rest
+there is room for about a hundred.
 
 Every command that saves something says so when it could not, and why:
 

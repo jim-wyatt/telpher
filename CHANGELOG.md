@@ -15,6 +15,8 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   for a minute, once. It comes again only after the battery was charged above 10%.
 - Four libFuzzer targets (`test/fuzz.sh`): the vault, the tunnel's settings, and known and pinned server keys,
   as read back from flash, which whoever holds the Tab5 can change; and the clock chip's time.
+- `info` shows how much of the settings memory is in use (`settings  412 of 630 entries used`), and says
+  when it is nearly full: then nothing new can be saved ([what to do](docs/troubleshooting.md#settings-memory-full)).
 
 ### Changed
 

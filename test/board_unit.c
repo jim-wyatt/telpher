@@ -112,7 +112,7 @@ static int s_opens, s_commits, s_live_iterators;
 
 // Each is returned instead of doing the call, for as long as it is set.
 static struct {
-    esp_err_t open, open_rw, get, set, erase, commit, purge, find, next;
+    esp_err_t open, open_rw, get, set, erase, commit, purge, find, next, stats;
     int next_after; // next: only after this many entries went well
 } s_fail;
 
@@ -331,6 +331,18 @@ esp_err_t nvs_commit(nvs_handle_t h)
     if (s_handles[h].mode == NVS_READONLY) return ESP_ERR_NVS_READ_ONLY;
     s_commits++;
     return s_fail.commit;
+}
+
+// What nvs_get_stats() reports. The fake doesn't count entries: the test says.
+static nvs_stats_t s_stats;
+esp_err_t nvs_get_stats(const char *part_name, nvs_stats_t *out)
+{
+    CHECK(part_name == NULL && out != NULL);
+    memset(out, 0, sizeof(*out)); // as ESP-IDF does when it has no reading
+    if (!s_nvs_up) return ESP_ERR_NVS_NOT_INITIALIZED;
+    if (s_fail.stats) return s_fail.stats;
+    *out = s_stats;
+    return ESP_OK;
 }
 
 struct nvs_opaque_iterator_t {
@@ -877,6 +889,29 @@ static void t_each(void)
 
 // The list can't be read, or stops half way: what was read is passed on, and
 // the iterator is given back either way.
+// How full the settings memory is, for `info`: used entries of those that can
+// hold settings. The page NVS keeps empty for itself is not counted.
+static void t_room(void)
+{
+    int used = -1, total = -1;
+    CHECK(!setting_room(&used, &total)); // NVS not started
+    nvs_up();
+    // 24 KB: six pages of 126 entries, one of them kept empty
+    s_stats = (nvs_stats_t){.used_entries = 412,
+                            .free_entries = 344,
+                            .available_entries = 218,
+                            .total_entries = 756,
+                            .namespace_count = 9};
+    CHECK(setting_room(&used, &total) && used == 412 && total == 630);
+    s_stats = (nvs_stats_t){.used_entries = 630, .free_entries = 126, .total_entries = 756};
+    CHECK(setting_room(&used, &total) && used == 630 && total == 630);
+    s_fail.stats = ESP_ERR_NVS_INVALID_STATE; // a page it could not read: the numbers are wrong
+    CHECK(!setting_room(&used, &total));
+    s_fail.stats = 0;
+    s_stats = (nvs_stats_t){0};
+    CHECK(!setting_room(&used, &total));
+}
+
 static void t_each_fails(void)
 {
     nvs_up();
@@ -1138,6 +1173,7 @@ int main(void)
     RUN(t_names);
     RUN(t_each);
     RUN(t_each_fails);
+    RUN(t_room);
     RUN(t_start);
     RUN(t_start_without_clock);
     RUN(t_clock_not_valid);

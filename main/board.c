@@ -120,6 +120,19 @@ bool setting_clear(const char *ns)
     return err == ESP_OK;
 }
 
+// NVS keeps one page of the settings memory empty, to tidy up into: it can't
+// hold settings, so it isn't counted. A page has 126 entries of 32 bytes.
+#define NVS_PAGE_ENTRIES 126
+
+bool setting_room(int *used, int *total)
+{
+    nvs_stats_t s;
+    if (nvs_get_stats(NULL, &s) != ESP_OK || s.total_entries <= NVS_PAGE_ENTRIES) return false;
+    *used = (int)s.used_entries;
+    *total = (int)(s.total_entries - NVS_PAGE_ENTRIES);
+    return true;
+}
+
 // Numbers are stored as text, like every other setting.
 int setting_get_int(const char *key, int fallback)
 {

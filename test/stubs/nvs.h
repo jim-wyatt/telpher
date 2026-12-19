@@ -53,6 +53,12 @@ esp_err_t nvs_erase_key(nvs_handle_t handle, const char *key);
 esp_err_t nvs_purge_all(nvs_handle_t handle); // overwrite what was erased in the namespace
 esp_err_t nvs_erase_all(nvs_handle_t handle);
 esp_err_t nvs_commit(nvs_handle_t handle);
+// How full the store is, in entries of 32 bytes. free_entries counts the page
+// NVS keeps empty for itself; available_entries doesn't.
+typedef struct {
+    size_t used_entries, free_entries, available_entries, total_entries, namespace_count;
+} nvs_stats_t;
+esp_err_t nvs_get_stats(const char *part_name, nvs_stats_t *nvs_stats); // part_name NULL: "nvs"
 // The iterator is NULL when nothing (more) was found; nvs_entry_next() frees
 // it then. nvs_release_iterator(NULL) is allowed.
 esp_err_t nvs_entry_find(const char *part_name, const char *namespace_name, nvs_type_t type,

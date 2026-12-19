@@ -290,6 +290,14 @@ void setting_each(const char *ns, void (*fn)(const char *key, const char *value)
             fn(s_set[i].key, s_set[i].value);
 }
 
+static int s_room_used = 412, s_room = 630; // s_room 0: no reading
+bool setting_room(int *used, int *total)
+{
+    *used = s_room_used;
+    *total = s_room;
+    return s_room > 0;
+}
+
 #define NOT_SAVED "Could not save that: the settings memory is full (see troubleshooting)."
 const char *setting_not_saved(void)
 {
@@ -603,6 +611,8 @@ static void reset(void)
         free(s_set[i].value);
     s_nset = 0;
     s_flash_broken = false;
+    s_room_used = 412;
+    s_room = 630;
     s_vault = VAULT_OFF;
     s_damaged = false;
     s_protect_ok = true;
@@ -827,6 +837,15 @@ static void test_start(void)
     reset();
     shell("info" ENTER);
     CHECK("info: Wi-Fi name, address and signal", saw("home, 192.0.2.10, -60 dBm"));
+    CHECK("info: how full the settings are",
+          saw("settings " C_0 "412 of 630 entries used\r\n") && !saw("nearly full"));
+    s_room_used = 567;
+    shell("info" ENTER);
+    CHECK("info: settings nearly full",
+          saw("567 of 630 entries used, nearly full (see troubleshooting)"));
+    s_room = 0;
+    shell("info" ENTER);
+    CHECK("info: no reading of the settings", saw("settings " C_0 "no reading"));
 }
 
 static void test_line_editor(void)
