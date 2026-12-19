@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the PC tests (test/run.sh, update.sh, vault.sh, ssh.sh) with coverage and
-# prints how much of main/ (and the clock chip's plain-C part) they run, per file. With a folder, also writes an HTML
-# report there:
+# prints how much of main/ (and the clock chip's plain-C part) they run, per file,
+# and in all: lines and branches (each way an if, && or ?: can go). With a
+# folder, also writes an HTML report there:
 #
 #   tools/coverage.sh [HTML-DIR]
 #
@@ -15,10 +16,13 @@ cov="$(mktemp -d)"; trap 'rm -rf "$cov"' EXIT
 mkdir "$cov/bin" "$cov/data"
 real="$(command -v gcc)"
 # A prefix per compiler call: the same file built twice with other flags must not
-# share coverage files.
+# share coverage files. Without UBSan, which the tests otherwise use: it adds a
+# hidden check to many lines, and gcov would count each as a branch of the
+# source (some 900 that no test could take). AddressSanitizer stays: its checks
+# come after gcov's and are not counted, and some tests need it.
 cat >"$cov/bin/gcc" <<EOF
 #!/bin/sh
-exec "$real" --coverage -dumpdir "$cov/data/\$(date +%s%N)-\$\$-" "\$@"
+exec "$real" --coverage -dumpdir "$cov/data/\$(date +%s%N)-\$\$-" "\$@" -fno-sanitize=undefined
 EOF
 chmod +x "$cov/bin/gcc"
 PATH="$cov/bin:$PATH"
@@ -28,4 +32,4 @@ PATH="$cov/bin:$PATH"
 "$here/test/ssh.sh"
 html=()
 if [[ -n "${1:-}" ]]; then mkdir -p "$1"; html=(--html-details "$1/index.html"); fi
-uvx gcovr@8.4 --root "$here" --filter "$here/main/" --filter "$here/components/rx8130/" --txt - "${html[@]}" "$cov/data"
+uvx gcovr@8.4 --root "$here" --filter "$here/main/" --filter "$here/components/rx8130/" --txt - --txt-summary "${html[@]}" "$cov/data"

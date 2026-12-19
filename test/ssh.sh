@@ -120,6 +120,8 @@ fp=$(ssh-keygen -l -E sha256 -f "$b/host1.pub" | cut -d' ' -f2)
 pt=$("$b/t" pin 127.0.0.1 "${PORT:-2299}" ssh-ed25519 "$fp");  check "pin by fingerprint" "$fp" "$pt"
 o=$(run "" "" "echo pinned-ok");                  check "pinned by fingerprint: connects" "|pinned-ok" "$o"
 pt=$("$b/t" pin 127.0.0.1 "${PORT:-2299}" ssh-ed25519 "SHA256:short" || true); check "pin: a bad fingerprint is refused" "is not a ssh-ed25519 key" "$pt"
+pt=$("$b/t" pin 127.0.0.1 "${PORT:-2299}" ssh-ed25519 "${fp%?}-" || true); check "pin: the right length, but a sign base64 hasn't, is refused" "is not a ssh-ed25519 key" "$pt"
+pt=$("$b/t" pin 127.0.0.1 "${PORT:-2299}" ssh-ed25519 "not+a+key" || true); check "pin: a key that isn't one is refused" "is not a ssh-ed25519 key" "$pt"
 pt=$("$b/t" pin 127.0.0.1 "${PORT:-2299}" ssh-dss "$fp" || true); check "pin: an unknown type is refused" "Unknown key type" "$pt"
 "$b/t" unpin 127.0.0.1 "${PORT:-2299}"; server "$b/host2"
 o=$(run "yes" "" "echo hi");                      check "unpinned: the saved key counts again" "KEY HAS CHANGED" "$o"
