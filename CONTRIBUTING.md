@@ -179,4 +179,32 @@ a pull request without sign-offs.
   that decides whom the Tab5 trusts, changes to the vault, updates, the clock rule,
   USB input or the lock screen, a new component, new workflow permissions.
 
+## Review
+
+Every change reaches `main` through a pull request; nobody can push to it
+directly, the maintainer included. The maintainer reads each pull request
+before merging it and checks:
+
+- **Is it right?** It does what the description says, and its tests would fail
+  without it. A fixed bug gets a test that shows the bug.
+- **Is it safe?** Everything from a server, the network or USB is untrusted:
+  text reaches the screen through `harmless()` or the terminal, sizes are checked
+  before copying, and a refusal says why in plain words. Nothing a server sends
+  can start something only the user may start. Keys never leave the vault in
+  plain text.
+- **Is the threat model still true?** See the last point under
+  [Pull requests](#pull-requests).
+- **Nothing private:** no addresses, network names, keys or passwords, also not
+  in examples, tests or commit messages.
+- **Can the next person follow it?** Comments say why, in plain words; names say
+  what things are; the change keeps to one thing.
+- **Docs and changelog** follow the change: README for what users do,
+  [docs/how-it-works.md](docs/how-it-works.md) for which file does what.
+- **On the board:** for a change to drivers, the screen, the keyboard, Wi-Fi or
+  updates, the pull request says whether it was tried on a Tab5.
+
+A pull request is merged when CI is green, these points hold, and the questions
+in the review are answered. There is one maintainer, so their own changes have
+no second reviewer: CI, CodeQL and the checks above stand in.
+
 Maintainers: [docs/releasing.md](docs/releasing.md) says how a release is made.
