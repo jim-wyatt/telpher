@@ -40,7 +40,8 @@ static void t_taper_to_full(void)
     CHECK(battery_percent(8.35f, -0.049f, true) == 100); // done: full, not stuck
     CHECK(battery_percent(8.30f, -0.04f, true) == 100);
     CHECK(battery_percent(8.30f, 0.0f, true) == 100);
-    CHECK(battery_percent(8.29f, -0.01f, true) < 100);  // not high enough to be sure
+    CHECK(battery_percent(8.26f, -0.01f, true) == 100); // what this Tab5 showed when done
+    CHECK(battery_percent(8.19f, -0.01f, true) < 100);  // not high enough to be sure
     CHECK(battery_percent(8.30f, -0.05f, true) < 100);  // still taking a charge
     CHECK(battery_percent(8.30f, -0.04f, false) < 100); // no charger: that low current says nothing
 }

@@ -11,8 +11,11 @@
 
 #include <stdbool.h>
 
-#define BATTERY_NONE_V  5.0f  // at or below this volts, no battery is fitted
-#define BATTERY_FULL_V  8.3f  // on a charger, at least this and a tapered current is "full"
+#define BATTERY_NONE_V 5.0f // at or below this volts, no battery is fitted
+// On a charger, at least this and a tapered current is "full". Not 8.4 V: this
+// Tab5's charger finished at about 8.26 V as the INA226 reads it (94 % under the
+// old straight line, under 20 mA going in), so a higher mark would never be met.
+#define BATTERY_FULL_V  8.2f
 #define BATTERY_TAPER_A 0.05f // charge current under this, near the top: the charger is done
 
 // The percent, 0 to 100, from the volts and the current (A, negative while
