@@ -401,7 +401,7 @@ static ssh_session log_in_to(const ssh_target_t *t, ssh_result_t *why)
     ssh_options_set(s, SSH_OPTIONS_PORT, &t->port);
     ssh_options_set(s, SSH_OPTIONS_USER, t->user);
     ssh_options_set(s, SSH_OPTIONS_TIMEOUT, &timeout_s);
-    ssh_options_set(s, SSH_OPTIONS_FD, &fd); // libssh closes it at the end
+    ssh_options_set(s, SSH_OPTIONS_FD, &fd); // ours to close: libssh leaves a socket it was given open
 
     if (ssh_connect(s) != SSH_OK) {
         con_printf(C_ERR "%s" C_0 "\n", harmless(ssh_get_error(s)));
@@ -422,17 +422,22 @@ static ssh_session log_in_to(const ssh_target_t *t, ssh_result_t *why)
     }
     ssh_disconnect(s);
     ssh_free(s);
+    close(fd);
     return NULL;
 }
 
 static void hang_up(ssh_session s, ssh_channel ch)
 {
+    const socket_t fd = ssh_get_fd(s); // before ssh_disconnect() forgets it
     if (ch) {
         ssh_channel_close(ch);
         ssh_channel_free(ch);
     }
     ssh_disconnect(s);
     ssh_free(s);
+    // Without this every session kept a socket, and after a few of them
+    // (the Tab5 has 10) no connection could be made until a restart.
+    if (fd >= 0) close(fd);
 }
 
 ssh_result_t ssh_run(const ssh_target_t *t, const char *command)

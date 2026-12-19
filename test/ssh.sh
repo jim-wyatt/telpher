@@ -40,7 +40,8 @@ C
     "$root/usr/sbin/sshd" -f "$b/conf" -E "$b/log"; sleep 0.5
 }
 run() { timeout 30 "$b/t" run "$USER" "${PORT:-2299}" "$@" 2>&1 | sed 's/\x1b\[[0-9;]*m//g'; }
-check() { if grep -aq -- "$2" <<<"$3"; then echo "ok   $1"; else echo "FAIL $1"; echo "$3" | grep -av "^\[20" | head -60; tail -5 "$b/log"; exit 1; fi; }
+check() { if grep -aq "^\[LEAK" <<<"$3"; then echo "FAIL $1: a session left a file open"; grep -a "^\[LEAK" <<<"$3"; exit 1; fi
+    if grep -aq -- "$2" <<<"$3"; then echo "ok   $1"; else echo "FAIL $1"; echo "$3" | grep -av "^\[20" | head -60; tail -5 "$b/log"; exit 1; fi; }
 never() { if grep -aqF -- "$1" <<<"$2"; then echo "FAIL this must not happen: $1"; echo "$2" | grep -av "^\[20" | head -40; exit 1; fi; }
 server "$b/host1"
 o=$(run "no" "" "echo hi");                       check "unknown server: asks, 'no' stops" "result 2" "$o"; never "|hi" "$o"

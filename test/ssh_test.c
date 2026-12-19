@@ -7,6 +7,7 @@
  *                                             a leading '*': that one answer to any number of questions
  * Environment: SSHLOG=1 lets libssh log everything it does (to stderr).
  */
+#include <dirent.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -108,6 +109,21 @@ static bool take(void *ctx, const void *d, size_t n)
 }
 static void put(const char *l, void *a) { if (*l) printf("|%s\n", l); }
 
+// Files open now: a socket left open by a session shows here.
+static int open_files(void)
+{
+    int n = 0;
+    DIR *d = opendir("/proc/self/fd");
+    while (d && readdir(d)) n++;
+    if (d) closedir(d);
+    return n;
+}
+static void leaks(int before)
+{
+    const int now = open_files();
+    if (now > before) printf("[LEAK: %d more open files]\n", now - before);
+}
+
 int main(int argc, char **argv)
 {
     s_dir = getenv("SETTINGS");
@@ -119,14 +135,18 @@ int main(int argc, char **argv)
     strcpy(t.host, "127.0.0.1");
     if (!strcmp(argv[1], "fetch")) {
         s_max = atol(argv[4]);
+        const int files = open_files();
         const ssh_result_t r = ssh_fetch(&t, argv[6], take, NULL);
+        leaks(files);
         printf("[fetch %d, %zu bytes, sum %08x]\n[result %d]\n", r == SSH_ENDED, s_got, s_sum, r);
         return 0;
     }
     if (getenv("SSHLOG")) ssh_set_log_level(SSH_LOG_TRACE);
     s_answers = argv[4];
     s_keys = argv[5];
+    const int files = open_files();
     const int r = ssh_run(&t, argv[6][0] ? argv[6] : NULL);
+    leaks(files);
     printf("[result %d, asked %d]\n", r, s_asked);
     term_dump_text(put, NULL);
     return 0;
