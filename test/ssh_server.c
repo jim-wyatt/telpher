@@ -17,6 +17,7 @@
  *              addresses, which the client never asked for, before the greeting
  *   burst      password login, then BURST bytes of lines that each ask the terminal
  *              for its state (ESC [5n), the greeting, the end, all at once
+ *   stderr     password login, then a line as error output (stderr), the greeting, the end
  * It accepts only the password PASSWORD below, and never prints what it was given.
  * After login it greets, and ends the session.
  *
@@ -126,8 +127,8 @@ static void session(ssh_session s)
 {
     const int PW = SSH_AUTH_METHOD_PASSWORD, KB = SSH_AUTH_METHOD_INTERACTIVE, PK = SSH_AUTH_METHOD_PUBLICKEY;
     const bool two = !strcmp(s_mode, "keypass"), badsig = !strcmp(s_mode, "badsig");
-    const bool by_password =
-        !strcmp(s_mode, "password") || !strcmp(s_mode, "flood") || !strcmp(s_mode, "burst");
+    const bool by_password = !strcmp(s_mode, "password") || !strcmp(s_mode, "flood") ||
+                             !strcmp(s_mode, "burst") || !strcmp(s_mode, "stderr");
     bool key_ok = false, in = false;
     ssh_set_auth_methods(s, two || badsig ? PK : by_password ? PW : KB);
     if (ssh_handle_key_exchange(s) != SSH_OK) return;
@@ -178,6 +179,7 @@ static void session(ssh_session s)
             if (is_run) {
                 if (!strcmp(s_mode, "flood")) flood(s);
                 if (!strcmp(s_mode, "burst")) burst(ch);
+                if (!strcmp(s_mode, "stderr")) ssh_channel_write_stderr(ch, "error output\r\n", 14);
                 ssh_channel_write(ch, "greeting from the test server\r\n", 31);
                 ssh_channel_request_send_exit_status(ch, 0);
                 ssh_channel_send_eof(ch);

@@ -93,6 +93,8 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   take over three minutes and send the version back. Now only a check in which nothing moved for a minute counts as hanging.
 - An SSH session no longer ends as "Connection lost." when a key is typed, or the terminal answers a
   question in the text, just as a long output ends: the rest of the output is shown and the session ends normally.
+- An SSH session shows the server's error output (stderr) when the server sends it apart from the rest. Unread,
+  it kept the session open after the server had ended it.
 
 ### Security
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Test main/ssh.c on the PC: key, password and keyboard-interactive login (also with hostile
 # prompts, from test/ssh_server.c), host key checks, ciphers and MACs, resizing, commands, a refused signature,
-# a flood of channels nobody asked for, the end of a long output.
+# a flood of channels nobody asked for, the end of a long output, error output sent apart.
 # Needs libsodium (after a build), sshd and libssh's headers. Without installing them system-wide:
 #   apt-get download openssh-server libssh-dev; for d in *.deb; do dpkg -x $d DIR; done
 #   DEBROOT=DIR test/ssh.sh
@@ -280,5 +280,9 @@ if [ "${mb:-999}" -lt 48 ]; then echo "ok   flood of channel requests: memory st
 srv burst; o=$(runs "yes|$pw" "" "echo hi")
 check "the terminal answers during the end of a long output: all of it is shown" "|greeting from the test server" "$o"
 check "  and it ends normally" "result 0," "$o"; never "Connection lost" "$o"; clean "$o"
+# Error output (stderr) apart from the rest: shown, and the session still ends when the server ends it
+# (unread, it kept the session open until runs() gave up)
+srv stderr; o=$(runs "yes|$pw" "" "echo hi" || true)
+check "error output sent apart: shown" "|error output" "$o"; check "  and the session ends" "result 0," "$o"; clean "$o"
 kill "$(cat "$b/spid")"
 echo "all passed"

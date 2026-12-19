@@ -617,7 +617,12 @@ static int pump(ssh_session s, ssh_channel ch)
         // Text from the server. A few rounds at most, so keys (Ctrl+C!) still
         // get through while something floods the screen.
         for (int i = 0; i < 4; i++) {
-            const int n = ssh_channel_read_nonblocking(ch, buf, sizeof(buf), 0);
+            int n = ssh_channel_read_nonblocking(ch, buf, sizeof(buf), 0);
+            // Its error output (stderr), when there is nothing else: shown the
+            // same way. With a terminal there it usually comes with the rest,
+            // but a server may send it apart, and libssh reports the end only
+            // once that has been read too.
+            if (n == 0 || n == SSH_EOF) n = ssh_channel_read_nonblocking(ch, buf, sizeof(buf), 1);
             if (n == SSH_ERROR) return LOST;
             if (n <= 0) break;
             term_write(buf, n);
