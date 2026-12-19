@@ -720,7 +720,18 @@ static void cmd_host(int argc, char **argv)
     }
     if (argc == 4 && !strcmp(argv[1], "add")) {
         if (strlen(argv[2]) > 15) { con_printf("The name can have 15 characters at most.\n"); return; }
-        if (too_long(target_split(argv[3], t.user, t.host, &t.port))) return; // better now than at its first use
+        // ssh takes a word with @ as user@host, never as a saved name
+        if (strchr(argv[2], '@')) {
+            con_printf("The name can't have an @ in it.\n");
+            return;
+        }
+        // Better now than at its first use: what ssh would refuse is not saved
+        const target_error_t bad = target_split(argv[3], t.user, t.host, &t.port);
+        if (too_long(bad)) return;
+        if (bad != TARGET_OK || !t.host[0] || !safe_name(t.host)) {
+            con_printf("That doesn't look like user@host or user@host:port\n");
+            return;
+        }
         if (!owner()) return; // a saved name can stand for another computer
         if (strlen(argv[3]) > 105 || !setting_set("hosts", argv[2], argv[3])) con_printf(C_ERR "Could not save that." C_0 "\n");
         else con_printf("Saved. Connect with: ssh %s\n", argv[2]);
