@@ -246,8 +246,33 @@ void net_forget(const char *ssid)
     xSemaphoreGive(s_radio);
 }
 
+// A name from a stranger's router, fit to be shown anywhere, also by a terminal
+// on the USB cable (the screen dump): proper UTF-8 without control codes. That
+// means no C0 codes, no DEL, and no C1 codes (U+0080..U+009F), which some
+// terminals act on like ESC [, nor raw bytes or overlong forms that could stand
+// for them.
+static bool fit_name(const uint8_t *p)
+{
+    while (*p) {
+        uint32_t c = *p++;
+        int ones = 0; // the first byte's leading 1 bits: 0 (ASCII), or 2 to 4 (its length)
+        while (ones < 5 && c & (0x80 >> ones))
+            ones++;
+        if (ones == 1 || ones == 5) return false; // a byte that can't start a character
+        const int more = ones ? ones - 1 : 0;     // bytes that follow the first
+        c &= 0x7f >> more;
+        for (int i = 0; i < more; i++, p++) {
+            if ((*p & 0xc0) != 0x80) return false; // also the end of the name
+            c = c << 6 | (*p & 0x3f);
+        }
+        static const uint32_t least[] = {0, 0x80, 0x800, 0x10000}; // shorter forms are overlong
+        if (c < least[more] || c < 0x20 || (c >= 0x7f && c <= 0x9f)) return false;
+    }
+    return true;
+}
+
 // The networks in range, strongest first, each name once. Names come from
-// strangers' routers, so hidden ones and those with control codes are left out.
+// strangers' routers, so hidden ones and those that aren't fit to show are left out.
 static int scan(net_ap_t *out, int max) // with s_radio held
 {
     static wifi_ap_record_t aps[30];
@@ -256,7 +281,7 @@ static int scan(net_ap_t *out, int max) // with s_radio held
     int count = 0;
     for (int i = 0; ok && i < n && count < max; i++) { // strongest first; list each name once
         bool seen = !aps[i].ssid[0]; // hidden
-        for (const uint8_t *p = aps[i].ssid; *p; p++) seen |= *p < 0x20 || *p == 0x7f; // no control codes from strangers
+        seen |= !fit_name(aps[i].ssid);
         for (int k = 0; k < count; k++) seen |= !strcmp(out[k].ssid, (char *)aps[i].ssid);
         if (seen) continue;
         net_ap_t *a = &out[count++];
