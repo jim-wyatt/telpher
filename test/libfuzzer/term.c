@@ -142,7 +142,14 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             term_reset();
             if (term_app_mode()) __builtin_trap(); // still on the alternate screen
             break;
-        case 2: term_scroll((int8_t)ARG()); break; // back (> 0) or forward in the history
+        case 2: // back (> 0) or forward in the history; with bit 3 at a cell, as a touch does
+            if (op & 8) {
+                const int8_t lines = ARG(), row = ARG();
+                term_scroll_at(lines, row, (int8_t)ARG()); // < 0: at the cursor
+            } else {
+                term_scroll((int8_t)ARG());
+            }
+            break;
         case 3: {                                   // a key: how it is encoded depends on the modes the server set
             const uint8_t code = ARG(), mods = ARG();
             const key_event_t k = {.code = code % (KEY_DISCONNECT + 1), .mods = mods & 7, .cp = ARG()};

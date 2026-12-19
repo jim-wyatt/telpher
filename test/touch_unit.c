@@ -52,18 +52,30 @@ static void on_log(const char *tag, const char *line)
 /* ---- The screen and the history ----------------------------------------------- */
 static bool s_locked, s_flip;
 static int s_offset, s_scroll_calls; // lines scrolled back into the history
+static int s_row = -2, s_col = -2;   // the cell given with the last scroll (-1: none)
 bool screen_view(bool *flip, int *cell_h)
 {
     *flip = s_flip;
     *cell_h = 24;
     return !s_locked;
 }
-void term_scroll(int lines)
+void term_get_size(int *rows, int *cols)
 {
+    *rows = 29;  // 720 / 24 - 1
+    *cols = 106; // 1280 / 12
+}
+void term_scroll_at(int lines, int row, int col)
+{
+    s_row = row;
+    s_col = col;
     s_scroll_calls++;
     s_offset += lines;
     if (s_offset < 0) s_offset = 0;
     if (s_offset > TERM_SCROLLBACK) s_offset = TERM_SCROLLBACK;
+}
+void term_scroll(int lines)
+{
+    term_scroll_at(lines, -1, -1);
 }
 int term_scroll_offset(void)
 {
@@ -180,6 +192,10 @@ static void t_drag(void)
     s_meanwhile = drag;
     CHECK(run_touch(20) == 1);
     CHECK(s_offset == 10 - 4 && s_last_delay == 50);
+    // It began at portrait (100, 600), landscape (679, 100): row 100 / 24,
+    // column 679 * 106 / 1280. A full-screen program that reads the mouse gets
+    // the wheel turns there, in the pane under the finger.
+    CHECK(s_row == 4 && s_col == 56);
 }
 
 // Turned by 180 degrees: the same drag on the glass is the other way round.
@@ -190,6 +206,7 @@ static void t_drag_flipped(void)
     s_meanwhile = drag;
     CHECK(run_touch(20) == 1);
     CHECK(s_offset == 60 - 10 + 4);
+    CHECK(s_row == 619 / 24 && s_col == 600 * 106 / 1280); // landscape (600, 619)
 }
 
 // A tap while reading the history goes back to the live screen; on the live

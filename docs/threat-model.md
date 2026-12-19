@@ -125,7 +125,9 @@ error message clear the screen, draw a fake prompt, or write the clipboard.
   characters into `?` and cuts it at 199 characters. The terminal offers no
   clipboard (OSC 52 has no handler in `term.c`) and no window title. OSC 9 and
   777 ("needs you") are taken as a signal only: `cb_osc()` never looks at their
-  text. Tested in `test/ssh.sh` ("hostile prompts": clear screen, OSC 52, C1
+  text; so is the bell. A program that asked for mouse reports gets wheel turns
+  from a touch drag or the scroll keys, nothing else, and only on the alternate screen, so a
+  program that died with mouse reports on gets nothing typed at the prompt. Tested in `test/ssh.sh` ("hostile prompts": clear screen, OSC 52, C1
   controls as UTF-8 and as raw bytes; "a stranger's message is shown without
   its escape codes").
 - Remains: **inside** a session the server draws the whole screen; that is what
@@ -153,7 +155,7 @@ the program chose, which then runs as a command.
   `pump()` reads at most four pieces before it looks at the keys again, and
   `term_write()` lets the drawing task in after each kilobyte, so Ctrl+C still
   works under a flood. The "needs you" mark changes at most once a second
-  (`term_attention()`). A silent server is asked after 30 s and dropped after
+  (`term_attention()`), also for a server that rings the bell nonstop. A silent server is asked after 30 s and dropped after
   10 more (`QUIET_S`, `ANSWER_S`).
 - Remains: a server can end the session or keep the screen busy; that is its right.
 
@@ -201,6 +203,9 @@ router sends your SSH connection elsewhere.
   as well as it is kept, on the hub and in the vault on the Tab5. Network time
   (NTP), name lookups (DNS), ping, and which servers you connect to, when and
   how much, can be seen. Open Wi-Fi networks are allowed
+  The ciphers and MACs are a fixed list (`CIPHERS`, `MACS`: ChaCha20-Poly1305,
+  AES-GCM, AES-CTR, HMAC with SHA-2), so a newer libssh can't bring back CBC or
+  SHA-1; a server that offers none of them is refused (`test/ssh.sh`).
   (`join()` in `net.c`); anyone who knows a WPA2 password can pretend to be
   that access point. That gives them A2's position, nothing more.
 
@@ -227,7 +232,11 @@ would make the hub refuse the Tab5's handshakes until its tunnel is reset.
 - Stops it: until the server has shown its known key, anyone can break a
   connection. Only what the right server itself says counts against a new
   version (`trial_attempt()` in `main/trial_rule.h`); a lost connection or a
-  failed key exchange is "unsure". Tested in `test/update.sh`.
+  failed key exchange is "unsure". Slowness doesn't count either: the trial
+  ends a check that hangs only when no step of it got anywhere for a minute
+  (`ssh_progress()`, `STILL_LIMIT_S`), and no single wait in `ssh.c` is longer
+  than 30 s. Someone who holds back each answer for almost as long as the Tab5
+  waits for it makes the check slow, not wrong. Tested in `test/update.sh`.
 
 **Attacking the network code** (E).
 - Stops it: there is little to reach. IPv6 is switched off
@@ -267,7 +276,9 @@ would make the hub refuse the Tab5's handshakes until its tunnel is reset.
 **Keeping the Tab5 where it is** (D).
 - Remains: the update server can withhold updates, and during the trial of a new
   version it can send it back (refuse the signature, serve a wrong manifest). It
-  can't make the Tab5 install anything.
+  can also make that check last for hours, sending the manifest a byte at a
+  time: the version stays on trial until then, or until Ctrl+C. It can't make
+  the Tab5 install anything.
 
 **Hostile bytes** (E).
 - Stops it: the manifest is at most 1024 bytes (`take_manifest()`), its fields
@@ -285,14 +296,17 @@ would make the hub refuse the Tab5's handshakes until its tunnel is reset.
 
 **(a) At the lock screen** (`lock`, or 15 minutes without a key press).
 - Stops it: every key goes to the lock screen's own queue (`push()` and
-  `keys_lock()` in `keyboard.c`); typed-ahead keys are wiped; touch does nothing
-  (`touch_task()`); the terminal is not drawn (`screen_cover()` in `screen.c`);
+  `keys_lock()` in `keyboard.c`); typed-ahead keys are wiped; touch and the
+  scroll keys do nothing (`touch_task()`, `push()`), as they could turn a
+  program's mouse wheel; the terminal is not drawn (`screen_cover()` in `screen.c`);
   the data key is wiped (`vault_lock()`). Each wrong passphrase makes the next
   guess wait 2, 4, 8 ... 60 seconds, counted in flash **before** it is checked,
   so pulling the power gives no free guess (`vault_unlock()`,
   `vault_wait_seconds()`). Tested in `test/vault.sh`, and in `test/run.sh`:
   `test/keyboard_unit.c` (keys while locked, typed-ahead keys wiped from the
   queue's memory, a lock or unlock in the middle of a key's send), `test/touch_unit.c` (touch while locked) and
+  `test/keyboard_unit.c` (keys and scroll keys while locked, typed-ahead keys
+  wiped from the queue's memory), `test/touch_unit.c` (touch while locked) and
   `test/screen_unit.c` (whatever the terminal holds, the locked screen shows
   the same pixels).
 - Remains: an open SSH session goes on running, and a program in it can go on
@@ -481,7 +495,7 @@ for C firmware that talks to a network.
 | Out-of-bounds write or read, buffer overflow (CWE-787, 125, 120) | sizes checked before copying: `manifest_read()`, `take_manifest()`, `take_image()`, `fetch()` in `vault.c`, `cb_pushline()`, `target_split()`; `snprintf`/`strlcpy` with the buffer's size; libvterm `HARDENED` | ASan and UBSan in `test/run.sh fuzz` (CI on every pull request, 10 minutes weekly) and in eleven libFuzzer targets (term, manifest, clock, statusbar, target, ssid, usbkeys, rtc, vault, vpn, sshhosts; 60 s per push, 10 minutes weekly); cppcheck; CodeQL |
 | Stack overflow at run time (CWE-121) | stack canaries in every function with a buffer (`-fstack-protector-strong`, `CONFIG_COMPILER_STACK_CHECK_MODE_STRONG` in `sdkconfig.defaults`); on the board, ESP-IDF's defaults: the hardware stack guard (`CONFIG_ESP_SYSTEM_HW_STACK_GUARD`), FreeRTOS's stack canary check, memory protection with the CPU's PMP (`CONFIG_ESP_SYSTEM_MEMPROT`); stack sizes logged (`board_log_stacks()`) | the log after each SSH session |
 | Integer overflow or wrap (CWE-190, 191) | libvterm: numbers in CSI and OSC stop growing, sizes as `size_t`, no negative string length; `distance()` and `limit()` in `clock_rule.c`; `__builtin_sub_overflow` in `gap_text()`; manifest size only digits, at most 16 MB; the stored Argon2 cost bounded (`read_lock()`) | UBSan in the fuzzers; the clock target across restarts; the OSC overflow was found this way |
-| Endless loops, resource exhaustion (CWE-835, 400) | libvterm width-0 loop; 16 combining characters; `refuse()`; login limits; elliptic curves only; manifest and image sizes; the trial ends a check that hangs (`CHECK_LIMIT_S`); full key queues drop keys | `test/ssh.sh`: channel flood, 300 prompts; fuzzers |
+| Endless loops, resource exhaustion (CWE-835, 400) | libvterm width-0 loop; 16 combining characters; `refuse()`; login limits; elliptic curves only; manifest and image sizes; the trial ends a check that stands still for a minute (`STILL_LIMIT_S`); full key queues drop keys | `test/ssh.sh`: channel flood, 300 prompts; fuzzers |
 | Escape sequence injection into the terminal (CWE-150) | `harmless()`; no clipboard or title; OSC 9/777 text never read; Wi-Fi names with control characters left out (`test/run.sh`); the manifest's note printable ASCII only | `test/ssh.sh` hostile prompts; `test/update.sh` control characters; fuzzers |
 | Command injection on the server (CWE-78) | `claude`'s folder from a short list of characters; `safe_name()`; update commands are fixed strings (`WAYS` in `update.c`) | review |
 | Wrong host verification (CWE-295, 322) | `check_host()` before any credential; pins limit the offered key type; a known key or pin counts only for the host:port saved with it | `test/ssh.sh` |

@@ -38,7 +38,8 @@ should work, and on Windows use WSL.
    must log in without asking for anything (a key, no password). The files go into the folder
    `cyberdeck` in that account's home folder; the script makes it.
 4. On the Tab5: `host add builds me@pc.local`, then `update from builds`. (`builds` is just a name you choose.
-   It is the address the *Tab5* uses, which may differ from the one your computer uses.)
+   It is the address the *Tab5* uses, which may differ from the one your computer uses.) Without
+   `update from`, updates come from the host that `auto` connects to.
 
 ## Each time
 
@@ -79,8 +80,13 @@ the account the Tab5 logs in to.
     update server with the Tab5's key and fetched the signed manifest, as
     `update` does. Which version the manifest offers doesn't matter.
 
+  While a version is on trial, `update` doesn't look for a newer one: it says that the version is on trial and what keeps it.
+
   If it crashes before that, the next start is the old version again; if one
   attempt of the check hangs for three minutes, it restarts into the old one.
+  If it crashes before that, the next start is the old version again; if the
+  check hangs, nothing moving for a minute, it restarts into the old one. A
+  slow check that keeps moving is no hang, however long it takes.
 
   The check runs at the console before anything else, also before `auto`
   connects. You see `Version ... is on trial: can it still fetch updates from
@@ -95,7 +101,8 @@ the account the Tab5 logs in to.
     network went away, the key exchange failed or the connection broke off,
     the server's identity is unknown or has changed, it wants a password or
     other answer (the check never asks anything), or the files aren't there.
-    Then ten good seconds are enough, as before.
+    Then ten good seconds are enough, as before. The same holds when there is no update host to try
+    (neither `update from` nor `auto`).
 
   Why a failed key exchange or a lost connection doesn't count: until the
   server has shown its key, anyone on the same network can make a connection

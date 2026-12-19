@@ -62,6 +62,23 @@ void ssh_set_message_callback(ssh_session session, int (*callback)(ssh_session s
 #endif
 #define ANSWER_S 10 // and give it this long to answer
 
+// Counts each step of a connection that got somewhere: the name was found, the
+// server answered, a login step or a read was done. Every wait in between has a
+// limit, 30 s at most (LOGIN_S), so the trial of a new version
+// (update.c) knows the check hangs only when this stops moving for longer.
+// Counting the whole check instead would let a slow network or someone on it,
+// delaying each answer just under its limit, end the trial. Only the shell task
+// writes it; volatile and one word, so the trial's task reads it whole.
+static volatile uint32_t s_progress;
+uint32_t ssh_progress(void)
+{
+    return s_progress;
+}
+static void moved(void)
+{
+    s_progress = s_progress + 1;
+}
+
 // Milliseconds from a clock that never jumps, also when the time of day is set.
 static int64_t now_ms(void)
 {
@@ -410,12 +427,18 @@ static bool login_wait(ssh_session s, int64_t since)
 
 // One libssh login call, repeated while it is not done. Stopped: SSH_AUTH_ERROR.
 // ({ ... }) is a GCC "statement expression": a block whose last line is its value.
-#define AUTH(s, call) ({ \
-    const int64_t since_ = now_ms(); \
-    int rc_; \
-    while ((rc_ = (call)) == SSH_AUTH_AGAIN) \
-        if (!login_wait(s, since_)) { rc_ = SSH_AUTH_ERROR; break; } \
-    rc_; })
+#define AUTH(s, call)                            \
+    ({                                           \
+        const int64_t since_ = now_ms();         \
+        int rc_;                                 \
+        while ((rc_ = (call)) == SSH_AUTH_AGAIN) \
+            if (!login_wait(s, since_)) {        \
+                rc_ = SSH_AUTH_ERROR;            \
+                break;                           \
+            }                                    \
+        moved();                                 \
+        rc_;                                     \
+    })
 
 // The server asks, we answer: usually one question for a password or a code.
 static int ask_interactive(ssh_session s)
@@ -508,6 +531,7 @@ static int open_connection(const char *host, int port, int timeout_s)
         con_printf(C_ERR "%s: name not found" C_0 "\n", host);
         return -1;
     }
+    moved();
     const int fd = socket(AF_INET, SOCK_STREAM, 0);
     int err = fd < 0 ? errno : 0;
     if (!err) {
@@ -530,6 +554,7 @@ static int open_connection(const char *host, int port, int timeout_s)
         if (fd >= 0) close(fd);
         return -1;
     }
+    moved();
     const int on = 1;
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on)); // send every key at once
     return fd;
@@ -553,6 +578,14 @@ static int refuse(ssh_session s, ssh_message m, void *data) { return 1; }
 // they would only add parsing) and no RSA with SHA-1. In libssh's own order,
 // so that a server already trusted shows the same key as before.
 #define HOST_KEYS "ssh-ed25519,ecdsa-sha2-nistp521,ecdsa-sha2-nistp384,ecdsa-sha2-nistp256,rsa-sha2-512,rsa-sha2-256"
+// Ciphers and MACs: libssh's defaults today without aes192-ctr, written out so
+// that a newer libssh can't add to them (CBC, SHA-1 and others it still knows).
+#define CIPHERS                                                                    \
+    "chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com," \
+    "aes256-ctr,aes128-ctr"
+#define MACS                                                       \
+    "hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com," \
+    "hmac-sha2-256,hmac-sha2-512"
 
 /* ---- The session ---------------------------------------------------------- */
 enum { LOST = -1, LEFT = -2, KILLED = -3 }; // or the exit status of what ran there, 0 and up
@@ -584,7 +617,12 @@ static int pump(ssh_session s, ssh_channel ch)
         // Text from the server. A few rounds at most, so keys (Ctrl+C!) still
         // get through while something floods the screen.
         for (int i = 0; i < 4; i++) {
-            const int n = ssh_channel_read_nonblocking(ch, buf, sizeof(buf), 0);
+            int n = ssh_channel_read_nonblocking(ch, buf, sizeof(buf), 0);
+            // Its error output (stderr), when there is nothing else: shown the
+            // same way. With a terminal there it usually comes with the rest,
+            // but a server may send it apart, and libssh reports the end only
+            // once that has been read too.
+            if (n == 0 || n == SSH_EOF) n = ssh_channel_read_nonblocking(ch, buf, sizeof(buf), 1);
             if (n == SSH_ERROR) return LOST;
             if (n <= 0) break;
             term_write(buf, n);
@@ -599,9 +637,15 @@ static int pump(ssh_session s, ssh_channel ch)
             term_key(&k);
             busy = true;
         }
+        // A failed write alone is no reason to end. Servers send the last text
+        // and the end of the session at once, and libssh, once it has the end,
+        // refuses to send while there is still text to show: a key typed then,
+        // or the terminal's answer to that text, would cut off the rest.
+        // A dead connection shows in ssh_is_connected(), anything else makes
+        // the next read fail, so the session still ends.
         size_t n;
         while ((n = term_read_output(buf, sizeof(buf))) > 0) {
-            if (ssh_channel_write(ch, buf, n) == SSH_ERROR) return LOST;
+            if (ssh_channel_write(ch, buf, n) == SSH_ERROR && !ssh_is_connected(s)) return LOST;
             busy = true;
         }
         term_get_size(&r, &c); // the font size was changed
@@ -642,15 +686,32 @@ static ssh_session log_in_to(const ssh_target_t *t, ssh_result_t *why)
     ssh_options_set(s, SSH_OPTIONS_USER, t->user);
     ssh_options_set(s, SSH_OPTIONS_TIMEOUT, &timeout_s);
     ssh_options_set(s, SSH_OPTIONS_FD, &fd); // from now on hang_up() closes it
-    ssh_options_set(s, SSH_OPTIONS_KEY_EXCHANGE, KEY_EXCHANGES);
+    // What we offer. If libssh refuses one of these lists it keeps its own
+    // defaults instead, so that stops the login (0 is success, -1 failure).
+    int refused = ssh_options_set(s, SSH_OPTIONS_KEY_EXCHANGE, KEY_EXCHANGES);
     char pin_type[32], pin_fp[64];
     if (pin_get(t->host, t->port, pin_type, pin_fp)) // offer only the pinned type: no falling back to another key
-        ssh_options_set(s, SSH_OPTIONS_HOSTKEYS, strcmp(pin_type, "ssh-rsa") ? pin_type : "rsa-sha2-512,rsa-sha2-256");
+        refused |=
+            ssh_options_set(s, SSH_OPTIONS_HOSTKEYS,
+                            strcmp(pin_type, "ssh-rsa") ? pin_type : "rsa-sha2-512,rsa-sha2-256");
     else
-        ssh_options_set(s, SSH_OPTIONS_HOSTKEYS, HOST_KEYS);
+        refused |= ssh_options_set(s, SSH_OPTIONS_HOSTKEYS, HOST_KEYS);
+    refused |= ssh_options_set(s, SSH_OPTIONS_CIPHERS_C_S, CIPHERS) |
+               ssh_options_set(s, SSH_OPTIONS_CIPHERS_S_C, CIPHERS);
+    refused |= ssh_options_set(s, SSH_OPTIONS_HMAC_C_S, MACS) |
+               ssh_options_set(s, SSH_OPTIONS_HMAC_S_C, MACS);
     ssh_set_message_callback(s, refuse, NULL);
 
-    if (ssh_connect(s) != SSH_OK) {
+    // Only tried when libssh took our lists; moved() marks that the slow part is over.
+    bool connected = false;
+    if (!refused) {
+        connected = ssh_connect(s) == SSH_OK;
+        moved();
+    }
+    if (refused) {
+        con_printf(C_ERR "%s" C_0 "\n", harmless(ssh_get_error(s)));
+        *why = SSH_REFUSED;
+    } else if (!connected) {
         con_printf(C_ERR "%s" C_0 "\n", harmless(ssh_get_error(s)));
         // Closed before it even said it speaks SSH: as if nobody were there
         // (a server that is full, or a firewall). After that, it is the key
@@ -728,16 +789,21 @@ ssh_result_t ssh_fetch(const ssh_target_t *t, const char *command, bool (*take)(
     why = SSH_LOST; // until the command has ended, or we stop it
     ssh_channel ch = ssh_channel_new(s);
     // No terminal: it would change line endings, and an image has those too.
-    if (ch && ssh_channel_open_session(ch) == SSH_OK && ssh_channel_request_exec(ch, command) == SSH_OK) {
+    const bool open = ch && ssh_channel_open_session(ch) == SSH_OK;
+    if (open) moved();
+    if (open && ssh_channel_request_exec(ch, command) == SSH_OK) {
+        moved();
         for (int quiet = 0; quiet < 80;) { // give up after 20 silent seconds
             const int n = ssh_channel_read_timeout(ch, buf, sizeof(buf), 0, 250);
             if (n == SSH_ERROR) break;
             if (n > 0) {
                 quiet = 0;
+                moved();
                 if (!take(ctx, buf, n)) { why = SSH_FAILED; break; }
             } else if (ssh_channel_read_nonblocking(ch, buf, sizeof(buf), 1) > 0) {
                 // Error messages: not for us, the exit status says enough. Read
-                // anyway, or libssh never reports the end.
+                // anyway, or libssh never reports the end. Not counted as
+                // progress: there is no limit to how much of it may come.
                 quiet = 0;
             } else if (ssh_channel_is_eof(ch)) {
                 why = how_it_ended(ch) == 0 ? SSH_ENDED : SSH_FAILED;
@@ -755,5 +821,6 @@ ssh_result_t ssh_fetch(const ssh_target_t *t, const char *command, bool (*take)(
     const char *error = ssh_get_error(s);
     if (why == SSH_LOST) con_printf(C_ERR "%s" C_0 "\n", harmless(error && *error ? error : "The server stopped answering."));
     hang_up(s, ch);
+    moved(); // closing waits too
     return why;
 }

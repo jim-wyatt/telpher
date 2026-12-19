@@ -25,9 +25,17 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 - `update back` warns when the Tab5 has a WireGuard preshared key and the version before knows none (versions
   before 20261219.154216, 0.2.0 among them): that version starts the tunnel without it, the hub refuses it, and with
   the update server behind the tunnel it can't fetch an update either. `vpn` and the docs say it too.
+- Scrolling inside full-screen programs that read the mouse: there touch and Sym + Aa + up/down turn the
+  mouse wheel, so tmux with `set -g mouse on` scrolls back through Claude Code's output, pane by pane.
+- The terminal bell sets the "needs you" mark too, when nobody has typed for two seconds. tmux passes
+  bells on, so Claude Code in tmux can call with its terminal-bell notifications.
 
 ### Fixed
 
+- Docs: using.md, troubleshooting.md, updates.md, how-it-works.md, the README and the web page now say what the
+  Tab5 does (messages at the end of a session, which commands ask for the passphrase, the status bar, `auto`,
+  updates on trial).
+- `keys` now lists Sym + Backspace (Insert).
 - Locking no longer counts as a key press: when the Tab5 locked itself, `auto` stopped
   trying to connect again, and a session's "needs you" mark was cleared before the lock screen could show it.
 - The Tab5 now locks itself after the pause also when the passphrase was skipped at start: a session
@@ -83,6 +91,18 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   old network again, and the Wi-Fi chip then refused the new one as "already connecting".
 - A Wi-Fi network saved while the settings memory was full, or while the power went, could be remembered with
   another network's password, or with none. Now such a network is not remembered at all, and the others are kept.
+- A slow network, or someone on it who held back each answer, could make the check of a new version on trial
+  take over three minutes and send the version back. Now only a check in which nothing moved for a minute counts as hanging.
+- An SSH session no longer ends as "Connection lost." when a key is typed, or the terminal answers a
+  question in the text, just as a long output ends: the rest of the output is shown and the session ends normally.
+- An SSH session shows the server's error output (stderr) when the server sends it apart from the rest. Unread,
+  it kept the session open after the server had ended it.
+
+### Security
+
+- The SSH client offers a fixed list of ciphers (ChaCha20-Poly1305, AES-GCM, AES-CTR) and MACs (HMAC with
+  SHA-2) instead of libssh's defaults, so a newer libssh can't widen it; aes192-ctr is no longer offered.
+  If libssh refuses one of the lists, the login stops instead of going on with its defaults.
 
 ## [0.2.0] - 2026-12-19
 

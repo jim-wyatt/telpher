@@ -139,6 +139,7 @@ each step, and the Wi-Fi, the clock, WireGuard, the passphrase and Claude Code.
 | Sym | the symbol at the top right of a key |
 | Sym + 1 … 0, -, + | F1 … F12 |
 | Sym + arrows | Page Up, Page Down, Home, End |
+| Sym + Backspace | Insert |
 | Sym + Aa + up/down | scroll back through earlier text |
 | Ctrl + Alt + `+` / `-` | text size |
 | Ctrl + Alt + up/down | brightness |

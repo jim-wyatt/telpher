@@ -13,12 +13,14 @@ special keys. Editing works as in most shells:
 | Key | What it does |
 |---|---|
 | Left, Right, Home, End | move in the line (Home and End are `Sym` + Left and Right) |
-| Up, Down | earlier commands |
+| Up, Down | the last 20 lines you typed |
+| Del | delete the character after the cursor |
 | Tab | complete a command, or after it a saved host's name |
 | Ctrl+A, Ctrl+E | start, end of the line |
 | Ctrl+U, Ctrl+K, Ctrl+W | delete to the start, to the end, one word |
 | Ctrl+L | clear the screen |
 | Ctrl+C | give up what you are typing, or a question the Tab5 asks |
+| Ctrl+D | on an empty line, the same as Ctrl+C |
 
 The keyboard has 70 keys and fewer than a PC's, so some are combinations. `Aa` is Shift and `Sym`
 reaches the symbol at the top right of a key, and more:
@@ -30,10 +32,10 @@ reaches the symbol at the top right of a key, and more:
 | Sym + 1 … 0, -, + | F1 … F12 |
 | Sym + arrows | Up: Page Up, Down: Page Down, Left: Home, Right: End |
 | Sym + Backspace | Insert |
-| Sym + Aa + up/down | scroll back through earlier text (the status bar shows how far) |
+| Sym + Aa + up/down | scroll back through earlier text (the status bar shows how far); in tmux, see below |
 | Ctrl + Alt + `+` / `-` | text size (the same as `font +` and `font -`): three sizes, up to 128 × 35 characters |
 | Ctrl + Alt + up/down | brightness |
-| Ctrl + Alt + Del | drop the SSH connection, if it hangs |
+| Ctrl + Alt + Del | drop the SSH connection, if it hangs; it also stops an `update` download |
 | Alt + Enter | new line without sending (Claude Code) |
 
 `Esc` and `Tab` have their own keys. `flip` turns the picture upside down, for when the
@@ -43,13 +45,28 @@ keyboard sits on the other side.
 follows the finger line by line. A tap while you are scrolled back returns to the live screen. Touch only
 scrolls: it never types anything, a touch on the status bar or with two fingers does nothing, and it does
 nothing while the Tab5 is locked. It doesn't count as using the Tab5 either: only key presses keep it from
-locking itself, so a touch in a bag can't keep it unlocked. Full-screen programs (vim, htop, tmux) have no
-history to scroll, as with the keys.
+locking itself, so a touch in a bag can't keep it unlocked.
+
+Full-screen programs (vim, htop, tmux) have no history of the Tab5's to scroll. If one of them reads the
+mouse, though, touch and Sym + Aa + up/down turn its mouse wheel instead: one turn for each line the finger
+moves (five per key press), at the place the finger first touched, so that tmux scrolls the pane under it.
+The program decides how far a turn goes; tmux moves five lines. tmux reads the mouse only with this line in
+`~/.tmux.conf` on the computer you connect to:
+
+```text
+set -g mouse on
+```
+
+Then a drag down over Claude Code in tmux scrolls back through what it wrote, in tmux's copy mode;
+scrolling down to the end, or `q`, leaves it. Without the mouse on, scrolling in a full-screen program does
+nothing, and nothing is sent.
+locking itself, so a touch in a bag can't keep it unlocked. Keys typed over the USB cable count (`usb keys off` stops those), and so does a key held down that repeats. Full-screen programs (vim, htop, tmux) have no
 
 ## The status bar
 
 The bottom row of the screen. **Left:** where you are: `tab5`, or `ssh user@name` inside a session.
-**Middle:** the modifier keys that are on (Shift, Ctrl, Alt, Sym), or how far you have scrolled back.
+**Middle:** the modifier keys that are on (`CAPS` while caps lock is on, Shift, Ctrl, Alt, Sym; when the row is
+full, ⇪ ⇧ ⌃ ⌥ stand for the first four), or how far you have scrolled back.
 **Right,** from the inside out:
 
 - ` ✻ ` on orange: a program in the session asks for you, for instance Claude Code when it has finished or waits
@@ -63,8 +80,11 @@ The bottom row of the screen. **Left:** where you are: `tab5`, or `ssh user@name
   stands next to it for a minute, once; it comes again only after the battery was charged above 10%.
   A charger ends it at once,
 - the time and its zone: `--:--` until the network has told the time, and `UTC` until you set a zone with `tz`.
+- the time and its zone: `--:--` while the clock is before 2026, that is, neither the clock chip nor the network has given a time, and `UTC` until you set a zone with `tz`.
 
-When the row is full, names are shortened with `…` and the zone and marks go first; ` ✻ ` always stays.
+When the row is full, this gives way, one step at a time: names are shortened with `…`, the modifier keys
+turn into symbols, the Wi-Fi name goes (the bars stay), then the zone, then `locked` and `trial`, and last
+the middle. ` ✻ `, `VPN`, the battery and the time always stay.
 
 ## 1. Wi-Fi
 
@@ -74,7 +94,7 @@ tab5 > wifi
 
 This opens a settings screen. Up and Down choose a network, **Enter** connects (it asks for the password
 if it doesn't have one), **F** forgets a saved network, **H** joins a hidden one, **R** scans again,
-**Esc** leaves. The Tab5 remembers 8 networks and joins the strongest one it knows after a restart.
+**Esc** or **Q** leaves. The Tab5 remembers 8 networks and joins the strongest one it knows after a restart.
 
 You should see `Connected to <name>. It will be used again whenever it is in range.` and the name and
 signal bars in the status bar. If it fails the screen says why: "not found (too far away, or 5 GHz only?)",
@@ -133,7 +153,8 @@ it checks the server against that saved key, and if it ever differs it refuses w
 `THE SERVER'S KEY HAS CHANGED - not connecting.` (see [troubleshooting.md](troubleshooting.md#ssh)).
 
 Then it asks `me@pc.local's password:` (what you type isn't shown). Passwords are never stored.
-You are in. `exit` on the server, or Ctrl+Alt+Del on the Tab5, ends the session: `Disconnected.`
+You are in. `exit` on the server ends the session: `Connection to pc.local closed.` Ctrl+Alt+Del on the Tab5
+drops it: `Disconnected.` Ctrl+C while it is still logging in stops that: `Stopped.`
 
 ### Log in with a key (no password)
 
@@ -171,14 +192,17 @@ tab5 > auto pc
 removes one. `ssh pc` then needs only the name. A user name can have 32 characters and a host name 64; longer ones
 are refused (`The user name can have 32 characters at most.`), not cut short.
 
-`auto pc` makes the Tab5 connect to `pc` by itself at every start, and again after a connection drops. It waits for
-Wi-Fi and, if the host is behind the VPN, for the tunnel. After a drop it tries again after 2 seconds, then less and
+`auto pc` makes the Tab5 connect to `pc` at once, by itself at every start, and again after a connection drops.
+`auto` alone shows the setting. It waits for Wi-Fi and, if the host is behind the VPN, for the tunnel. If it
+knows no network in range after 40 seconds, it opens the Wi-Fi screen. A refused login, or a server whose key
+doesn't match, ends it too: it would not help to try again. After a drop it tries again after 2 seconds, then less and
 less often, up to about every 30. **Any key stops it while it waits**, and you are at the console. `auto off` ends this.
 A session that ends without an error, such as `exit` after a command that worked, returns to the console. One that ends with
 an error counts as a drop: `exit` after a failed command, too, and so does a program like Claude
 Code that the server restarts. Then a key at the "Connecting" line takes you to the console.
 
-`forget-host pc.local` makes the Tab5 forget a server's saved key, for when you reinstalled the server.
+`forget-host pc.local` makes the Tab5 forget a server's saved key, for when you reinstalled the server. It also
+takes a saved name: `forget-host pc`.
 
 ### Pin a server's key
 
@@ -270,12 +294,13 @@ and it has no `vpn psk off`: only USB helps then. So first `vpn psk off` and rem
 tab5 > passphrase set
 ```
 
-encrypts this Tab5's SSH and WireGuard private keys (and the WireGuard preshared key, if there is one). From then on it asks for the passphrase at every
-start, before `auto` connects. Ctrl+C skips it: the console works, and the question comes back when a key is needed.
+encrypts this Tab5's SSH and WireGuard private keys (and the WireGuard preshared key, if there is one).
+From then on it asks for the passphrase at every start, before `auto` connects. Ctrl+C skips it, and
+`auto` this time too: the console works, and the question comes back when a key is needed.
 Passwords for `ssh` are never stored. Other commands: `passphrase` (unlock, or see if there is one),
 `passphrase off` (store the keys without one again; asks for the passphrase), `passphrase forget`.
 
-Choose a good one (at least 8 characters, and 12 or more is better: shorter ones are accepted with a warning;
+Choose a good one (8 to 128 characters, and 12 or more is better: shorter ones are accepted with a warning;
 five random words are good): somebody who has the Tab5 can
 copy the encrypted keys and try passphrases on a fast computer. Nobody can recover it. If you forget it,
 `passphrase forget` deletes the keys, the saved hosts with their known and pinned keys, `auto`, the
@@ -320,6 +345,7 @@ What goes on while it is locked:
   again for 10 seconds, enough to type the passphrase; it is at your brightness again once unlocked.
 - The text size and brightness keys still work: the brightness you choose is kept, and the lock screen dims to a
   tenth of that. Touch does nothing.
+- The text size and brightness keys still work. The scroll keys and touch do nothing.
 - If the session asks for you, the lock screen shows the orange ` ✻ ` above `Locked`, without anything of the session.
 - The **WireGuard tunnel keeps running**: its key stays in the Tab5's memory. `lock` removes the means of
   unlocking the keys again (the SSH key, a new tunnel), not the tunnel that is up.
@@ -328,9 +354,12 @@ What goes on while it is locked:
 ### What needs the passphrase
 
 With a passphrase, these ask for it first (once the Tab5 is unlocked they don't ask again): `host add`, `host rm`,
-`host pin`, `host unpin`, `forget-host`, `auto NAME`, `auto off`, `update from`, `update back`, `lock after`, `key`, `key new`
-and `vpn`. They decide whom the Tab5 trusts or where code comes from, so somebody who finds it with the console open
-(Ctrl+C at the passphrase question) can't change them. If you press Ctrl+C there, you see `Nothing has changed.`
+`host pin`, `host unpin`, `forget-host`, `auto NAME`, `auto off`, `claude user@host`, `update from`, `update back`,
+`lock after`, `key`, `key new` and `vpn`. They decide whom the Tab5 trusts or where code comes from, or use its keys,
+so somebody who finds it with the console open (Ctrl+C at the passphrase question) can't change or use them.
+If you press Ctrl+C there, you see `Nothing has changed.`, except for `host pin`, `host unpin`, `key`, `key new`
+and `vpn`: they say `The keys stay locked.` and that `passphrase` asks again. `passphrase set`, `passphrase off` and
+`usb keys on` ask for the passphrase you have now, also when unlocked.
 
 `passphrase` says `What is stored about the passphrase is damaged` if the saved lock can't be read. The keys can't be
 opened then, and nothing is stored without a lock in the meantime; `passphrase forget` starts over with new keys.
@@ -358,15 +387,20 @@ tab5 > claude me@pc.local ~/projects/demo
 tab5 > claude
 ```
 
-The first line saves where, the second reconnects later. That computer needs an SSH server, Claude Code, and ideally tmux:
+The first line saves where, the second reconnects later. Instead of `user@host` you can give the name of a saved host (`claude pc ~/projects/demo`). That computer needs an SSH server, Claude Code, and ideally tmux:
 then the session goes on when the Tab5 loses its connection, and the next `claude` continues where you were. If Claude Code
 isn't installed there, you see `Claude Code is not installed here.` Folder names may only have letters, digits and `~ / . _ -`.
 
 **When Claude needs you.** A program can ask for attention with the escape sequence that other terminals turn into
-a desktop notification, OSC 9 (`ESC ] 9 ; text ESC \`) or OSC 777. The Tab5 then shows an orange ` ✻ ` in the status
-bar and on the lock screen, and lights the keyboard's right light, until you press a key in the session. The text is
-thrown away unread, and the mark comes on at most once a second. Claude Code can send it from a
-[hook](https://docs.claude.com/en/docs/claude-code/hooks) when it stops or needs input. tmux doesn't pass the
+a desktop notification, OSC 9 (`ESC ] 9 ; text ESC \`) or OSC 777, or by ringing the terminal bell. The Tab5 then
+shows an orange ` ✻ ` in the status bar and on the lock screen, and lights the keyboard's right light, until you press
+a key in the session. The text is thrown away unread, and the mark comes on at most once a second. The bell counts
+only when nobody has typed for two seconds: a shell rings it when Tab finds nothing, vim at an Esc too many, and
+then you are there anyway.
+
+Claude Code can ring the bell when it is done or waits for you: in its `/config`, choose the terminal bell for
+notifications. tmux passes bells on, so this works inside tmux too. Claude Code can also send OSC 9 from a
+[hook](https://docs.claude.com/en/docs/claude-code/hooks) when it stops or needs input. tmux doesn't pass that
 sequence on, so the hook must write it to the terminal of the SSH session itself, not to the one tmux gives Claude Code.
 
 If that computer is Windows with WSL in "mirrored" network mode, its firewall

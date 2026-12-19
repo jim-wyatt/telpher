@@ -303,6 +303,14 @@ ssh_result_t ssh_fetch(const ssh_target_t *t, const char *command,
     return r->r;
 }
 
+// ssh.c counts each step a connection gets on with. Here a test moves it on,
+// or s_each_second() does while the trial's task runs.
+static uint32_t s_progress;
+uint32_t ssh_progress(void)
+{
+    return s_progress;
+}
+
 /* ---- Restarts ---------------------------------------------------------------- */
 // Where a restart of the Tab5 goes: the innermost step of the test that caused it.
 // A stack of static places, not pointers to local ones: each step pushes one and
@@ -1411,11 +1419,20 @@ static void t_tunnel_down(void)
     CHECK(shown("It can."));
 }
 
-// The check hangs: the trial's task sends the version back after three minutes.
+// The check hangs: nothing moves in ssh.c for a minute, and the trial's task
+// sends the version back.
 static int s_hang_s;
 static void hang(void)
 {
     if (run_task(s_hang_s) == TASK_WENT_BACK) RESTARTED(); // the Tab5 restarts
+}
+// A slow network, or someone on it who holds each answer back for almost as
+// long as ssh.c waits for it (30 s at most): every so many seconds a step
+// gets through.
+static int s_step_s, s_steps_until_s;
+static void step_now_and_then(int64_t now_s)
+{
+    if (now_s % s_step_s == 0 && now_s <= s_steps_until_s) s_progress++;
 }
 static void t_check_hangs(void)
 {
@@ -1425,22 +1442,54 @@ static void t_check_hangs(void)
     const int64_t t0 = stub_now_us;
     CHECK(trial_check());
     CHECK(s_backs == 1 && s_valid_calls == 0);
-    CHECK(stub_now_us - t0 > 180000000 && stub_now_us - t0 < 183000000);
+    CHECK(stub_now_us - t0 > 60000000 && stub_now_us - t0 < 63000000);
 }
+// Slow, but it gets on: ten minutes are no hang. A limit on the whole attempt
+// would let the network send every new version back.
 static void t_check_slow(void)
 {
     start_trial();
-    s_hang_s = 170; // slow, but not hanging
+    s_hang_s = 600;
+    s_step_s = 29;
+    s_steps_until_s = 1000;
+    s_each_second = step_now_and_then;
     reply(SSH_ENDED, s_publish_manifest, s_publish_len, hang);
     CHECK(!trial_check());
     CHECK(s_backs == 0 && shown("It can."));
     CHECK(run_task(60) == TASK_ENDED && s_valid_calls == 1);
 }
-// The time limit is per try: three slow ones in a row are not one that hangs.
+// It got on for over three minutes, then nothing more came: that one hangs.
+static void t_check_slow_then_hangs(void)
+{
+    start_trial();
+    s_hang_s = 400;
+    s_step_s = 20;
+    s_steps_until_s = 200;
+    s_each_second = step_now_and_then;
+    reply(SSH_ENDED, s_publish_manifest, 10, hang);
+    CHECK(trial_check());
+    CHECK(s_backs == 1 && s_valid_calls == 0);
+    CHECK(stub_now_us > 260000000 && stub_now_us < 263000000);
+}
+// Three slow tries in a row, each still for a while and with a pause between
+// them: the clock starts again with each try, so none hangs.
 static void t_three_slow_tries(void)
 {
     start_trial();
-    s_hang_s = 170;
+    s_hang_s = 50;
+    for (int i = 0; i < 3; i++)
+        s_replies[s_nreplies++] = (reply_t){.r = SSH_LOST, .meanwhile = hang};
+    CHECK(!trial_check());
+    CHECK(s_backs == 0 && s_fetches == 3 && shown("Could not try it out."));
+}
+// And slow ones that keep getting on: three of six minutes each.
+static void t_three_long_tries(void)
+{
+    start_trial();
+    s_hang_s = 360;
+    s_step_s = 25;
+    s_steps_until_s = 10000;
+    s_each_second = step_now_and_then;
     for (int i = 0; i < 3; i++)
         s_replies[s_nreplies++] = (reply_t){.r = SSH_LOST, .meanwhile = hang};
     CHECK(!trial_check());
@@ -1691,7 +1740,9 @@ int main(int argc, char **argv)
     RUN(t_tunnel_down);
     RUN(t_check_hangs);
     RUN(t_check_slow);
+    RUN(t_check_slow_then_hangs);
     RUN(t_three_slow_tries);
+    RUN(t_three_long_tries);
     RUN(t_good_seconds);
     RUN(t_keep_by_hand);
     RUN(t_going_back_fails);

@@ -57,7 +57,7 @@ if that goes wrong there is no way back.
 
 | What you see | What it means, what to do |
 |---|---|
-| `That doesn't look like user@host or user@host:port` | Name or port not understood. Names may only have letters, digits and `. _ - :`. |
+| `That doesn't look like user@host or user@host:port` | Not understood: the host name may only have letters, digits and `. _ -`; after a `:` comes the port, 1 to 65535. The same message appears when the user name is left empty. |
 | `The user name can have 32 characters at most.` / `The host name can have 64 characters at most.` | Longer names are refused instead of being cut short, which would connect to another computer. |
 | `First save it, with its user name: host add NAME user@address` | `auto NAME` needs a saved host with a user name. |
 | `<host>: name not found` | The name can't be resolved. Is the Tab5 on a network that knows it? `pc.local` names (mDNS) often only work on the same network; use the address, or a saved host. `ping <host>` tests it. |
@@ -76,7 +76,9 @@ if that goes wrong there is no way back.
 | `The server takes this Tab5's key, but not its signature.` | The server knows the key but refuses what the Tab5 sends. Newer servers may refuse some algorithms: open an issue with the server's version. After `key new`, the server has to know the new key. |
 | `The server doesn't go on with the login.` | No progress for 30 seconds. |
 | `Connection lost: ...` | The network or the server went away. With `auto`, it reconnects. |
-| `Connection to <host> closed.` | The session ended with an error status. |
+| `Connection to <host> closed.` | The session ended: `exit`, or a command that ended on the server. With ", the session was stopped there", something there killed it. With `auto`, only an ending with an error status counts as a drop and is tried again. |
+| `Disconnected.` | You pressed Ctrl+Alt+Del. |
+| `Stopped.` | You pressed Ctrl+C while the Tab5 was logging in. |
 | `Claude Code is not installed here.` | `claude` found no `claude` command on that computer. |
 
 If the Tab5 prints an error from the SSH library right after `Connecting to ...` (before any key question), the server and the
@@ -96,7 +98,7 @@ for an Ed25519 host key, and open an issue with the server's SSH version.
 
 | What you see | What it means |
 |---|---|
-| `--:--` in the status bar | The network hasn't told the time yet (no Wi-Fi, or no internet). |
+| `--:--` in the status bar | The clock is before 2026: neither the clock chip nor the network has given a time yet (no Wi-Fi, or no internet). |
 | `UTC` next to the time | You haven't set a zone: `tz` with your zone (see `tz`). |
 | `The network's time is ... later/earlier than this Tab5's clock, so it was not used.` | The Tab5 doesn't move its clock more than one day, and on the first start not further than 30 days after the build. Look at `date`: if the network is right, say yes there. |
 | `The network's time, ..., is earlier than this version of the app, so it was not used.` | The time on offer is before the firmware was built. Something is wrong with it. |
@@ -112,7 +114,8 @@ for an Ed25519 host key, and open an issue with the server's SSH version.
 | `There is no passphrase, so there is nothing to lock with.` | `lock` needs a passphrase: `passphrase set`. |
 | `usage: lock after MINUTES   (1 to 999) or   lock after off` | The pause has to be a whole number of minutes from 1 to 999, or `off`. |
 | `What is stored about the passphrase is damaged ...` | The saved lock can't be read (the settings memory is damaged, or another version of the app wrote it in a form this one doesn't know). The keys can't be opened, and the Tab5 won't store new ones unprotected. `passphrase forget` deletes the keys and starts over; if you just went back to an older version with `update back`, try the newer one again first. |
-| `Nothing has changed.` after Ctrl+C at `Passphrase:` | `host add`, `host rm`, `forget-host`, `auto`, `update from` and `update back` need the passphrase first (with one set). |
+| `Nothing has changed.` after Ctrl+C at `Passphrase:` | `host add`, `host rm`, `forget-host`, `auto NAME`, `auto off`, `claude user@host`, `lock after`, `update from` and `update back` need the passphrase first (with one set). So do `passphrase set`, `passphrase off` and `usb keys on`, which ask for the one you have now. |
+| `The keys stay locked. passphrase asks again.` after Ctrl+C at `Passphrase:` | The same for `host pin`, `host unpin`, `key`, `key new` and `vpn`. |
 | `It needs 8 characters at least.` | Choose a longer one. |
 | `That is short. ...` | A passphrase of less than 12 characters is accepted, but can be guessed on a fast computer. `passphrase set` again with a longer one. |
 | You forgot it | `passphrase forget` deletes the passphrase **and** the Tab5's SSH and WireGuard keys, the saved hosts with their known and pinned keys, and `auto`. New keys are made on demand (`key`, `vpn`); tell your servers and the hub, and add the hosts again. |
@@ -124,7 +127,11 @@ The messages of `update` and of the trial of a new version are explained in [upd
 | What you see | What it means |
 |---|---|
 | `Updates are off: it was built without a signing key (see docs/updates.md).` | This build has no `main/update_key.h`: [getting-started.md](getting-started.md#7-the-update-key-recommended). |
-| `Where do updates come from? update from NAME (a saved host)` | Save the server (`host add`), then `update from NAME`. |
+| `Where do updates come from? update from NAME (a saved host)` | Neither `update from` nor `auto` names a host. Save the server (`host add`), then `update from NAME`. Without it, `update` uses the host `auto` connects to. |
+| `The one on offer is older (...). Nothing to do.` | The server has an older version than the one that runs. |
+| `This version was tried before, and did not stay.` | It was installed once and then went back (or was sent back). It still asks whether to install it. |
+| `Waiting for the network, to try out this new version. Any key: later.` | A new version on trial waits up to a minute and a half for Wi-Fi and the tunnel. A key skips that, and the check runs before the next prompt. |
+| `Trying again in N s.` | The trial's check of the update server failed in a way that doesn't count against the version, so it tries again: up to three tries, after 10 and 20 seconds. |
 | `No update information from <host>.` | The server was reached, but `~/cyberdeck/manifest` isn't there, or the key may only run another command. |
 | `The update is not signed with the right key. Not installing it.` | The update was signed with a different key than the one in this build. |
 

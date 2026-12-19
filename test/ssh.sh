@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Test main/ssh.c on the PC: key, password and keyboard-interactive login (also with hostile
-# prompts, from test/ssh_server.c), host key checks, resizing, commands, a refused signature,
-# a flood of channels nobody asked for.
+# prompts, from test/ssh_server.c), host key checks, ciphers and MACs, resizing, commands, a refused signature,
+# a flood of channels nobody asked for, the end of a long output, error output sent apart.
 # Needs libsodium (after a build), sshd and libssh's headers. Without installing them system-wide:
 #   apt-get download openssh-server libssh-dev; for d in *.deb; do dpkg -x $d DIR; done
 #   DEBROOT=DIR test/ssh.sh
@@ -29,7 +29,7 @@ wait %1 %2
 mkdir -m700 "$b/set"; export SETTINGS="$b/set"
 ssh-keygen -q -t ed25519 -N "" -f "$b/host1"; ssh-keygen -q -t ed25519 -N "" -f "$b/host2"
 "$b/t" key | grep -ao 'ssh-ed25519 .* tab5' > "$b/auth"; chmod 600 "$b/auth"
-server() { # host key file
+server() { # host key file [more sshd_config lines]
     kill "$(cat "$b/pid" 2>/dev/null)" 2>/dev/null || true
     cat > "$b/conf" <<C
 Port ${PORT:-2299}
@@ -43,6 +43,7 @@ UsePAM no
 StrictModes no
 SshdSessionPath $root/usr/lib/openssh/sshd-session
 SshdAuthPath $root/usr/lib/openssh/sshd-auth
+${2:-}
 C
     "$root/usr/sbin/sshd" -f "$b/conf" -E "$b/log"; sleep 0.5
 }
@@ -93,6 +94,10 @@ for c in open(sys.argv[1], "rb").read(): s = (s * 31 + c) & 0xffffffff
 print(f"{s:08x}")' "$b/blob")
 o=$(fetch 9999999 "cat $b/blob");                 check "fetch: 3 MB of data arrive unchanged" "fetch 1, 3000000 bytes, sum $sum" "$o"
 o=$(fetch 9999999 "cat $b/nothing");              check "fetch: a command that fails" "fetch 0, 0 bytes" "$o"; check "  says that the command failed" "result 3" "$o"
+# The trial of a new version (update.c) sees a hang only when no step got somewhere for a while:
+# name, connection, key exchange, each login step, the channel, the command, the end.
+steps=$(sed -n 's/^\[progress \([0-9]*\)\]$/\1/p' <<<"$o")
+if [ "${steps:-0}" -ge 9 ]; then echo "ok   fetch: $steps steps counted as progress"; else echo "FAIL fetch: only '${steps}' steps counted as progress"; exit 1; fi
 o=$(fetch 9999999 "cat $b/blob; exit 3");         check "fetch: fails after sending everything" "fetch 0, 3000000" "$o"
 o=$(fetch 100000 "cat $b/blob");                  check "fetch: stops when told to" "fetch 0, 1" "$o"
 t0=$SECONDS; o=$(KEYS='~^c' fetch 9999999 "sleep 20; cat $b/blob")
@@ -147,6 +152,22 @@ printf '%s' "$saved" > "${kh[0]}"; pt=$("$b/t" forget 127.0.0.1 "${PORT:-2299}")
 same "  and removes its own" "$(ls "${kh[0]}" 2>/dev/null)" ""; check "  ... and says so" "\[removal 0\]" "$pt"
 pt=$("$b/t" forget 127.0.0.1 "${PORT:-2299}");    check "  then there is none" "\[removal 1\]" "$pt"
 printf '%s' "$saved" > "${kh[0]}"
+# Ciphers and MACs: each one we offer works, and a server that has none of them is refused
+# (CBC, SHA-1; aes192-ctr, which libssh would offer by default).
+for c in chacha20-poly1305@openssh.com aes256-gcm@openssh.com aes128-gcm@openssh.com aes256-ctr aes128-ctr; do
+    server "$b/host1" "Ciphers $c"; o=$(run "" "" "echo cipher-ok"); check "cipher $c: connects" "|cipher-ok" "$o"
+done
+for m in hmac-sha2-256-etm@openssh.com hmac-sha2-512-etm@openssh.com hmac-sha2-256 hmac-sha2-512; do
+    server "$b/host1" $'Ciphers aes128-ctr\nMACs '"$m"; o=$(run "" "" "echo mac-ok"); check "MAC $m: connects" "|mac-ok" "$o"
+done
+for c in aes192-ctr aes128-cbc aes256-cbc 3des-cbc; do
+    server "$b/host1" "Ciphers $c"; o=$(run "" "" "echo cipher-ok")
+    check "server with only $c: refused" "no match for method encryption" "$o"; never "|cipher-ok" "$o"
+done
+for m in hmac-sha1 hmac-sha1-etm@openssh.com umac-128-etm@openssh.com hmac-md5; do
+    server "$b/host1" $'Ciphers aes128-ctr\nMACs '"$m"; o=$(run "" "" "echo mac-ok")
+    check "server with only $m: refused" "no match for method mac" "$o"; never "|mac-ok" "$o"
+done
 kill "$(cat "$b/pid")"; sleep 0.3
 o=$(run "" "" "echo hi");                         check "no server: says so, worth retrying" "result 4" "$o"
 python3 -c 'import socket, sys
@@ -185,7 +206,9 @@ wait $!
 # are fixed, so our own server (test/ssh_server.c) takes the other side. It accepts "correct-horse-test".
 P2=$((${PORT:-2299} + 1)); pw="correct-horse-test"
 srv() { # mode
-    kill "$(cat "$b/spid" 2>/dev/null)" 2>/dev/null || true
+    local old; old=$(cat "$b/spid" 2>/dev/null || true)
+    # gone before the new one starts, or the check below may reach the old one
+    if [ -n "$old" ]; then kill "$old" 2>/dev/null || true; wait "$old" 2>/dev/null || true; fi
     "$b/srv" "$P2" "$b/host1" "$1" "$b/auth" 2>"$b/slog" & echo $! >"$b/spid"
     for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$P2) 2>/dev/null && return; sleep 0.1; done
 }
@@ -251,5 +274,15 @@ check "flood of channel requests: the session still works" "|greeting from the t
 never "flood stopped" "$(cat "$b/slog")"
 mb=$(sed -n 's/.*peak memory \([0-9]*\) MB.*/\1/p' <<<"$o")
 if [ "${mb:-999}" -lt 48 ]; then echo "ok   flood of channel requests: memory stays at $mb MB"; else echo "FAIL flood: $mb MB of memory"; exit 1; fi
+# The end of a long output while the terminal answers what it shows (a key press does the same):
+# OpenSSH sends the text and the end without waiting, so the end comes while there is still
+# text to show, and libssh then refuses to send. That alone must not end the session as lost.
+srv burst; o=$(runs "yes|$pw" "" "echo hi")
+check "the terminal answers during the end of a long output: all of it is shown" "|greeting from the test server" "$o"
+check "  and it ends normally" "result 0," "$o"; never "Connection lost" "$o"; clean "$o"
+# Error output (stderr) apart from the rest: shown, and the session still ends when the server ends it
+# (unread, it kept the session open until runs() gave up)
+srv stderr; o=$(runs "yes|$pw" "" "echo hi" || true)
+check "error output sent apart: shown" "|error output" "$o"; check "  and the session ends" "result 0," "$o"; clean "$o"
 kill "$(cat "$b/spid")"
 echo "all passed"

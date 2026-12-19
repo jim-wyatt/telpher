@@ -1106,15 +1106,18 @@ static void cmd_restart(int argc, char **argv)
 
 static void cmd_keys(int argc, char **argv)
 {
+    // clang-format off
     con_printf(C_HI "  Aa" C_0 "                     hold: Shift   tap: one capital   double tap: caps lock\n"
                C_HI "  Sym" C_0 "                    the symbol at the top right of a key\n"
                C_HI "  Sym + 1..0 - +" C_0 "         F1 .. F12\n"
                C_HI "  Sym + arrows" C_0 "           Page Up, Page Down, Home, End\n"
+               C_HI "  Sym + Backspace" C_0 "        Insert\n"
                C_HI "  Sym + Aa + up/down" C_0 "     scroll back through earlier text\n"
                C_HI "  Ctrl + Alt + + / -" C_0 "     bigger / smaller text\n"
                C_HI "  Ctrl + Alt + up/down" C_0 "   screen brightness\n"
                C_HI "  Ctrl + Alt + Del" C_0 "       drop the SSH connection\n"
                C_HI "  Alt + Enter" C_0 "            new line without sending (Claude Code)\n");
+    // clang-format on
 }
 
 static void cmd_help(int argc, char **argv)
