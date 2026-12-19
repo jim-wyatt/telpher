@@ -373,6 +373,89 @@ int main(int argc, char **argv)
     restart();
     check("and is stronger afterwards", read_lock(&now_l) && now_l.passes == LOCK_PASSES && vault_unlock(PASS) && both());
 
+    // The limits on what is stored and typed
+    fresh();
+    vault_protect(PASS);
+    char big[SECRET_MAX + 2];
+    memset(big, 'k', SECRET_MAX + 1);
+    big[SECRET_MAX + 1] = '\0';
+    check("a secret over 700 bytes: refused, the old one stays",
+          !secret_set("ssh", "key", big) && both() && !flash_has("kkkk"));
+    big[SECRET_MAX] = '\0';
+    check("700 bytes: stored, encrypted, and read back whole",
+          secret_set("ssh", "key", big) && is("ssh", "key", big) && !flash_has("kkkk"));
+    {
+        const int i = slot("vault", "ssh.key");
+        strcpy(s_flash[i].value, "AQAAAA=="); // base64, but shorter than a nonce and a tag
+        ok = secret_get("ssh", "key", s_out, sizeof(s_out)) == SECRET_BAD && !s_out[0];
+        strcpy(s_flash[i].value, "not base64!");
+        check("an encrypted one too short, or no base64: damaged",
+              ok && secret_get("ssh", "key", s_out, sizeof(s_out)) == SECRET_BAD && !s_out[0]);
+    }
+    fresh();
+    char longest[PASSPHRASE_MAX + 2];
+    memset(longest, 'p', PASSPHRASE_MAX + 1);
+    longest[PASSPHRASE_MAX + 1] = '\0';
+    check("a passphrase over 128 characters: refused, nothing changes",
+          !vault_protect(longest) && vault_state() == VAULT_OFF && both() && flash_has(PEM));
+    longest[PASSPHRASE_MAX] = '\0';
+    ok = vault_protect(longest);
+    restart();
+    check("128 characters: set, and it opens",
+          ok && !vault_unlock(PASS) && vault_unlock(longest) && both());
+
+    // The count of wrong guesses stops at 100, and an unreadable count is no count
+    fresh();
+    vault_protect(PASS);
+    setting_set("vault", "fails", "100");
+    restart();
+    ok = vault_wait_seconds() == WAIT_MAX_S;
+    s_now += WAIT_MAX_S;
+    ok = ok && !raw_unlock("wrong one") && vault_wait_seconds() == WAIT_MAX_S &&
+         !strcmp(s_flash[slot("vault", "fails")].value, "100");
+    s_now += WAIT_MAX_S;
+    check("100 wrong guesses: the count stays at 100, the wait at a minute",
+          ok && raw_unlock(PASS) && slot("vault", "fails") < 0);
+
+    // Flash that fails to write: what was there stays usable, and no key is left behind in RAM
+    fresh();
+    s_writes_left = 0;
+    ok = !vault_protect(PASS) && vault_state() == VAULT_OFF && both() && flash_has(PEM) &&
+         !memcmp(s_data_key, zero, KEY);
+    s_writes_left = 2; // both secrets are sealed, the lock is not written
+    check("setting it fails: no passphrase, the keys as they were, no key in RAM",
+          ok && !vault_protect(PASS) && vault_state() == VAULT_OFF && both() && flash_has(PEM) &&
+              flash_has(WG) && !memcmp(s_data_key, zero, KEY));
+    s_writes_left = -1;
+    check("and it can be set afterwards", vault_protect(PASS) && both() && !flash_has(PEM));
+    s_writes_left = 0;
+    check("changing it fails: the old passphrase stays",
+          !vault_protect("another passphrase") && vault_state() == VAULT_OPEN && both());
+    restart();
+    check("  and still opens", !vault_unlock("another passphrase") && vault_unlock(PASS) && both());
+    s_writes_left = 0;
+    check("off fails: still on, the keys still there",
+          !vault_off() && vault_state() == VAULT_OPEN && slot("vault", "lock") >= 0 && both());
+    s_writes_left = 0;
+    check("forget fails: still on, the keys still there",
+          !vault_forget() && vault_state() == VAULT_OPEN && both());
+    s_writes_left = -1;
+
+    // An older version made its own key while there was none in the vault. If
+    // sealing it fails, the readable one must stay: it is the only copy.
+    memset(s_flash, 0, sizeof(s_flash));
+    restart();
+    vault_protect(PASS);
+    restart();
+    setting_set("ssh", "key", "older-version");
+    s_writes_left = 2; // the count of guesses, written and cleared; then nothing
+    ok = vault_unlock(PASS) && flash_has("older-version") &&
+         secret_get("ssh", "key", s_out, sizeof(s_out)) == SECRET_NONE;
+    restart();
+    check("sealing an older version's key fails: it stays, and is sealed at the next unlock",
+          ok && vault_unlock(PASS) && is("ssh", "key", "older-version") &&
+              !flash_has("older-version"));
+
     check("power cut while setting it", power_cuts(do_protect, false));
     check("power cut while changing it", power_cuts(do_change, true));
     check("power cut while removing it", power_cuts(vault_off, true));
