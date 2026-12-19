@@ -4,6 +4,7 @@
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
 [![ESP-IDF v6.1.1](https://img.shields.io/badge/ESP--IDF-v6.1.1-red)](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32p4/)
 [![Board: M5Stack Tab5 (ESP32-P4)](https://img.shields.io/badge/board-M5Stack%20Tab5%20(ESP32--P4)-lightgrey)](https://docs.m5stack.com/en/core/Tab5)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/jim-wyatt/telpher/badge)](https://scorecard.dev/viewer/?uri=github.com/jim-wyatt/telpher)
 
 A pocket terminal: firmware that turns the [M5Stack Tab5](https://docs.m5stack.com/en/core/Tab5)
 tablet and its [keyboard](https://docs.m5stack.com/en/tab5/Tab5_Keyboard) into a console and

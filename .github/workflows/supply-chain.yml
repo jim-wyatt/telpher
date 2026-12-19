@@ -116,7 +116,11 @@ jobs:
         run: . "$IDF_PATH/export.sh" && idf.py build
       - name: Component versions are unchanged
         shell: bash
-        run: git diff --exit-code -- dependencies.lock
+        # In the container git runs as root on a folder owned by the runner: without this
+        # it treats the checkout as no repository at all.
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git diff --exit-code -- dependencies.lock
       - name: SBOM
         shell: bash
         run: |

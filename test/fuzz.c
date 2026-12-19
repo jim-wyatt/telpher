@@ -58,7 +58,7 @@ static void look(void) // what the drawing task does
     int rows, cols;
     term_cursor_t c;
     term_get_size(&rows, &cols);
-    cell_t *cells = malloc(rows * cols * sizeof(cell_t));
+    cell_t *cells = malloc((size_t)rows * cols * sizeof(cell_t));
     term_snapshot(cells, &c);
     if (c.row < 0 || c.col < 0 || (c.visible && (c.row >= rows || c.col >= cols))) {
         fprintf(stderr, "FAIL cursor at %d,%d of %d x %d: %s\n", c.row, c.col, rows, cols, s_now);
@@ -214,7 +214,7 @@ int main(int argc, char **argv)
             int rows, cols;
             term_cursor_t c;
             term_get_size(&rows, &cols);
-            cell_t *cells = malloc(rows * cols * sizeof(cell_t));
+            cell_t *cells = malloc((size_t)rows * cols * sizeof(cell_t));
             term_snapshot(cells, &c);
             const int rows_fit = 720 / font.h;
             for (int i = 0; i < rows * cols; i++) {

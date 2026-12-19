@@ -48,12 +48,18 @@ jobs:
             echo "### Sizes"
             echo '```'
             stat -c "%s %n" build/telpher.bin build/bootloader/bootloader.bin
-            . "$IDF_PATH/export.sh" >/dev/null && idf.py size 2>&1 | head -20
+            # Into a file first: head stopping early would break idf.py's pipe and fail the step.
+            . "$IDF_PATH/export.sh" >/dev/null && idf.py size >"$RUNNER_TEMP/size.txt" 2>&1
+            head -20 "$RUNNER_TEMP/size.txt"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Component versions are unchanged
         shell: bash
-        run: git diff --exit-code -- dependencies.lock
+        # In the container git runs as root on a folder owned by the runner: without this
+        # it treats the checkout as no repository at all.
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git diff --exit-code -- dependencies.lock
       # The tests on the PC compile the sources of this component
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
