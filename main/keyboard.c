@@ -86,9 +86,24 @@ static void push(const key_event_t *k)
 
 // pdMS_TO_TICKS: FreeRTOS counts time in ticks, 1 ms each here
 // (CONFIG_FREERTOS_HZ in sdkconfig.defaults).
+// The blank keys of a scrub (below) are no keys. A reader that waits while a
+// queue is wiped wakes on the first of them, as the shell waits at a higher
+// priority than the lock task that wipes: it would take the lock for a key
+// press, stop `auto` waiting to connect again, or clear a session's "needs
+// you" mark. So blanks are skipped, and the wait goes on for the rest of its time.
+static bool receive(QueueHandle_t q, key_event_t *k, uint32_t timeout_ms)
+{
+    const TickType_t start = xTaskGetTickCount(), ticks = pdMS_TO_TICKS(timeout_ms);
+    for (;;) {
+        const TickType_t gone = xTaskGetTickCount() - start;
+        if (xQueueReceive(q, k, gone < ticks ? ticks - gone : 0) != pdTRUE) return false;
+        if (k->code != KEY_NONE) return true;
+    }
+}
+
 bool keys_get(key_event_t *k, uint32_t timeout_ms)
 {
-    return xQueueReceive(s_queue, k, pdMS_TO_TICKS(timeout_ms)) == pdTRUE;
+    return receive(s_queue, k, timeout_ms);
 }
 
 bool keyboard_present(void) { return s_present; }
@@ -126,7 +141,7 @@ void keys_lock(bool on)
 
 bool keys_get_locked(key_event_t *k, uint32_t timeout_ms)
 {
-    return xQueueReceive(s_lock_queue, k, pdMS_TO_TICKS(timeout_ms)) == pdTRUE;
+    return receive(s_lock_queue, k, timeout_ms);
 }
 
 bool keys_usb_on(void) { return s_usb_on; }

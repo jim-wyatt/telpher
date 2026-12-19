@@ -695,6 +695,42 @@ static void t_scrub(void)
     CHECK(!strcmp(keys(), "ok")); // and they work as before
 }
 
+// A reader that waits while a queue is wiped: on the Tab5 the first blank of
+// the scrub wakes it. A blank is no key: it waits on for the rest of its time,
+// and gets the key that comes then, or nothing.
+static QueueHandle_t s_waited_on;
+static int s_wakes;
+static bool blank_then_key(void)
+{
+    const key_event_t blank = {0}, a = {.code = KEY_CHAR, .cp = 'a'};
+    xQueueSend(s_waited_on, ++s_wakes == 1 ? &blank : &a, 0);
+    return true;
+}
+static bool only_a_blank(void)
+{
+    const key_event_t blank = {0};
+    return ++s_wakes == 1 && xQueueSend(s_waited_on, &blank, 0) == pdTRUE;
+}
+static void t_blank_while_waiting(void)
+{
+    attached();
+    bool (*const got[])(key_event_t *, uint32_t) = {keys_get, keys_get_locked};
+    for (int i = 0; i < 2; i++) {
+        key_event_t k;
+        s_waited_on = i ? lockq() : keyq();
+        s_wakes = 0;
+        stub_on_wait = blank_then_key;
+        CHECK(got[i](&k, 1000) && k.code == KEY_CHAR && k.cp == 'a');
+        s_wakes = 0;
+        stub_on_wait = only_a_blank;
+        const int64_t before = stub_now_us;
+        CHECK(!got[i](&k, 1000));
+        // the whole second, not cut short by the blank
+        CHECK(stub_now_us - before == 1000 * 1000LL);
+        stub_on_wait = NULL;
+    }
+}
+
 /* ---- Typing over USB --------------------------------------------------------- */
 static void t_usb_keys(void)
 {
@@ -841,6 +877,7 @@ int main(void)
     RUN(t_machine_keys);
     RUN(t_lock);
     RUN(t_scrub);
+    RUN(t_blank_while_waiting);
     RUN(t_usb_keys);
     RUN(t_usb_dump);
     RUN(t_usb_locked);
