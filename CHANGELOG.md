@@ -11,6 +11,13 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 - An optional WireGuard preshared key (`vpn psk KEY`, `vpn psk off`): mixed into the handshake, it keeps recorded
   tunnel traffic safe even if Curve25519 is broken later. Kept behind the passphrase like the private key; `vpn`
   says whether there is one, never what it is.
+- A low-battery notice: at 10% without a charger, `battery low` on red next to the percent in the status bar,
+  for a minute, once. It comes again only after the battery was charged above 10%.
+
+### Changed
+
+- The lock screen dims the backlight to a tenth of your brightness (5% at the least). A key lights it for
+  10 seconds; unlocking brings your brightness back. Your brightness setting is not changed by this.
 
 ### Fixed
 

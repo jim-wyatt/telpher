@@ -10,8 +10,21 @@
 #include <stdbool.h>
 
 // Roles, not colours: screen.c picks the actual colour for each.
-// SC_CALL is the one with a background of its own: the "needs you" mark.
-typedef enum { SC_LABEL, SC_MODS, SC_CLOCK, SC_TEXT, SC_DIM, SC_WIFI, SC_OK, SC_WARN, SC_BAD, SC_CALL } status_color_t;
+// Two have a background of their own: SC_CALL, the "needs you" mark, and
+// SC_ALARM, the low-battery notice.
+typedef enum {
+    SC_LABEL,
+    SC_MODS,
+    SC_CLOCK,
+    SC_TEXT,
+    SC_DIM,
+    SC_WIFI,
+    SC_OK,
+    SC_WARN,
+    SC_BAD,
+    SC_CALL,
+    SC_ALARM
+} status_color_t;
 
 // Everything the bottom row may show. screen.c fills it in about 60 times a second.
 typedef struct {
@@ -25,6 +38,7 @@ typedef struct {
     int bars;               // signal 1..4, 0: don't show
     int battery;            // percent, -1: unknown
     bool charging;
+    bool battery_low;       // the low-battery notice is up (status_battery_warn())
     int vpn;                // 0 none, 1 down, 2 up, 3 failed
     bool locked, trial;     // keys wait for the passphrase; a new version is on trial
     bool wanted;            // a program on the server asked for you (term_attention() in term.h)
@@ -36,6 +50,16 @@ typedef struct {
     status_color_t color;
     char text[112];         // UTF-8, from outside: draw it with a decoder that copes
 } status_piece_t;
+
+// The low-battery notice, as status_layout() gives it (SC_ALARM).
+#define STATUS_BATTERY_LOW_TEXT "battery low"
+// At this many percent or fewer, without a charger, the notice comes.
+#define STATUS_BATTERY_LOW 10
+// Whether the low-battery notice is due now, for each battery reading. It
+// comes once as the battery reaches STATUS_BATTERY_LOW % without a charger,
+// and again only after the battery was charged above that. *warned keeps
+// what was already said: false at the start.
+bool status_battery_warn(bool *warned, int percent, bool charging);
 
 // The "needs you" mark, as status_layout() gives it (SC_CALL). Also on the lock screen.
 #define STATUS_WANTED " ✻ "

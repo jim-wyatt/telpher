@@ -328,6 +328,68 @@ static void statusbar_unit(void)
         for (int i = 0; i < m; i++) assert(p[i].color != SC_CALL);
     }
     printf("ok   status bar \"needs you\" mark at all three sizes, also when full\n");
+    // The low-battery notice: one piece of its own colour next to the percent,
+    // there even in a full row at all three sizes, and only when it is up.
+    {
+        status_in_t low = wanted;
+        low.battery = 9;
+        low.charging = false;
+        low.battery_low = true;
+        for (int w = 0; w < 3; w++) {
+            status_piece_t p[STATUS_MAX_PIECES];
+            const int n = status_layout(&low, COLS[w], p);
+            int notices = 0;
+            for (int i = 0; i < n; i++) {
+                const bool notice = !strcmp(p[i].text, STATUS_BATTERY_LOW_TEXT);
+                notices += notice;
+                assert(notice == (p[i].color == SC_ALARM));
+            }
+            assert(notices == 1);
+            status_row(&low, COLS[w], row, line);
+            assert(strstr(line, "battery low 9%"));
+            low.battery_low = false;
+            const int m = status_layout(&low, COLS[w], p);
+            for (int i = 0; i < m; i++)
+                assert(p[i].color != SC_ALARM);
+            low.battery_low = true;
+        }
+        // Narrower: it goes last of all, after the keys; the percent stays.
+        int gone_at = 0, keys_gone_at = 0;
+        for (int cols = 128; cols >= 30; cols--) {
+            status_row(&low, cols, row, line);
+            const bool there = strstr(line, "battery low") != NULL;
+            assert(strstr(line, "9%") && (!there || !gone_at));
+            if (!there && !gone_at) gone_at = cols;
+            if (!strstr(line, "Sym") && !keys_gone_at) keys_gone_at = cols;
+        }
+        assert(gone_at && keys_gone_at && gone_at < keys_gone_at);
+        printf("ok   status bar low-battery notice, also when full; gone last, at %d\n", gone_at);
+    }
+    // When the notice comes: at 10 % or less without a charger, once, and
+    // again only after a charge above 10 %.
+    {
+        bool warned = false;
+        assert(!status_battery_warn(&warned, 50, false));
+        assert(!status_battery_warn(&warned, 11, false));
+        assert(status_battery_warn(&warned, 10, false)); // the threshold
+        // Once
+        assert(!status_battery_warn(&warned, 10, false));
+        assert(!status_battery_warn(&warned, 9, false));
+        // A reading that wanders over 10 % is no charge
+        assert(!status_battery_warn(&warned, 11, false));
+        assert(!status_battery_warn(&warned, 10, false));
+        // A charger, but not above 10 %
+        assert(!status_battery_warn(&warned, 9, true));
+        assert(!status_battery_warn(&warned, 9, false));
+        // Charged above it: it comes again
+        assert(!status_battery_warn(&warned, 11, true));
+        assert(status_battery_warn(&warned, 10, false));
+        bool fresh = false;
+        assert(!status_battery_warn(&fresh, 5, true)); // charging at 5 %: nothing to warn about
+        assert(status_battery_warn(&fresh, 5, false)); // but the charger came off before any charge
+        assert(!status_battery_warn(&fresh, 0, false));
+        printf("ok   status bar low-battery notice: at 10 %%, once, again after a charge\n");
+    }
     // Narrower and narrower: what gives way goes in the order statusbar.c says, and
     // stays gone. The mark that a program asks for you, and the clock, stay to the end.
     {

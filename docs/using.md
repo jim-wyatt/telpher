@@ -59,7 +59,9 @@ The bottom row of the screen. **Left:** where you are: `tab5`, or `ssh user@name
 - `trial`: a new version has not yet proved itself; see [updates.md](updates.md#what-keeps-it-safe).
 - `VPN`: green when the WireGuard tunnel is up, red when it doesn't answer, grey otherwise.
 - the Wi-Fi name and signal bars,
-- the battery (`+` while charging, red below 15%),
+- the battery (`+` while charging, red below 15%). When it reaches 10% without a charger, `battery low` on red
+  stands next to it for a minute, once; it comes again only after the battery was charged above 10%.
+  A charger ends it at once,
 - the time and its zone: `--:--` until the network has told the time, and `UTC` until you set a zone with `tz`.
 
 When the row is full, names are shortened with `…` and the zone and marks go first; ` ✻ ` always stays.
@@ -302,7 +304,10 @@ What goes on while it is locked:
 - **An SSH session that is open keeps running underneath** (a Claude Code session, too), but no key reaches it and
   its picture is not drawn. After you unlock you are back in it. It is not ended, so that it survives a pause.
   If it ends or drops while locked, the Tab5 can't log in again with its key until you unlock: `auto` waits for that.
-- The text size and brightness keys still work. Touch does nothing.
+- The screen dims to a tenth of your brightness (5% at the least), so it saves the battery. A key lights it
+  again for 10 seconds, enough to type the passphrase; it is at your brightness again once unlocked.
+- The text size and brightness keys still work: the brightness you choose is kept, and the lock screen dims to a
+  tenth of that. Touch does nothing.
 - If the session asks for you, the lock screen shows the orange ` ✻ ` above `Locked`, without anything of the session.
 - The **WireGuard tunnel keeps running**: its key stays in the Tab5's memory. `lock` removes the means of
   unlocking the keys again (the SSH key, a new tunnel), not the tunnel that is up.
