@@ -6,6 +6,11 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 
 ## [Unreleased]
 
+### Fixed
+
+- Locking no longer counts as a key press: when the Tab5 locked itself, `auto` stopped
+  trying to connect again, and a session's "needs you" mark was cleared before the lock screen could show it.
+
 ## [0.2.0] - 2026-12-19
 
 ### Added
