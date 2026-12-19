@@ -216,25 +216,10 @@ static void vpn_task(void *arg)
     }
 }
 
-// libsodium knows no random source on this chip and aborts without one.
-// libsodium is the cryptography library behind the keys here and in vault.c,
-// manifest.c and update.c; this hands it the chip's random number generator.
-static const char *rng_name(void) { return "esp32p4"; }
-static uint32_t rng_word(void) { return esp_random(); }
-static void rng_fill(void *buf, size_t n) { esp_fill_random(buf, n); }
-static randombytes_implementation s_rng = {.implementation_name = rng_name, .random = rng_word, .buf = rng_fill};
-
-// Called once by main.c, before the console starts. Note that this also sets
-// up libsodium for the whole app: vault.c and the others need it to have a
-// random source, and nothing else calls sodium_init().
+// Called once by main.c, before the console starts. libsodium is already set
+// up by then (main.c).
 void vpn_start(void)
 {
-    randombytes_set_implementation(&s_rng);
-    if (sodium_init() < 0) {
-        ESP_LOGE(TAG, "libsodium did not start");
-        s_state = VPN_FAILED;
-        return;
-    }
     // 6 KB of stack, priority 4 (higher numbers run first when several tasks
     // are ready). The encryption itself runs in the TCP/IP task, not here.
     if (xTaskCreate(vpn_task, "vpn", 6144, NULL, 4, NULL) != pdPASS) s_state = VPN_FAILED;

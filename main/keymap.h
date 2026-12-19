@@ -18,11 +18,11 @@
 typedef enum { SHIFT_OFF, SHIFT_ONCE, SHIFT_HELD, SHIFT_LOCK } shift_state_t;
 
 // Feed one raw event from the keyboard. Returns true and fills `out` when
-// it produces a key to act on. now_ms: a clock in milliseconds, for double
+// it produces a key to act on. now: a clock in milliseconds, for double
 // taps and key repeat (passed in, so that tests can choose the time).
-bool keymap_event(int row, int col, bool pressed, uint32_t now_ms, key_event_t *out);
+bool keymap_event(int row, int col, bool pressed, uint32_t now, key_event_t *out);
 // Call often (keyboard.c: every 5 ms): returns true when a held key repeats.
-bool keymap_repeat(uint32_t now_ms, key_event_t *out);
+bool keymap_repeat(uint32_t now, key_event_t *out);
 void keymap_release_all(void);           // the keyboard was unplugged
 // For the status bar (screen.c) and the keyboard's light (keyboard.c):
 shift_state_t keymap_shift(void);

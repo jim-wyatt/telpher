@@ -14,6 +14,7 @@
 #include <string.h>
 
 #include "app.h"
+#include "statusbar.h"
 
 #define MAX_ROWS 28
 // One line of the list. A remembered network that is not in range has only a name.
@@ -62,9 +63,8 @@ static void draw(const char *message)
     else con_printf("  %s\n\n", net.state == NET_JOINING ? "Connecting..." : "Not connected");
     for (int i = s_top; i < s_n && i < s_top + room; i++) {
         const item_t *it = &s_items[i];
-        const int r = it->ap.rssi;
         const bool here = net.state == NET_UP && !strcmp(it->ap.ssid, net.ssid);
-        const char *bars = !it->in_range ? "    " : r > -55 ? "▂▄▆█" : r > -67 ? "▂▄▆ " : r > -78 ? "▂▄  " : "▂   ";
+        const char *bars = !it->in_range ? "    " : (const char *[]){"▂   ", "▂▄  ", "▂▄▆ ", "▂▄▆█"}[status_bars(it->ap.rssi) - 1]; // same thresholds as the status bar
         con_printf("%s %s %s  %-32s  %-9s%s" C_0 "\x1b[K\n", i == s_pick ? "\x1b[7m >" : "  ", here ? "●" : " ", bars, it->ap.ssid,
                    !it->in_range ? "" : it->ap.open ? "open" : "password", it->saved ? it->in_range ? "remembered" : "remembered, not in range" : "");
     }
@@ -98,9 +98,7 @@ static void connect_to(const char *ssid, bool open, bool saved, bool hidden)
     memset(pass, 0, sizeof(pass));
     if (ok) snprintf(msg, sizeof(msg), C_OK "Connected to %s." C_0 " It will be used again whenever it is in range.", ssid);
     else snprintf(msg, sizeof(msg), C_ERR "Could not connect to %s:" C_0 " %s", ssid, net_problem());
-    const int keep = s_pick;
     if (ok) collect();
-    else s_pick = keep;
     draw(msg);
 }
 

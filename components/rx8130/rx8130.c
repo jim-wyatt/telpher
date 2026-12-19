@@ -186,7 +186,8 @@ esp_err_t rx8130_get_time(rx8130_handle_t rtc, struct tm *utc)
     bool sane = utc->tm_sec < 60 && utc->tm_min < 60 && utc->tm_hour < 24 &&
                 month >= 1 && month <= 12 && utc->tm_mday >= 1 &&
                 utc->tm_mday <= days_in_month(year, month) &&
-                (r[6] & 0x0F) <= 9 && (r[0] & 0x0F) <= 9 && (r[4] & 0x0F) <= 9;
+                (r[0] & 0x0F) <= 9 && (r[1] & 0x0F) <= 9 && (r[2] & 0x0F) <= 9 &&
+                (r[4] & 0x0F) <= 9 && (r[5] & 0x0F) <= 9 && (r[6] & 0x0F) <= 9;
     if (!sane) {
         return ESP_ERR_INVALID_RESPONSE;
     }

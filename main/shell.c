@@ -28,6 +28,7 @@
 #include "esp_chip_info.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_private/esp_clk.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -743,8 +744,11 @@ static void cmd_claude(int argc, char **argv)
 {
     char where[110], dir[100], command[640];
     if (argc >= 2) {
-        setting_set(MY_SETTINGS, "claude", argv[1]);
-        setting_set(MY_SETTINGS, "claude_dir", argc >= 3 ? argv[2] : NULL);
+        if (!owner()) return; // it decides which computer this Tab5 connects to
+        if (!setting_set(MY_SETTINGS, "claude", argv[1]) || !setting_set(MY_SETTINGS, "claude_dir", argc >= 3 ? argv[2] : NULL)) {
+            con_printf(C_ERR "Could not save that." C_0 "\n");
+            return;
+        }
     }
     if (!setting_get(MY_SETTINGS, "claude", where, sizeof(where))) {
         con_printf("Runs Claude Code on another computer over SSH, and remembers where:\n"
@@ -825,7 +829,7 @@ static void cmd_info(int argc, char **argv)
     const char *L[] = {" ▗▄▄▄▄▄▄▄▄▄▖ ", " ▐ >_      ▌ ", " ▐         ▌ ", " ▝▀▀▀▀▀▀▀▀▀▘ ", " ▟▒▒▒▒▒▒▒▒▒▙ ", " ▜▒▒▒▒▒▒▒▒▒▛ ", "             ", "             "};
 #define ROW(i, label, ...) do { con_printf("\x1b[38;2;255;112;67m%s" C_0 "  " C_HI "%-9s" C_0, L[i], label); con_printf(__VA_ARGS__); con_printf("\n"); } while (0)
     ROW(0, "board", "M5Stack Tab5, keyboard %s", keyboard_present() ? "attached" : "not attached");
-    ROW(1, "chip", "ESP32-P4 rev %d.%d, %d cores, 360 MHz", chip.revision / 100, chip.revision % 100, chip.cores);
+    ROW(1, "chip", "ESP32-P4 rev %d.%d, %d cores, %d MHz", chip.revision / 100, chip.revision % 100, chip.cores, esp_clk_cpu_freq() / 1000000);
     ROW(2, "memory", "%u KB internal and %.1f MB PSRAM free", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1024,
         heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1048576.0);
     ROW(3, "screen", "%d x %d characters (%s font)", cols, rows, screen_font_name());
@@ -933,7 +937,7 @@ static const command_t COMMANDS[] = {
     {"host", "[add | rm | pin | unpin ...]", "saved hosts, pinned server keys", cmd_host},
     {"key", "[new]", "this Tab5's public key, to log in without a password", cmd_key},
     {"passphrase", "[set | off | forget]", "protect this Tab5's keys", cmd_passphrase},
-    {"lock", "[after MINUTES | off]", "lock now, or after a pause", cmd_lock},
+    {"lock", "[after MINUTES|off]", "lock now, or after a pause", cmd_lock},
     {"usb", "keys [on | off]", "typing over the USB cable", cmd_usb},
     {"forget-host", "host[:port]", "accept a server's new identity", cmd_forget_host},
     {"wifi", "", "Wi-Fi settings", cmd_wifi},

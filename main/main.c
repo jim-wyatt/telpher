@@ -20,8 +20,11 @@
  * with its own stack), and returning from app_main() ends only that first
  * task, not the program.
  */
+#include <sodium.h>
+
 #include "app.h"
 #include "esp_log.h"
+#include "esp_random.h"
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -37,9 +40,19 @@ static void log_stacks_later(void *arg)
     vTaskDelete(NULL);
 }
 
+// libsodium (the cryptography library behind the vault, the update check and
+// the VPN) knows no random source on this chip and aborts without one. It is
+// set up here, before any of them, and not by whichever of them starts first.
+static const char *rng_name(void) { return "esp32p4"; }
+static uint32_t rng_word(void) { return esp_random(); }
+static void rng_fill(void *buf, size_t n) { esp_fill_random(buf, n); }
+static randombytes_implementation s_rng = {.implementation_name = rng_name, .random = rng_word, .buf = rng_fill};
+
 // The order matters: see the comment on each line.
 void app_main(void)
 {
+    randombytes_set_implementation(&s_rng); // before the first sodium_init()
+    if (sodium_init() < 0) ESP_LOGE("main", "libsodium did not start");
     board_init();                 // first: it resets the chip that also powers the Wi-Fi
     update_start();               // a new version is on trial until screen, Wi-Fi and tunnel work
     if (!screen_start()) {

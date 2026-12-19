@@ -58,13 +58,11 @@ for f in files:
         for m in mail.findall(text):
             if m != "user@host" and not m.startswith("user@host"): problems.append(f"{ms} ms: mail {m!r}")
         if ip.search(text): problems.append(f"{ms} ms: address {ip.search(text).group()!r}")
-        if verbose and n in (1, ) : pass
     if len(set(map(len, last))) != 1 or len(last) != d["rows"]: problems.append("size")
     print(f"{f.name}: {d['cols']}x{d['rows']} font {d['font']} {len(d['frames'])} frames {d['ms']} ms raw {len(raw)} gz {gz}",
           "OK" if not problems else problems[:5])
     bad += bool(problems)
     if verbose:
         print("\n".join(l.rstrip() for l in last).rstrip()); print("-" * 20)
-    f.with_suffix(".chars").write_text("") if False else None
     print("   non-ASCII:", "".join(sorted(c for c in chars if ord(c) > 126)) or "none")
 sys.exit(1 if bad else 0)

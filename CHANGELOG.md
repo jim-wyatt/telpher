@@ -49,6 +49,11 @@ There is no release yet.
 
 ### Fixed
 
+- `claude user@host` asks for the passphrase, like `auto` and `host add`, before it
+  changes which computer the Tab5 connects to.
+- A CR LF typed over USB counts as one Enter; the Wi-Fi screen and the status bar
+  show the same signal bars; `info` reads the real CPU speed; libsodium is set up
+  at start rather than by the VPN; the real-time clock's time is checked digit by digit.
 - A terminal over-read after ESC, and an unsafe shift in the DECRQSS request.
 - A message when the settings were lost; the unused stack of every task is logged.
 - Decoding of UTF-8 from outside in the status bar.

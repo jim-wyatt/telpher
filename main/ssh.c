@@ -269,7 +269,7 @@ static bool check_host(ssh_session s, const ssh_target_t *t)
             con_printf("\n" C_ERR "THE SERVER'S KEY HAS CHANGED" C_0 " - not connecting.\n"
                        "Either the server was reinstalled, or something is pretending to be it.\n"
                        "  saved: %s\n  now:   %s\n"
-                       "If you expected this: forget-host %s%s", known, fp, t->host, "");
+                       "If you expected this: forget-host %s", known, fp, t->host);
             if (t->port != 22) con_printf(":%d", t->port);
             con_printf("\n");
         }

@@ -38,7 +38,9 @@ static void on_end(esp_ping_handle_t h, void *q) { report(h, q, -1); }
 
 void ping_run(const char *host)
 {
-    struct addrinfo hints = {.ai_family = AF_INET, .ai_socktype = SOCK_STREAM}, *res = NULL;
+    // Only the address is wanted, and a ping is no stream: no socket type, so
+    // that nothing is asked for that doesn't fit.
+    struct addrinfo hints = {.ai_family = AF_INET}, *res = NULL;
     if (getaddrinfo(host, NULL, &hints, &res) != 0 || !res) {
         con_printf("%s: name not found\n", host);
         return;

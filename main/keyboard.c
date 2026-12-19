@@ -221,6 +221,7 @@ static void serial_task(void *arg)
     int esc = 0;                 // 1: after ESC, 2: after ESC [ or ESC O
     uint32_t num = 0, mod = 0;   // ESC [ num ; mod letter
     bool second = false;
+    bool after_cr = false;       // a sender of CR LF would otherwise press Enter twice
     for (;;) {
         const int n = usb_serial_jtag_read_bytes(b, sizeof(b), esc == 1 ? pdMS_TO_TICKS(30) : portMAX_DELAY);
         if (n == 0 && esc == 1) { // a lone ESC
@@ -235,6 +236,9 @@ static void serial_task(void *arg)
         for (int i = 0; i < n; i++) {
             const uint8_t c = b[i];
             key_event_t k = {0};
+            const bool lf_of_crlf = c == '\n' && after_cr;
+            after_cr = c == '\r' && esc == 0;
+            if (lf_of_crlf) continue;
             if (esc == 1) {
                 if (c == '[' || c == 'O') { esc = 2; num = mod = 0; second = false; continue; }
                 esc = 0;
