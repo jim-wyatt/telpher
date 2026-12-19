@@ -48,3 +48,6 @@ int status_layout(const status_in_t *in, int cols, status_piece_t *out);
 // The signal bar for an RSSI in dBm: 1..4. RSSI is the Wi-Fi signal strength
 // the radio reports: about -50 is strong, -80 weak.
 int status_bars(int rssi);
+// The same as four columns of rising bars, "▂▄  " for 2: the Wi-Fi screen
+// (wifi_ui.c) shows it for every network, matching the bottom row.
+const char *status_bars_text(int rssi);

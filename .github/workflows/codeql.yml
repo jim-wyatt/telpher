@@ -54,11 +54,11 @@ jobs:
           sudo apt-get install -y --no-install-recommends libssh-dev
           uv run --no-project --with idf-component-manager==3.1.2 tools/fetch_component.py esphome/libsodium managed_components/esphome__libsodium
           na=managed_components/esphome__libsodium
-          inc=(-Imain -Itest/stubs -Icomponents/libvterm/include -Icomponents/libvterm/src
+          inc=(-Imain -Itest/stubs -Icomponents/rx8130 -Icomponents/libvterm/include -Icomponents/libvterm/src
                -I"$na/port_include" -I"$na/port_include/sodium"
                -I"$na/libsodium/src/libsodium/include" -I"$na/libsodium/src/libsodium/include/sodium")
           mkdir -p "$RUNNER_TEMP/o"
-          for f in main/{term,render,keymap,clock_rule,statusbar,manifest,ssh,vault,shell}.c components/libvterm/src/*.c; do
+          for f in main/{term,render,keymap,clock_rule,statusbar,gesture,usbkeys,manifest,ssh,vault,shell}.c components/rx8130/rx8130_decode.c components/libvterm/src/*.c; do
             gcc -funsigned-char -O1 -g -w "${inc[@]}" -c "$f" -o "$RUNNER_TEMP/o/$(basename "$f").o"
           done
       - name: Analyze

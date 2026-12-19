@@ -25,6 +25,7 @@
  * start with '|' are the terminal's text afterwards, as the screen showed it.
  */
 #include <dirent.h>
+#include <errno.h>
 #include <sys/resource.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -142,6 +143,18 @@ static int open_files(void)
     if (d) closedir(d);
     return n;
 }
+// ssh.c's own close() calls come here (test/ssh.sh links with --wrap=close).
+// Closing a socket that is closed already is a bug even when nothing happens
+// here: on the Tab5 another task may have opened a socket with that number in
+// the meantime, and that one would be closed.
+int __real_close(int fd);
+int __wrap_close(int fd)
+{
+    const int r = __real_close(fd);
+    if (r != 0 && errno == EBADF) printf("[CLOSED TWICE: socket %d]\n", fd);
+    return r;
+}
+
 static void leaks(int before)
 {
     const int now = open_files();

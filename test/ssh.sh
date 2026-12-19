@@ -19,11 +19,11 @@ na="$l/managed_components/esphome__libsodium"
 trap 'kill $(cat "$b/pid" "$b/spid" 2>/dev/null) 2>/dev/null || true; rm -rf "$b"' EXIT
 gcc -O1 -g -w -DLOGIN_S=3 -I"$l/main" -I"$l/components/libvterm/include" -I"$l/components/libvterm/src" -I"$root/usr/include" \
     -DQUIET_S=3 -I"$na/port_include" -I"$na/port_include/sodium" -I"$na/libsodium/src/libsodium/include" -I"$na/libsodium/src/libsodium/include/sodium" \
-    "$here/ssh_test.c" "$l"/main/{ssh,term,vault}.c "$l"/components/libvterm/src/*.c -l:libssh.so.4 -l:libsodium.so.23 -lpthread -o "$b/t"
+    "$here/ssh_test.c" "$l"/main/{ssh,term,vault}.c "$l"/components/libvterm/src/*.c -l:libssh.so.4 -l:libsodium.so.23 -lpthread -Wl,--wrap=close -o "$b/t"
 # The same client and our own server again, with the sanitizers: for what servers send us
 gcc -O1 -g -w -DLOGIN_S=3 -fsanitize=address,undefined -fno-sanitize-recover=undefined -I"$l/main" -I"$l/components/libvterm/include" -I"$l/components/libvterm/src" -I"$root/usr/include" \
     -DQUIET_S=3 -I"$na/port_include" -I"$na/port_include/sodium" -I"$na/libsodium/src/libsodium/include" -I"$na/libsodium/src/libsodium/include/sodium" \
-    "$here/ssh_test.c" "$l"/main/{ssh,term,vault}.c "$l"/components/libvterm/src/*.c -l:libssh.so.4 -l:libsodium.so.23 -lpthread -o "$b/ta" &
+    "$here/ssh_test.c" "$l"/main/{ssh,term,vault}.c "$l"/components/libvterm/src/*.c -l:libssh.so.4 -l:libsodium.so.23 -lpthread -Wl,--wrap=close -o "$b/ta" &
 gcc -O1 -g -Wall -Wno-deprecated-declarations -fsanitize=address,undefined -I"$root/usr/include" "$here/ssh_server.c" -l:libssh.so.4 -o "$b/srv" &
 wait %1 %2
 mkdir -m700 "$b/set"; export SETTINGS="$b/set"
@@ -48,6 +48,7 @@ C
 }
 run() { timeout 30 "$b/t" run "$USER" "${PORT:-2299}" "$@" 2>&1 | sed 's/\x1b\[[0-9;]*m//g'; }
 check() { if grep -aq "^\[LEAK" <<<"$3"; then echo "FAIL $1: a session left a file open"; grep -a "^\[LEAK" <<<"$3"; exit 1; fi
+    if grep -aq "^\[CLOSED TWICE" <<<"$3"; then echo "FAIL $1: a socket was closed twice"; grep -a "^\[CLOSED TWICE" <<<"$3"; exit 1; fi
     if grep -aq -- "$2" <<<"$3"; then echo "ok   $1"; else echo "FAIL $1"; echo "$3" | grep -av "^\[20" | head -60; tail -5 "$b/log"; exit 1; fi; }
 never() { if grep -aqF -- "$1" <<<"$2"; then echo "FAIL this must not happen: $1"; echo "$2" | grep -av "^\[20" | head -40; exit 1; fi; }
 server "$b/host1"
