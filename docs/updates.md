@@ -26,10 +26,11 @@ On your computer you need ESP-IDF activated (the script publishing runs `idf.py`
 Python 3, `openssl` 3 and an `ssh` command. Publishing has been used on Linux; on macOS it
 should work, and on Windows use WSL.
 
-1. `tools/publish.py --key` makes the signing key,
-   `~/.config/tab5/cyberdeck-signing.pem`. Keep it private and **back it up**:
-   without it the Tab5 can only be updated over USB. The public half goes into
-   `main/update_key.h`, which git ignores.
+1. `tools/publish.py --key` asks for a passphrase (at least 12 characters) and makes the signing key,
+   `~/.config/tab5/cyberdeck-signing.pem`, encrypted with it. Keep it private and **back it up**,
+   and don't lose the passphrase: without them the Tab5 can only be updated over USB. The public half goes into
+   `main/update_key.h`, which git ignores. (A key made by an older version of the script has no
+   passphrase; the script prints the one `openssl` command that adds it.)
 2. `idf.py flash` over USB, so that the Tab5 knows that public half. Saved
    networks, hosts and keys stay.
 3. Put the arguments `ssh` needs to reach your server into
@@ -47,9 +48,12 @@ On your computer, with ESP-IDF activated:
 tools/publish.py "what is new"
 ```
 
-The note is up to 80 plain characters; the Tab5 shows it. The script builds the firmware (the version is the
-UTC time, such as `20261218.204512`), signs it, and uploads both files. It ends with
-`Published <version>, <size> KB. On the Tab5: update`. Then type `update` on the Tab5:
+The note is up to 80 plain characters; the Tab5 shows it. The script needs a **clean git tree** (commit your
+changes first; files git doesn't know don't count), so that what the Tab5 runs is what a commit contains.
+It builds the firmware (the version is the UTC time, such as `20261218.204512`), then asks for the key's passphrase (only
+after the build, so that nothing the build runs can see it), signs, and uploads both files. It ends with
+`Published <version>, <size> KB, from commit <hash> (clean tree). On the Tab5: update` and adds a line
+to `~/.config/tab5/published.log`. Then type `update` on the Tab5:
 it prints `New version <version>, <size> KB: <your note>` and asks `Install it and restart? (yes/no)`.
 The download is just under 3 MB; over Wi-Fi and WireGuard it takes about a minute and a half,
 and Ctrl+C stops it without harm. When there is nothing new it says `That is the newest there is.`

@@ -45,7 +45,7 @@ The bottom row of the screen. **Left:** where you are: `tab5`, or `ssh user@name
 **Middle:** the modifier keys that are on (Shift, Ctrl, Alt, Sym), or how far you have scrolled back.
 **Right,** from the inside out:
 
-- `locked`: the keys wait for your [passphrase](#5-the-passphrase).
+- `locked`: the keys wait for your [passphrase](#5-the-passphrase) (also while the lock screen is up).
 - `trial`: a new version has not yet proved itself; see [updates.md](updates.md#what-keeps-it-safe).
 - `VPN`: green when the WireGuard tunnel is up, red when it doesn't answer, grey otherwise.
 - the Wi-Fi name and signal bars,
@@ -154,7 +154,8 @@ tab5 > auto pc
 ```
 
 `host add NAME user@address[:port]` saves a host (names up to 15 characters); `host` lists them, `host rm NAME`
-removes one. `ssh pc` then needs only the name.
+removes one. `ssh pc` then needs only the name. A user name can have 32 characters and a host name 64; longer ones
+are refused (`The user name can have 32 characters at most.`), not cut short.
 
 `auto pc` makes the Tab5 connect to `pc` by itself at every start, and again after a connection drops. It waits for
 Wi-Fi and, if the host is behind the VPN, for the tunnel. After a drop it tries again after 2 seconds, then less and
@@ -185,8 +186,7 @@ Instead of the `AAAA...` part you can also give the fingerprint, `SHA256:...`
 (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` prints it). From then on the Tab5 accepts only that key from
 that server, never asks, and refuses with `NOT THE PINNED KEY - not connecting.` otherwise. It also asks the server
 for that type of key only, so the server can't offer another of its keys instead. `host` lists the pins;
-`forget-host` leaves them alone; `host unpin pc` removes one. With a [passphrase](#5-the-passphrase), pinning and
-unpinning ask for it.
+`forget-host` leaves them alone; `host unpin pc` removes one.
 
 ## 4. WireGuard
 
@@ -223,10 +223,72 @@ start, before `auto` connects. Ctrl+C skips it: the console works, and the quest
 Passwords for `ssh` are never stored. Other commands: `passphrase` (unlock, or see if there is one),
 `passphrase off` (store the keys without one again; asks for the passphrase), `passphrase forget`.
 
-Choose a good one (at least 8 characters; five random words are good): somebody who has the Tab5 can
+Choose a good one (at least 8 characters, and 12 or more is better: shorter ones are accepted with a warning;
+five random words are good): somebody who has the Tab5 can
 copy the encrypted keys and try passphrases on a fast computer. Nobody can recover it. If you forget it,
 `passphrase forget` deletes the keys, and you add the new ones to your servers and the hub. Checking it takes the Tab5
-about two seconds, on purpose.
+about three seconds, on purpose. (A passphrase set with an earlier version of this firmware is made as strong as a new one
+the next time you unlock it, which takes a few seconds longer once.)
+
+### Wrong guesses wait
+
+After a wrong passphrase the next guess has to wait: 2 seconds, then 4, 8, 16, 32 and at most 60. The Tab5 says
+`Wrong guesses make the next one wait: 8 s...`. The count is kept in flash, so restarting the Tab5 does not
+start it again, and it applies to every question for the passphrase, also to somebody typing over the USB cable. The
+right passphrase resets it.
+
+### Lock again
+
+Unlocked keys stay unlocked until you lock them:
+
+```text
+tab5 > lock
+```
+
+The screen shows only `Locked` and `Passphrase:`; every key goes to that question, until the right passphrase is typed
+(Backspace corrects, Ctrl+U or Ctrl+C starts again). The Tab5 locks itself like this after **15 minutes without a key
+press**, if there is a passphrase:
+
+```text
+tab5 > lock after 5       lock after 5 minutes (1 to 999)
+tab5 > lock after off     never by itself
+tab5 > lock after         what it is now
+```
+
+Without a passphrase `lock` says so and does nothing. Changing `lock after` asks for the passphrase.
+
+What goes on while it is locked:
+
+- **An SSH session that is open keeps running underneath** (a Claude Code session, too), but no key reaches it and
+  its picture is not drawn. After you unlock you are back in it. It is not ended, so that it survives a pause.
+  If it ends or drops while locked, the Tab5 can't log in again with its key until you unlock: `auto` waits for that.
+- The text size and brightness keys still work.
+- The **WireGuard tunnel keeps running**: its key stays in the Tab5's memory. `lock` removes the means of
+  unlocking the keys again (the SSH key, a new tunnel), not the tunnel that is up.
+- The screen dump over USB (Ctrl+T) is silent while locked.
+
+### What needs the passphrase
+
+With a passphrase, these ask for it first (once the Tab5 is unlocked they don't ask again): `host add`, `host rm`,
+`host pin`, `host unpin`, `forget-host`, `auto NAME`, `auto off`, `update from`, `update back`, `lock after`, `key`, `key new`
+and `vpn`. They decide whom the Tab5 trusts or where code comes from, so somebody who finds it with the console open
+(Ctrl+C at the passphrase question) can't change them. If you press Ctrl+C there, you see `Nothing has changed.`
+
+`passphrase` says `What is stored about the passphrase is damaged` if the saved lock can't be read. The keys can't be
+opened then, and nothing is stored without a lock in the meantime; `passphrase forget` starts over with new keys.
+
+### Typing over USB
+
+With the Tab5 connected by USB, a program on that computer can type on it (this is how `test/deck.py` works) and
+read its screen (Ctrl+T). If you don't want that:
+
+```text
+tab5 > usb keys off
+```
+
+stops it: nothing typed over the cable is accepted, and the screen can't be read over it. The keyboard works as before.
+To switch it on again, type `usb keys on` on the Tab5's keyboard; with a passphrase it asks for it. `usb keys` says which it is.
+This doesn't keep somebody out who has the Tab5 in hand: flashing over USB still works (see [SECURITY.md](../SECURITY.md)).
 
 ## 6. Claude Code
 

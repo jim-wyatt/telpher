@@ -30,6 +30,15 @@ bool keyboard_present(void);
 // Next key, waiting up to timeout_ms. Scrolling, font size and brightness
 // keys are handled inside and never returned.
 bool keys_get(key_event_t *k, uint32_t timeout_ms);
+uint32_t keys_idle_ms(void);              // since the last key, from the keyboard or over USB
+// The lock screen: while on, keys go only to keys_get_locked(), never to the
+// console or a session, and the USB screen dump stays silent.
+void keys_lock(bool on);
+bool keys_get_locked(key_event_t *k, uint32_t timeout_ms);
+void keys_scrub(void);                    // write over keys that were typed (a passphrase)
+// Typing over USB (and the screen dump). Off: a computer on the cable can't type.
+bool keys_usb_on(void);
+void keys_usb(bool on);                   // also remembered
 
 /* ---- screen.c ----------------------------------------------------------- */
 bool screen_start(void);
@@ -38,6 +47,9 @@ void screen_flip(void);                   // turn the picture by 180 degrees
 int screen_brightness(int delta);         // returns the new value in percent
 void status_left(const char *text);       // left side of the status bar
 const char *screen_font_name(void);
+// Hide the console behind these lines of text (separated by \n), centred. NULL:
+// show it again. A session goes on running underneath; the picture is not drawn.
+void screen_cover(const char *text);
 
 /* ---- net.c -------------------------------------------------------------- */
 typedef enum { NET_OFF, NET_STARTING, NET_IDLE, NET_JOINING, NET_UP, NET_FAILED } net_state_t;
@@ -81,6 +93,9 @@ void board_set_tz(const char *tz);
 // Settings in NVS. Strings; get returns false (and "") if not set.
 bool setting_get(const char *ns, const char *key, char *out, size_t cap);
 bool setting_set(const char *ns, const char *key, const char *value); // NULL: erase. False: not saved
+// Is there such a setting, even one that setting_get() can't read (too long,
+// another type, flash trouble)? False only when it is certainly not there.
+bool setting_exists(const char *ns, const char *key);
 int setting_get_int(const char *key, int fallback);
 void setting_set_int(const char *key, int value);
 void setting_purge(const char *ns);        // overwrite what was erased there before: it stays readable otherwise
@@ -89,6 +104,9 @@ void setting_each(const char *ns, void (*fn)(const char *key, const char *value)
 /* ---- shell.c ------------------------------------------------------------ */
 void shell_task(void *arg);
 bool shell_running(void);                 // the console has started
+// Make sure the keys can be used, asking for the passphrase if there is one.
+// For what decides whom to trust (updates, host keys). false: not unlocked.
+bool shell_unlock(void);
 void con_printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 // Ask for a line. mask: show nothing while typing. false: Ctrl+C / Ctrl+D,
 // or questions are off.

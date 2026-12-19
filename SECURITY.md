@@ -59,8 +59,13 @@ so that we can update or work around it.
 
 - Whoever builds and flashes a Tab5 makes their own signing key
   (`tools/publish.py --key`). Its public half is compiled into that Tab5's
-  firmware; the private half stays on their computer. There is no project-wide
-  key, and none is in this repository, in CI or in a GitHub secret.
+  firmware; the private half stays on their computer, encrypted with a
+  passphrase that `tools/publish.py` asks for only after the build has finished
+  (so nothing the build runs can see it). It signs only a clean git tree and
+  prints the commit it signed. A key made by an older version of the script is
+  not encrypted; the script prints the `openssl` command that encrypts it.
+  There is no project-wide key, and none is in this repository, in CI or in a
+  GitHub secret.
 - An update is a manifest with an Ed25519 signature and the SHA-256 of the
   image. The Tab5 installs nothing that isn't signed with its own key or isn't
   newer than the version it runs. The server only stores files and is not
@@ -76,9 +81,56 @@ so that we can update or work around it.
 ## What the passphrase protects
 
 If you set a passphrase (`passphrase set`), the SSH and WireGuard private keys
-are stored encrypted (Argon2id, then ChaCha20-Poly1305). Someone who finds the
-Tab5 and reads its flash over USB can't use them without guessing the
-passphrase.
+are stored encrypted (Argon2id with 16 MB and three passes, about 3 seconds on
+the Tab5, then ChaCha20-Poly1305). Someone who finds the Tab5 and reads its
+flash over USB can't use them without guessing the passphrase. Passphrases of
+less than 12 characters are accepted with a warning.
+
+Guessing on the Tab5 itself is slowed down: after each wrong passphrase the
+next guess waits 2, 4, 8 ... up to 60 seconds. The count is kept in flash and
+the wait applies again after a restart, so pulling the plug gains nothing. It
+covers every way of typing (the keyboard and the USB cable).
+
+**Locking again.** `lock`, or 15 minutes without a key press (`lock after`),
+removes the unlocked data key from RAM, hides the console behind a lock screen
+and sends every key to it until the passphrase is typed. Also:
+
+- An SSH session that was open **keeps running** underneath, so a Claude Code
+  session survives. No key reaches it and its picture is not drawn, but the
+  session itself is not ended: a program that prints something or a server that
+  asks for something goes on without you. Its key was used at login and isn't
+  needed again. If it drops while locked it can't log in again with the key until
+  you unlock.
+- The **WireGuard tunnel keeps running, and its private key stays in RAM**
+  (the tunnel needs it for every new handshake). `lock` does not stop the tunnel,
+  and somebody who could read the Tab5's RAM could still find the key.
+- The terminal's earlier text is not erased, only not drawn; the screen dump
+  over USB is silent while locked.
+- Memory used for checking a passphrase (Argon2's work area) is wiped after each
+  guess, and the passphrase's text is overwritten in the console's buffers and
+  in the key queues. What the USB driver's own buffer held is not under our control.
+- Nothing is protected against somebody who holds the Tab5 *while it is
+  unlocked*.
+
+**What needs the passphrase.** What decides whom the Tab5 trusts or where code
+comes from: `host add`, `host rm`, `host pin`, `host unpin`, `forget-host`,
+`auto`, `update from`, `update back`, `lock after`. Without that, somebody who
+Ctrl+C'd past the start-up question could point the Tab5 at their own server.
+`passphrase forget` stays open: it deletes the keys, which is what forgetting
+the passphrase means.
+
+**A damaged lock is still a lock.** If the saved lock can't be read, the Tab5
+behaves as locked for good (no key is stored unprotected, nothing is opened)
+and says so; `passphrase forget` starts over.
+
+**USB input.** A computer on the USB cable can type on the Tab5 and read its
+screen as text (Ctrl+T). That is how `test/deck.py` works, and it is on by
+default. `usb keys off` stops both; switching it on again needs the Tab5's own
+keyboard and the passphrase. This does not keep out somebody who holds the
+Tab5: the USB port can still be used to flash a new program (this firmware does
+not switch that off; see "If you lose the Tab5" in the [README](README.md)),
+which is why a Tab5 that someone else had must be flashed again before you type
+your passphrase into it.
 
 It does not protect:
 
@@ -86,5 +138,6 @@ It does not protect:
 - A Tab5 that is switched on and unlocked.
 - A Tab5 that someone took, changed and gave back: don't type your passphrase
   before you have flashed the software again over USB.
+- The WireGuard key while the tunnel runs, see above.
 
 See "If you lose the Tab5" in the [README](README.md).

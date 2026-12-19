@@ -39,15 +39,21 @@ static const char *TAG = "keyboard";
 #define REG_RGB        0x60   // left light B G R, unused, right light B G R
 #define REG_VERSION    0xFE
 
-static QueueHandle_t s_queue;
+static QueueHandle_t s_queue, s_lock_queue;
 static i2c_master_dev_handle_t s_dev;
 static volatile bool s_present;
+static volatile bool s_locked;           // the lock screen has the keys
+static volatile bool s_usb_on = true;    // keys and screen dump over USB
+static volatile uint32_t s_last_key_ms;
+
+static uint32_t now_ms(void) { return esp_timer_get_time() / 1000; }
 
 static esp_err_t rd(uint8_t reg, uint8_t *v) { return i2c_master_transmit_receive(s_dev, &reg, 1, v, 1, 20); }
 static esp_err_t wr(uint8_t reg, uint8_t v) { return i2c_master_transmit(s_dev, (uint8_t[]){reg, v}, 2, 20); }
 
 static void push(const key_event_t *k)
 {
+    s_last_key_ms = now_ms(); // any key counts as somebody being there, also scrolling
     switch (k->code) { // keys for the machine itself work everywhere, also during a session
     case KEY_SCROLL_UP:    term_scroll(5); return;
     case KEY_SCROLL_DOWN:  term_scroll(-5); return;
@@ -55,7 +61,9 @@ static void push(const key_event_t *k)
     case KEY_FONT_SMALLER: screen_font_step(-1); return;
     case KEY_BRIGHTER:     screen_brightness(10); return;
     case KEY_DIMMER:       screen_brightness(-10); return;
-    default: xQueueSend(s_queue, k, 0);
+    default:
+        // Locked: only the lock screen gets keys, never the console or a session
+        xQueueSend(s_locked ? s_lock_queue : s_queue, k, 0);
     }
 }
 
@@ -66,7 +74,49 @@ bool keys_get(key_event_t *k, uint32_t timeout_ms)
 
 bool keyboard_present(void) { return s_present; }
 
-static uint32_t now_ms(void) { return esp_timer_get_time() / 1000; }
+uint32_t keys_idle_ms(void) { return now_ms() - s_last_key_ms; }
+
+// A queue forgets keys by moving its read position, not by clearing them: what
+// somebody typed (a passphrase, say) would stay in its memory until it is
+// written over. Filling it once does that.
+static void scrub(QueueHandle_t q, int slots)
+{
+    const key_event_t blank = {0};
+    xQueueReset(q);
+    for (int i = 0; i < slots; i++) xQueueSend(q, &blank, 0);
+    xQueueReset(q);
+}
+
+void keys_scrub(void)
+{
+    scrub(s_queue, 64);
+    scrub(s_lock_queue, 32);
+}
+
+void keys_lock(bool on)
+{
+    if (on) {
+        s_locked = true; // from now on keys go to the lock screen
+        scrub(s_queue, 64); // what was typed ahead must not reach a session after the unlock
+    } else {
+        s_last_key_ms = now_ms(); // the passphrase was typed just now
+        s_locked = false;
+        scrub(s_lock_queue, 32);
+    }
+}
+
+bool keys_get_locked(key_event_t *k, uint32_t timeout_ms)
+{
+    return xQueueReceive(s_lock_queue, k, pdMS_TO_TICKS(timeout_ms)) == pdTRUE;
+}
+
+bool keys_usb_on(void) { return s_usb_on; }
+
+void keys_usb(bool on)
+{
+    s_usb_on = on;
+    setting_set("cyberdeck", "usb_keys", on ? NULL : "off");
+}
 
 // The left light shows Shift and Caps Lock, the right one stays off.
 static void show_shift(shift_state_t s)
@@ -133,6 +183,11 @@ static void keyboard_task(void *arg)
 /* ---- USB serial ------------------------------------------------------------ */
 static void print_line(const char *line, void *arg) { printf("|%s\n", line); }
 
+static void wipe(uint8_t *p, int n) // a plain memset() at the end would be optimised away
+{
+    for (volatile uint8_t *v = p; n-- > 0;) *v++ = 0;
+}
+
 static void serial_task(void *arg)
 {
     uint8_t b[64];
@@ -144,6 +199,11 @@ static void serial_task(void *arg)
         if (n == 0 && esc == 1) { // a lone ESC
             push(&(key_event_t){.code = KEY_ESC});
             esc = 0;
+        }
+        if (!s_usb_on) { // read and thrown away: the buffer must not fill up, but nothing comes of it
+            esc = 0;
+            wipe(b, n);
+            continue;
         }
         for (int i = 0; i < n; i++) {
             const uint8_t c = b[i];
@@ -163,7 +223,10 @@ static void serial_task(void *arg)
             else if (c == '\r' || c == '\n') k.code = KEY_ENTER;
             else if (c == '\t') k.code = KEY_TAB;
             else if (c == 0x7f || c == 8) k.code = KEY_BACKSPACE;
-            else if (c == 0x14) { printf("--- screen\n"); term_dump_text(print_line, NULL); printf("--- end\n"); fflush(stdout); continue; }
+            else if (c == 0x14) { // the screen as text: not while it is locked, that would show what the lock hides
+                if (!s_locked) { printf("--- screen\n"); term_dump_text(print_line, NULL); printf("--- end\n"); fflush(stdout); }
+                continue;
+            }
             else if (c < 0x20) k = (key_event_t){.code = KEY_CHAR, .cp = c ? c + '`' : ' ', .mods = MOD_CTRL};
             else if (c < 0x7f) k = (key_event_t){.code = KEY_CHAR, .cp = c};
             if (c >= 0x1c && c < 0x20 && k.mods == MOD_CTRL) k.cp = c + '@'; // Ctrl+\ ] ^ _
@@ -171,12 +234,17 @@ static void serial_task(void *arg)
             if (uxQueueSpacesAvailable(s_queue) == 0) vTaskDelay(pdMS_TO_TICKS(50)); // pasted text: let it drain
             push(&k);
         }
+        wipe(b, n); // it may have been a passphrase
     }
 }
 
 void keyboard_start(void)
 {
     s_queue = xQueueCreate(64, sizeof(key_event_t));
+    s_lock_queue = xQueueCreate(32, sizeof(key_event_t));
+    s_last_key_ms = now_ms();
+    char usb[8];
+    s_usb_on = !(setting_get("cyberdeck", "usb_keys", usb, sizeof(usb)) && !strcmp(usb, "off"));
     const i2c_master_bus_config_t bus_cfg = {
         .i2c_port = I2C_NUM_0, // the BSP uses port 1 for the internal bus
         .sda_io_num = KB_SDA, .scl_io_num = KB_SCL,
@@ -192,6 +260,6 @@ void keyboard_start(void)
     } else {
         ESP_LOGE(TAG, "Could not open the keyboard's I2C bus");
     }
-    usb_serial_jtag_driver_config_t usb = {.tx_buffer_size = 4096, .rx_buffer_size = 1024};
-    if (usb_serial_jtag_driver_install(&usb) == ESP_OK) xTaskCreate(serial_task, "serial", 4096, NULL, 5, NULL);
+    usb_serial_jtag_driver_config_t usb_cfg = {.tx_buffer_size = 4096, .rx_buffer_size = 1024};
+    if (usb_serial_jtag_driver_install(&usb_cfg) == ESP_OK) xTaskCreate(serial_task, "serial", 4096, NULL, 5, NULL);
 }

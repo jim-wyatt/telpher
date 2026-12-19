@@ -32,6 +32,7 @@ bool setting_get(const char *ns, const char *key, char *out, size_t cap)
     strcpy(out, s_flash[i].value);
     return true;
 }
+bool setting_exists(const char *ns, const char *key) { return slot(ns, key) >= 0; } // also one that setting_get() can't read
 bool setting_set(const char *ns, const char *key, const char *value)
 {
     if (strlen(ns) > 15 || strlen(key) > 15) abort(); // NVS's limit
@@ -53,8 +54,22 @@ static bool flash_has(const char *text)
 }
 
 /* ---- vault.c itself, so that a restart can be played ------------------------------- */
+static int64_t s_now; // seconds: the wait after a wrong guess runs on this clock
+#define VAULT_NOW() s_now
 #include "../main/vault.c"
-static void restart(void) { s_open = false; memset(s_data_key, 0, sizeof(s_data_key)); s_writes_left = -1; }
+// A restart wipes what is in RAM, and a day passes (the waiting time is meant to be tested separately)
+static void restart(void)
+{
+    s_open = false;
+    memset(s_data_key, 0, sizeof(s_data_key));
+    s_writes_left = -1;
+    s_timed = false;
+    s_now += 86400;
+}
+// Most tests are not about the waiting time: each try comes long after the last
+static bool raw_unlock(const char *p) { return vault_unlock(p); }
+static bool patient_unlock(const char *p) { s_now += 100; return vault_unlock(p); }
+#define vault_unlock patient_unlock
 
 #define PEM  "-----BEGIN OPENSSH PRIVATE KEY-----\nc2VjcmV0LXNzaA==\n-----END OPENSSH PRIVATE KEY-----\n"
 #define WG   "d2lyZWd1YXJkLXNlY3JldC0wMTIzNDU2Nzg5MDEyMzQ="
@@ -162,6 +177,97 @@ int main(int argc, char **argv)
     for (int i = 0; i < 6; i++) { strcpy(s_flash[l].value, keep); s_flash[l].value[i] = '/'; ok = ok && !vault_unlock(PASS); }
     strcpy(s_flash[l].value, keep);
     check("damaged lock: stays locked, no crash", ok && vault_unlock(PASS) && both());
+
+    // Lock again
+    fresh();
+    check("no passphrase: nothing to lock", !vault_lock() && vault_state() == VAULT_OFF && both());
+    vault_protect(PASS);
+    uint8_t zero[KEY] = {0};
+    check("lock: the keys can't be had without it", vault_lock() && vault_state() == VAULT_LOCKED && !memcmp(s_data_key, zero, KEY) &&
+                                                       secret_get("ssh", "key", s_out, sizeof(s_out)) == SECRET_LOCKED && !s_out[0] &&
+                                                       !secret_set("vpn", "priv", "x") && !flash_has(PEM));
+    check("and it opens again with the passphrase", vault_unlock(PASS) && both());
+
+    // A lock that can't be read is still a lock
+    fresh();
+    vault_protect(PASS);
+    restart();
+    const int lk = slot("vault", "lock");
+    char good_lock[1200], odd[1200];
+    strcpy(good_lock, s_flash[lk].value);
+    memset(odd, 'A', 1000); // too long for what reads it
+    odd[1000] = '\0';
+    strcpy(s_flash[lk].value, odd);
+    check("lock too long to read: damaged, not off", vault_state() == VAULT_LOCKED && vault_damaged() && !vault_unlock(PASS));
+    check("damaged: no key is read or stored in plain text",
+          secret_get("ssh", "key", s_out, sizeof(s_out)) == SECRET_BAD && !secret_set("ssh", "key", "plain-text") &&
+              !secret_set("vpn", "priv", "plain-text") && !vault_protect("another passphrase") && !vault_off() && !flash_has("plain-text"));
+    uint8_t raw[sizeof(lock_t)];
+    size_t raw_n = 0;
+    sodium_base642bin(raw, sizeof(raw), good_lock, strlen(good_lock), NULL, &raw_n, NULL, sodium_base64_VARIANT_ORIGINAL);
+    ok = raw_n == sizeof(lock_t);
+    for (int field = 0; field < 3; field++) { // version, passes, memory: from another version of the app
+        uint8_t cut[sizeof(lock_t)];
+        memcpy(cut, raw, sizeof(cut));
+        cut[field == 0 ? 0 : field == 1 ? 1 : 2] = field == 0 ? 9 : field == 1 ? 99 : 64;
+        sodium_bin2base64(s_flash[lk].value, sizeof(s_flash[lk].value), cut, sizeof(cut), sodium_base64_VARIANT_ORIGINAL);
+        ok = ok && vault_state() == VAULT_LOCKED && vault_damaged() && secret_get("ssh", "key", s_out, sizeof(s_out)) == SECRET_BAD && !secret_set("ssh", "key", "plain-text");
+    }
+    check("a lock from another version: the same", ok && !flash_has("plain-text"));
+    strcpy(s_flash[lk].value, good_lock);
+    check("the intact lock is not damaged", !vault_damaged() && vault_unlock(PASS) && both());
+    strcpy(s_flash[lk].value, odd);
+    check("starting over is still possible", vault_forget() && vault_state() == VAULT_OFF && !vault_damaged() && secret_set("ssh", "key", "new") && is("ssh", "key", "new"));
+
+    // Wrong guesses make the next one wait
+    fresh();
+    vault_protect(PASS);
+    restart();
+    check("a first wrong guess", !raw_unlock("wrong one") && vault_wait_seconds() == 2);
+    check("the right one is refused while waiting", !raw_unlock(PASS) && vault_state() == VAULT_LOCKED && vault_wait_seconds() == 2);
+    s_now += 1;
+    check("the wait runs down", vault_wait_seconds() == 1);
+    s_now += 1;
+    ok = vault_wait_seconds() == 0;
+    const unsigned want[] = {4, 8, 16, 32, 60, 60, 60};
+    for (int i = 0; i < 7; i++) {
+        ok = ok && !raw_unlock("wrong one") && vault_wait_seconds() == want[i];
+        s_now += want[i];
+    }
+    check("2, 4, 8 ... up to a minute", ok);
+    ok = !raw_unlock("wrong one");
+    s_open = false;
+    s_timed = false; // restarting (no time passes)
+    check("a restart doesn't start over", ok && vault_wait_seconds() == 60 && !raw_unlock(PASS) && vault_state() == VAULT_LOCKED);
+    s_now += 60;
+    check("the right one, once the wait is over", raw_unlock(PASS) && both() && vault_wait_seconds() == 0 && slot("vault", "fails") < 0);
+    restart();
+    check("and the count starts again", !raw_unlock("wrong one") && vault_wait_seconds() == 2);
+    // The plug pulled while it is being checked still counts as a guess
+    s_now += 2;
+    s_writes_left = 1; // the count is written, and then nothing more
+    raw_unlock(PASS);
+    restart();
+    s_now -= 86400;
+    check("counted before it is checked", vault_wait_seconds() > 0);
+    s_now += 100;
+
+    // A lock made by an earlier version (two passes) is made stronger once it is opened
+    fresh();
+    vault_protect(PASS);
+    lock_t old = {.version = 1, .passes = 2, .mem_mb = 16};
+    uint8_t old_key[KEY];
+    char old_b64[sodium_base64_ENCODED_LEN(sizeof(lock_t), sodium_base64_VARIANT_ORIGINAL)];
+    randombytes_buf(old.salt, sizeof(old.salt));
+    stretch(PASS, &old, old_key);
+    seal(old_key, &old, LOCK_HEADER, s_data_key, KEY, old.sealed);
+    sodium_bin2base64(old_b64, sizeof(old_b64), (uint8_t *)&old, sizeof(old), sodium_base64_VARIANT_ORIGINAL);
+    setting_set("vault", "lock", old_b64);
+    restart();
+    lock_t now_l;
+    check("an old lock opens", read_lock(&now_l) && now_l.passes == 2 && vault_unlock(PASS) && both());
+    restart();
+    check("and is stronger afterwards", read_lock(&now_l) && now_l.passes == LOCK_PASSES && vault_unlock(PASS) && both());
 
     check("power cut while setting it", power_cuts(do_protect, false));
     check("power cut while changing it", power_cuts(do_change, true));

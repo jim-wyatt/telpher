@@ -7,9 +7,14 @@ here="$(cd "$(dirname "$0")" && pwd)"; l="$here/.."; b="$(mktemp -d)"; trap 'rm 
 na="$l/managed_components/esphome__libsodium"; s="$na/libsodium/src/libsodium"; p="$s/crypto_pwhash/argon2"; g="$s/crypto_generichash/blake2b/ref"
 # shellcheck disable=SC2054 # the commas belong to -fsanitize
 flags=(-O2 -g -fsanitize=address,undefined -fno-sanitize-recover=all -I"$l/main" -I"$l/components/libvterm/include" -I"$na/port_include" -I"$na/port_include/sodium" -I"$s/include" -I"$s/include/sodium" -I"$s")
-for f in "$p"/{argon2-core,argon2,argon2-encoding,argon2-fill-block-ref,blake2b-long,pwhash_argon2id}.c "$g"/{blake2b-ref,blake2b-compress-ref,generichash_blake2b}.c; do
+# The app's build wipes Argon2's work area (components/argon2/CMakeLists.txt): the same change here
+grep -q 'context.flags     = ARGON2_DEFAULT_FLAGS;' "$p/argon2.c" || { echo "FAIL argon2.c has changed: components/argon2 needs the same look again"; exit 1; }
+sed 's/context.flags     = ARGON2_DEFAULT_FLAGS;/context.flags     = ARGON2_DEFAULT_FLAGS | ARGON2_FLAG_CLEAR_MEMORY;/' "$p/argon2.c" > "$b/argon2_wiping.c"
+grep -q ARGON2_FLAG_CLEAR_MEMORY "$b/argon2_wiping.c"
+for f in "$p"/{argon2-core,argon2-encoding,argon2-fill-block-ref,blake2b-long,pwhash_argon2id}.c "$g"/{blake2b-ref,blake2b-compress-ref,generichash_blake2b}.c; do
     gcc "${flags[@]}" -w -DCONFIGURED=1 -c "$f" -o "$b/$(basename "$f" .c).o" &
 done
+gcc "${flags[@]}" -w -DCONFIGURED=1 -I"$p" -c "$b/argon2_wiping.c" -o "$b/argon2_wiping.o" &
 gcc "${flags[@]}" -Wall -Wextra -Wno-unused-parameter -c "$here/vault_test.c" -o "$b/vault_test.o"
 wait
 gcc -fsanitize=address,undefined "$b"/*.o -l:libsodium.so.23 -lpthread -o "$b/t"

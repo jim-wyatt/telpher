@@ -316,6 +316,7 @@ void cmd_update(int argc, char **argv)
 {
     char from[110];
     if (argc == 3 && !strcmp(argv[1], "from")) {
+        if (!shell_unlock()) return; // where code comes from is whom to trust: the passphrase, if there is one
         if (setting_set("cyberdeck", "update", argv[2])) con_printf("Updates come from %s.\n", argv[2]);
         return;
     }
@@ -325,6 +326,7 @@ void cmd_update(int argc, char **argv)
     }
     if (argc == 2 && !strcmp(argv[1], "back")) {
         if (!esp_ota_check_rollback_is_possible()) con_printf("There is no earlier version to go back to.\n");
+        else if (!shell_unlock()) return; // an older version may have holes that were closed since
         else if (yes("Go back to the version before this one? (yes/no) ")) {
             con_printf("Restarting...\n");
             vTaskDelay(pdMS_TO_TICKS(300));

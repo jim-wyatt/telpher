@@ -52,6 +52,8 @@ static cell_t *s_next, *s_shown;      // wanted / on the glass, rows + 1 for the
 static SemaphoreHandle_t s_lock;      // font and flip changes vs. the drawing task
 static char s_left[112];
 static int s_dirty_lo, s_dirty_hi;    // frame-buffer lines touched in this round
+static char s_cover[256];             // the lock screen's text: while set, the terminal is not drawn
+static bool s_cover_changed;
 
 #define CURSOR_SHIFT 4                // the cursor shape is kept in the cell's attr
 
@@ -163,7 +165,25 @@ static void draw(bool terminal_changed)
         s_redraw_all = false;
     }
     const int x0 = (SCREEN_W - s_cols * s_font.w) / 2;
-    if (terminal_changed) {
+    if (s_cover[0]) { // locked: the terminal's text never gets as far as the cells
+        if (terminal_changed || s_cover_changed) {
+            s_cover_changed = false;
+            terminal_changed = true;
+            const cell_t blank = {.cp = ' ', .fg = rgb565(0xc9d1d9), .bg = rgb565(0x0b0f14)};
+            for (int i = 0; i < s_rows * s_cols; i++) s_next[i] = blank;
+            int lines = 1;
+            for (const char *p = s_cover; *p; p++) lines += *p == '\n';
+            int row = (s_rows - lines) / 2;
+            for (const char *p = s_cover; *p && row < s_rows; row++) {
+                const char *end = strchr(p, '\n');
+                const int len = end ? (int)(end - p) : (int)strlen(p);
+                for (int c = (s_cols - len) / 2, i = 0; i < len && c < s_cols; i++, c++) {
+                    if (c >= 0) s_next[row * s_cols + c].cp = (unsigned char)p[i];
+                }
+                p += len + (end ? 1 : 0);
+            }
+        }
+    } else if (terminal_changed) {
         term_cursor_t cur;
         term_snapshot(s_next, &cur);
         if (cur.visible && cur.col < s_cols) s_next[cur.row * s_cols + cur.col].attr |= cur.shape << CURSOR_SHIFT;
@@ -255,6 +275,16 @@ bool screen_font_step(int step)
 }
 
 const char *screen_font_name(void) { return FONT_NAMES[s_font_index]; }
+
+void screen_cover(const char *text)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const bool was = s_cover[0];
+    snprintf(s_cover, sizeof(s_cover), "%s", text ? text : "");
+    s_cover_changed = true;
+    if (was && !s_cover[0]) s_redraw_all = true; // the terminal's picture is drawn from scratch
+    xSemaphoreGive(s_lock);
+}
 
 void screen_flip(void)
 {

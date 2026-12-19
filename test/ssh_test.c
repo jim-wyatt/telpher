@@ -40,6 +40,7 @@ bool setting_set(const char *ns, const char *key, const char *v)
     if (!v) { unlink(p); return true; }
     FILE *f = fopen(p, "w"); fputs(v, f); fclose(f); return true;
 }
+bool setting_exists(const char *ns, const char *key) { char p[300]; path(p, ns, key); return access(p, F_OK) == 0; }
 void setting_purge(const char *ns) {}
 // What the real console does with text: it goes into the terminal, which is what the screen dump shows.
 static void to_screen(const char *s)

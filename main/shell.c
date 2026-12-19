@@ -21,6 +21,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "ping.h"
+#include "target.h"
 #include "update.h"
 #include "vault.h"
 #include "vpn.h"
@@ -220,14 +221,37 @@ static void wipe(char *p, size_t n) // a plain memset() at the end of a function
     for (volatile char *v = p; n--;) *v++ = 0;
 }
 
+// After wrong guesses the next one has to wait, also after a restart (vault.c).
+static void wait_turn(void)
+{
+    unsigned w = vault_wait_seconds();
+    if (!w) return;
+    con_printf(C_DIM "Wrong guesses make the next one wait: %u s..." C_0, w);
+    while (vault_wait_seconds()) vTaskDelay(pdMS_TO_TICKS(200));
+    con_printf("\r\x1b[K");
+}
+
+static bool say_damaged(void)
+{
+    if (!vault_damaged()) return false;
+    con_printf(C_ERR "What is stored about the passphrase is damaged" C_0 ", so the keys can't be opened. " C_HI "passphrase forget" C_0 "\n"
+               "deletes them and starts over, with new keys.\n");
+    return true;
+}
+
 // Make sure our keys can be used: ask for the passphrase if there is one.
-// false: they stay locked (Ctrl+C).
-static bool unlock(void)
+// false: they stay locked (Ctrl+C). `cancelled` is what to say then.
+static bool unlock_or(const char *cancelled)
 {
     char pass[PASS_CAP];
+    if (say_damaged()) return false;
     while (vault_state() == VAULT_LOCKED) {
-        if (!con_ask("Passphrase: ", pass, sizeof(pass), true)) {
-            con_printf("The keys stay locked. " C_HI "passphrase" C_0 " asks again.\n");
+        wait_turn();
+        const bool asked = con_ask("Passphrase: ", pass, sizeof(pass), true);
+        keys_scrub();
+        if (!asked) {
+            wipe(pass, sizeof(pass)); // whatever had been typed by then
+            con_printf("%s", cancelled);
             return false;
         }
         if (!pass[0]) continue;
@@ -239,6 +263,14 @@ static bool unlock(void)
     return true;
 }
 
+static bool unlock(void) { return unlock_or("The keys stay locked. " C_HI "passphrase" C_0 " asks again.\n"); }
+
+// For what decides whom this Tab5 trusts (server keys, updates, saved hosts):
+// with a passphrase, only whoever knows it may change that. Not unlocked: nothing happens.
+static bool owner(void) { return unlock_or("Nothing has changed.\n"); }
+
+bool shell_unlock(void) { return owner(); }
+
 // Changing or removing it takes the old one, also while unlocked: otherwise a
 // moment alone with a running Tab5 would be enough to make its keys readable.
 // This and passphrase_set() ask again after a mistake: back at the prompt, the
@@ -247,8 +279,13 @@ static bool know_passphrase(void)
 {
     char pass[PASS_CAP];
     bool ok = vault_state() == VAULT_OFF;
+    if (!ok && say_damaged()) return false;
     while (!ok) {
-        if (!con_ask("The passphrase you have now: ", pass, sizeof(pass), true)) {
+        wait_turn();
+        const bool asked = con_ask("The passphrase you have now: ", pass, sizeof(pass), true);
+        keys_scrub();
+        if (!asked) {
+            wipe(pass, sizeof(pass));
             con_printf("Nothing has changed.\n");
             return false;
         }
@@ -277,12 +314,149 @@ static void passphrase_set(void)
             con_printf("Those were different. Ctrl+C leaves everything as it is.\n");
             continue;
         }
+        if (strlen(pass) < PASSPHRASE_ADVISED) {
+            con_printf(C_DIM "That is short. Somebody who has this Tab5 can try out very many on a fast computer;\n"
+                       "%d characters or more, or a few random words, are much safer. It is set anyway." C_0 "\n", PASSPHRASE_ADVISED);
+        }
+        con_printf(C_DIM "Setting it takes a few seconds..." C_0 "\n");
         if (vault_protect(pass)) con_printf(C_OK "Done." C_0 " The SSH and WireGuard keys are encrypted with it.\n");
         else con_printf(C_ERR "That did not work." C_0 " See: passphrase\n");
         break;
     }
     wipe(pass, sizeof(pass));
     wipe(again, sizeof(again));
+    keys_scrub();
+}
+
+/* ---- Locking again ---------------------------------------------------------- */
+// `lock`, or a pause without a key press, hides the console behind a lock
+// screen that takes every key until the passphrase is typed. An SSH session that
+// is open goes on running underneath (so a Claude Code session, or a login that
+// has to be made again, survives), but its keys and its picture are cut off: the
+// keys go to the lock screen (keyboard.c), the picture isn't drawn (screen.c).
+// The WireGuard tunnel goes on too, with its key in memory.
+#define LOCK_AFTER_DEFAULT 15
+static volatile bool s_screen_locked;
+static int s_lock_after = LOCK_AFTER_DEFAULT; // minutes; 0: never by itself
+
+static int lock_after_minutes(void) { return s_lock_after; }
+
+static void load_lock_after(void)
+{
+    char t[8];
+    s_lock_after = setting_get("cyberdeck", "lock_after", t, sizeof(t)) ? atoi(t) : LOCK_AFTER_DEFAULT;
+    if (s_lock_after < 0 || s_lock_after > 999) s_lock_after = LOCK_AFTER_DEFAULT;
+}
+
+// false: there is no passphrase (or it is damaged), so there is nothing to lock with
+static bool engage_lock(void)
+{
+    if (vault_state() == VAULT_OFF || vault_damaged()) return false;
+    if (__atomic_exchange_n(&s_screen_locked, true, __ATOMIC_ACQ_REL)) return true;
+    keys_lock(true); // first: nothing typed from here on reaches the console
+    screen_cover("Locked");
+    vault_lock();
+    return true;
+}
+
+static void lock_screen(void)
+{
+    static char pass[PASS_CAP], last[240];
+    char text[240], shown[34];
+    int len = 0;
+    const char *note = "";
+    last[0] = '\0';
+    for (;;) {
+        const unsigned wait = vault_wait_seconds();
+        char waiting[64];
+        snprintf(waiting, sizeof(waiting), "Wrong guesses make the next one wait: %u s", wait);
+        const int stars = len > 32 ? 32 : len;
+        memset(shown, '_', 32);
+        memset(shown, '*', stars);
+        shown[32] = '\0';
+        snprintf(text, sizeof(text), "Locked\n\nPassphrase: %s\n\n%s", shown, wait ? waiting : note);
+        if (strcmp(text, last)) { // the screen only needs telling when something changed
+            screen_cover(text);
+            strcpy(last, text);
+        }
+        key_event_t k;
+        if (!keys_get_locked(&k, 250)) continue;
+        const bool ctrl = k.mods & MOD_CTRL;
+        const uint32_t c = k.cp | (ctrl && k.cp >= 'A' && k.cp <= 'Z' ? 32 : 0);
+        note = "";
+        if (k.code == KEY_CHAR && ctrl) {
+            if (c == 'u' || c == 'c') { wipe(pass, sizeof(pass)); len = 0; }
+        } else if (k.code == KEY_CHAR && !(k.mods & MOD_ALT)) {
+            if (k.cp >= 0x20 && k.cp < 0x7f && len < PASS_CAP - 1) pass[len++] = k.cp;
+            pass[len] = '\0';
+        } else if (k.code == KEY_BACKSPACE) {
+            if (len > 0) pass[--len] = '\0';
+        } else if (k.code == KEY_ENTER && len > 0 && !wait) {
+            screen_cover("Locked\n\nChecking...");
+            last[0] = '\0';
+            const bool ok = vault_unlock(pass);
+            wipe(pass, sizeof(pass));
+            len = 0;
+            if (ok) break;
+            note = "That is not it.";
+        }
+    }
+    wipe(pass, sizeof(pass));
+    wipe(text, sizeof(text));
+    keys_scrub();
+    screen_cover(NULL);
+    keys_lock(false);
+    s_screen_locked = false;
+}
+
+static void lock_task(void *arg)
+{
+    int quiet = 0; // after the pause is over but there is nothing to lock: look only now and then, not five times a second
+    for (;; vTaskDelay(pdMS_TO_TICKS(200))) {
+        if (s_screen_locked) {
+            lock_screen();
+            quiet = 0;
+        } else if (s_lock_after > 0 && keys_idle_ms() > (uint32_t)s_lock_after * 60000U && quiet-- <= 0) {
+            if (vault_state() == VAULT_OPEN) engage_lock();
+            else quiet = 25;
+        }
+    }
+}
+
+// A session that ended while locked can't be started again before the
+// passphrase has been typed: its key is not there.
+static void wait_while_locked(void)
+{
+    while (s_screen_locked) vTaskDelay(pdMS_TO_TICKS(500));
+}
+
+static void cmd_lock(int argc, char **argv)
+{
+    if (argc == 1) {
+        if (say_damaged()) return;
+        if (!engage_lock()) con_printf("There is no passphrase, so there is nothing to lock with. " C_HI "passphrase set" C_0 " makes one.\n");
+        return;
+    }
+    if (argc >= 2 && !strcmp(argv[1], "after") && argc <= 3) {
+        if (argc == 3) {
+            const bool off = !strcmp(argv[2], "off");
+            char *end;
+            const long m = strtol(argv[2], &end, 10);
+            if (!off && (end == argv[2] || *end || m < 1 || m > 999)) { con_printf("usage: lock after MINUTES   (1 to 999) or   lock after off\n"); return; }
+            if (!owner()) return; // a Tab5 that never locks itself is a decision for whoever has the passphrase
+            char t[8];
+            snprintf(t, sizeof(t), "%ld", off ? 0 : m);
+            if (!setting_set("cyberdeck", "lock_after", t)) { con_printf(C_ERR "Could not save that." C_0 "\n"); return; }
+            load_lock_after();
+        }
+        if (s_lock_after) con_printf("Locks itself after %d minutes without a key press.\n", s_lock_after);
+        else con_printf("Doesn't lock itself.\n");
+        if (vault_state() == VAULT_OFF) con_printf(C_DIM "There is no passphrase yet, so this has no effect: " C_HI "passphrase set" C_0 "\n");
+        return;
+    }
+    con_printf("usage: lock                 lock now: the passphrase is needed to go on\n"
+               "       lock after MINUTES   lock itself after so long without a key press\n"
+               "       lock after off       never by itself\n");
 }
 
 static void cmd_passphrase(int argc, char **argv)
@@ -307,7 +481,8 @@ static void cmd_passphrase(int argc, char **argv)
     }
     if (!unlock()) return;
     if (vault_state() == VAULT_OFF) con_printf("No passphrase: whoever has this Tab5 can read its keys. " C_HI "passphrase set" C_0 " changes that.\n");
-    else con_printf("The SSH and WireGuard keys are protected, and unlocked until the next start.\n");
+    else if (lock_after_minutes()) con_printf("The SSH and WireGuard keys are protected, and unlocked until " C_HI "lock" C_0 ", or until %d minutes pass without a key press, or the next start.\n", lock_after_minutes());
+    else con_printf("The SSH and WireGuard keys are protected, and unlocked until " C_HI "lock" C_0 " or the next start.\n");
 }
 
 /* ---- Commands: SSH ------------------------------------------------------- */
@@ -326,18 +501,19 @@ static bool parse_target(const char *arg, ssh_target_t *t)
         arg = saved;
     }
     memset(t, 0, sizeof(*t));
-    t->port = 22;
-    const char *at = strchr(arg, '@');
-    if (at) snprintf(t->user, sizeof(t->user), "%.*s", (int)(at - arg), arg);
-    strlcpy(t->host, at ? at + 1 : arg, sizeof(t->host));
-    char *colon = strchr(t->host, ':');
-    if (colon) { t->port = atoi(colon + 1); *colon = '\0'; }
-    if (!t->user[0]) {
+    const target_error_t bad = target_split(arg, t->user, t->host, &t->port);
+    if (bad == TARGET_USER_TOO_LONG || bad == TARGET_HOST_TOO_LONG) {
+        // cutting it short would connect to somebody else, or log in as another user
+        con_printf(bad == TARGET_USER_TOO_LONG ? "The user name can have %d characters at most.\n" : "The host name can have %d characters at most.\n",
+                   bad == TARGET_USER_TOO_LONG ? TARGET_USER_MAX : TARGET_HOST_MAX);
+        return false;
+    }
+    if (bad == TARGET_OK && !t->user[0]) {
         char prompt[96];
-        snprintf(prompt, sizeof(prompt), "User name on %s: ", t->host);
+        snprintf(prompt, sizeof(prompt), "User name on %.40s: ", t->host);
         if (!con_ask(prompt, t->user, sizeof(t->user), false)) return false;
     }
-    if (!t->user[0] || !t->host[0] || t->port < 1 || t->port > 65535 || !safe_name(t->host)) {
+    if (bad != TARGET_OK || !t->user[0] || !t->host[0] || !safe_name(t->host)) {
         con_printf("That doesn't look like user@host or user@host:port\n");
         return false;
     }
@@ -398,6 +574,7 @@ static void auto_session(void)
     if (!setting_get("cyberdeck", "auto", name, sizeof(name)) || !setting_get("hosts", name, saved, sizeof(saved)) ||
         !strchr(saved, '@') || !parse_target(name, &t)) return;
     for (int wait = 2;; wait = wait < 30 ? wait * 2 : 30) {
+        wait_while_locked();
         con_printf("\n" C_DIM "Connecting to %s by itself. Any key: stop and use the console." C_0 "\n", name);
         const int64_t t0 = esp_timer_get_time();
         while (net_info().state != NET_UP || (vpn_covers(t.host) && vpn_state() != VPN_UP)) {
@@ -408,6 +585,7 @@ static void auto_session(void)
                 if (net_info().state != NET_UP) return;
             }
         }
+        wait_while_locked(); // the key is needed
         update_trial_check(); // before the session, which may last for hours
         const ssh_result_t r = ssh_run(&t, NULL);
         board_log_stacks("after ssh");
@@ -420,12 +598,16 @@ static void auto_session(void)
 static void cmd_auto(int argc, char **argv)
 {
     char name[16], saved[110];
-    if (argc == 2 && !strcmp(argv[1], "off")) setting_set("cyberdeck", "auto", NULL);
-    else if (argc == 2) {
+    // Whom to log in to by itself, with this Tab5's key, is a matter of trust: only with the passphrase
+    if (argc == 2 && !strcmp(argv[1], "off")) {
+        if (owner()) setting_set("cyberdeck", "auto", NULL);
+        else return;
+    } else if (argc == 2) {
         if (strlen(argv[1]) > 15 || !setting_get("hosts", argv[1], saved, sizeof(saved)) || !strchr(saved, '@')) {
             con_printf("First save it, with its user name: host add %.15s user@address\n", argv[1]);
             return;
         }
+        if (!owner()) return;
         setting_set("cyberdeck", "auto", argv[1]);
     }
     if (setting_get("cyberdeck", "auto", name, sizeof(name))) con_printf("Connects to " C_HI "%s" C_0 " at startup, and again after a drop.\n", name);
@@ -460,10 +642,11 @@ static void cmd_host(int argc, char **argv)
     }
     if (argc == 4 && !strcmp(argv[1], "add")) {
         if (strlen(argv[2]) > 15) { con_printf("The name can have 15 characters at most.\n"); return; }
+        if (!owner()) return; // a saved name can stand for another computer
         if (strlen(argv[3]) > 105 || !setting_set("hosts", argv[2], argv[3])) con_printf(C_ERR "Could not save that." C_0 "\n");
         else con_printf("Saved. Connect with: ssh %s\n", argv[2]);
     } else if (argc == 3 && !strcmp(argv[1], "rm")) {
-        setting_set("hosts", argv[2], NULL);
+        if (owner()) setting_set("hosts", argv[2], NULL);
     } else {
         con_printf("Saved hosts:\n");
         setting_each("hosts", print_host);
@@ -478,7 +661,7 @@ static void cmd_forget_host(int argc, char **argv)
 {
     ssh_target_t t;
     if (argc < 2) { con_printf("usage: forget-host host[:port]\n"); return; }
-    if (server_target(argv[1], &t)) {
+    if (server_target(argv[1], &t) && owner()) { // the next connection would trust whatever answers
         ssh_forget_host(t.host, t.port);
         con_printf("Forgot the saved key of %s port %d.\n", t.host, t.port);
         if (ssh_pinned(t.host, t.port)) con_printf("Its pinned key stays: " C_HI "host unpin" C_0 " removes that.\n");
@@ -632,6 +815,23 @@ static void cmd_font(int argc, char **argv)
     if (!ok) con_printf("usage: font + | font -     (now %s; also Ctrl+Alt with + and -)\n", screen_font_name());
 }
 
+static void cmd_usb(int argc, char **argv)
+{
+    if (argc == 3 && !strcmp(argv[1], "keys") && (!strcmp(argv[2], "off") || !strcmp(argv[2], "on"))) {
+        const bool on = !strcmp(argv[2], "on");
+        // Switching it on again is what somebody who can only reach the cable would want: it takes the passphrase
+        if (on && !keys_usb_on() && !know_passphrase()) return;
+        keys_usb(on);
+    } else if (argc != 1 && !(argc == 2 && !strcmp(argv[1], "keys"))) {
+        con_printf("usage: usb keys          typing over the USB cable: on or off\n"
+                   "       usb keys off      nothing typed over USB is accepted, and the screen can't be read over it\n"
+                   "       usb keys on       back (type this on the Tab5's keyboard, with the passphrase if there is one)\n");
+        return;
+    }
+    if (keys_usb_on()) con_printf("Typing over USB is " C_OK "on" C_0 ". " C_HI "usb keys off" C_0 " switches it off.\n");
+    else con_printf("Typing over USB is " C_ERR "off" C_0 ": the keyboard works, the cable doesn't. " C_HI "usb keys on" C_0 " switches it on.\n");
+}
+
 static void cmd_flip(int argc, char **argv) { screen_flip(); }
 static void cmd_clear(int argc, char **argv) { con_printf("\x1b[2J\x1b[3J\x1b[H"); }
 
@@ -668,6 +868,8 @@ static const command_t COMMANDS[] = {
     {"host", "[add | rm | pin | unpin ...]", "saved hosts, pinned server keys", cmd_host},
     {"key", "[new]", "this Tab5's public key, to log in without a password", cmd_key},
     {"passphrase", "[set | off | forget]", "protect this Tab5's keys", cmd_passphrase},
+    {"lock", "[after MINUTES | off]", "lock now, or after a pause", cmd_lock},
+    {"usb", "keys [on | off]", "typing over the USB cable", cmd_usb},
     {"forget-host", "host[:port]", "accept a server's new identity", cmd_forget_host},
     {"wifi", "", "Wi-Fi settings", cmd_wifi},
     {"vpn", "[set ADDRESS KEY HOST:PORT NET]", "WireGuard tunnel", cmd_vpn},
@@ -701,6 +903,8 @@ void shell_task(void *arg)
                    "one " C_HI "key" C_0 " shows, and the hub the one " C_HI "vpn" C_0 " shows. Each server's own key is\n"
                    "asked about again, as at a first connection.\n\n");
     }
+    load_lock_after();
+    xTaskCreate(lock_task, "lock", 16384, NULL, 4, NULL); // takes the passphrase while the console is hidden: Argon2 needs the stack
     s_running = true;
     if (unlock()) auto_session();
     for (;;) {

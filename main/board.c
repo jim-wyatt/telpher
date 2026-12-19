@@ -36,6 +36,18 @@ bool setting_get(const char *ns, const char *key, char *out, size_t cap)
     return err == ESP_OK;
 }
 
+bool setting_exists(const char *ns, const char *key)
+{
+    nvs_handle_t h;
+    size_t n = 0;
+    const esp_err_t open = nvs_open(ns, NVS_READONLY, &h);
+    if (open == ESP_ERR_NVS_NOT_FOUND) return false; // not even the namespace
+    if (open != ESP_OK) return true;                 // flash trouble: not the same as "no"
+    const esp_err_t err = nvs_get_str(h, key, NULL, &n); // only asks how long
+    nvs_close(h);
+    return err != ESP_ERR_NVS_NOT_FOUND;
+}
+
 bool setting_set(const char *ns, const char *key, const char *value)
 {
     nvs_handle_t h;

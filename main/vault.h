@@ -20,10 +20,20 @@ bool secret_set(const char *ns, const char *key, const char *value); // NULL: er
 
 typedef enum { VAULT_OFF, VAULT_LOCKED, VAULT_OPEN } vault_state_t; // OFF: no passphrase, the keys are readable
 vault_state_t vault_state(void);
+// There is a passphrase, but what is stored about it can't be read. LOCKED
+// then, too, and nothing opens it: only vault_forget() gets out of this.
+bool vault_damaged(void);
+// Lock again: the keys can only be had with the passphrase from now on. False:
+// there is no passphrase, nothing changed. The WireGuard tunnel keeps its key.
+bool vault_lock(void);
+// After wrong guesses the next one has to wait (2 s, 4 s ... 60 s, also after a
+// restart). Until then vault_unlock() says no without trying.
+unsigned vault_wait_seconds(void);
 
 #define PASSPHRASE_MIN 8
+#define PASSPHRASE_ADVISED 12 // shorter ones are accepted, with a warning
 #define PASSPHRASE_MAX 128
-// These take two seconds: that is what makes guessing expensive.
+// These take three seconds: that is what makes guessing expensive.
 bool vault_unlock(const char *passphrase);  // also to check it while open. False: wrong
 bool vault_protect(const char *passphrase); // set it, or change it while open
 bool vault_off(void);                       // while open: store the keys readable again

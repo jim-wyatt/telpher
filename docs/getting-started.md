@@ -201,9 +201,12 @@ Made /home/you/.config/tab5/cyberdeck-signing.pem and /path/to/this/folder/main/
 Now flash the app over USB once: idf.py flash
 ```
 
-- `cyberdeck-signing.pem` is the **private key**. Whoever has it can put any program on your Tab5.
-  Keep it private, and **back it up** somewhere safe (a password manager, an encrypted disk). If you
-  lose it, you can no longer publish updates the Tab5 will accept; you would flash a new key over USB.
+It first asks you to choose a passphrase for the key (twice, at least 12 characters).
+
+- `cyberdeck-signing.pem` is the **private key**, encrypted with that passphrase. Whoever has it *and* the
+  passphrase can put any program on your Tab5. Keep it private, and **back it up** somewhere safe (a password manager,
+  an encrypted disk), with the passphrase. If you lose either, you can no longer publish updates the Tab5 will
+  accept; you would flash a new key over USB.
 - **Without `update_key.h`** the build still works and the Tab5 runs normally, but it can **never install an
   update over the network**: `update` answers "Updates are off". You would then update by flashing over USB each time.
   Adding the key later is possible: make it, build and flash once more.

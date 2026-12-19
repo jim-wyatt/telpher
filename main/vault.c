@@ -10,7 +10,8 @@
  *
  * Settings, in NVS namespace "vault":
  *   lock       the data key, encrypted, and how to get from the passphrase to it.
- *              If it exists, there is a passphrase.
+ *              If it exists, there is a passphrase: also if it can't be read.
+ *   fails      wrong guesses since the last right one, for the waiting time
  *   ssh.key, vpn.priv   the secrets, encrypted
  * Without a passphrase they are where they always were: ssh/key and vpn/priv.
  *
@@ -22,15 +23,37 @@
 #include <sodium.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "app.h"
 
 // What one guess costs. An attacker has faster computers, but not so much
-// faster memory: the more of it a guess has to fill, the better. This takes the
-// Tab5 2.2 seconds (8 MB and 3 passes: 1.6).
+// faster memory: the more of it a guess has to fill, the better. The Tab5 has
+// 32 MB of PSRAM in all, and the screen, Wi-Fi and SSH need theirs, so more
+// than 16 MB can't be had: the passes are what can still be raised. Three of
+// them take the Tab5 about 3.3 seconds (two took 2.2; 8 MB and 3 passes: 1.6).
+// The lock keeps format number 1, and an older version of this app, which
+// accepts up to 10 passes, can still read it: going back after an update must
+// not leave the keys locked for good.
 #define LOCK_MEM_MB 16
-#define LOCK_PASSES 2
+#define LOCK_PASSES 3
+
+// After a wrong passphrase the next guess has to wait: 2 s, 4 s, 8 s ... 60 s.
+// The count is kept in flash so that restarting doesn't start over.
+#define WAIT_MAX_S 60
+#define FAILS_MAX  100
+
+#ifndef VAULT_NOW // the PC test sets its own clock
+#define VAULT_NOW() ((int64_t)now_seconds())
+static int64_t now_seconds(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec;
+}
+#endif
 
 #define NONCE crypto_aead_chacha20poly1305_ietf_NPUBBYTES
 #define TAG   crypto_aead_chacha20poly1305_ietf_ABYTES
@@ -81,10 +104,14 @@ static bool read_lock(lock_t *l)
            n == sizeof(*l) && l->version == 1 && l->passes >= 1 && l->passes <= 10 && l->mem_mb >= 1 && l->mem_mb <= 16;
 }
 
-static bool locked_away(void) // is there a passphrase? Also if what is stored is damaged
+// Is there a passphrase? Also if what is stored is damaged: that must never
+// look like "there is none", or new keys would be stored readable.
+static bool locked_away(void) { return setting_exists("vault", "lock"); }
+
+static bool lock_damaged(void) // there is one, and it can't be read
 {
-    char b64[sodium_base64_ENCODED_LEN(sizeof(lock_t), sodium_base64_VARIANT_ORIGINAL)];
-    return setting_get("vault", "lock", b64, sizeof(b64));
+    lock_t l;
+    return locked_away() && !read_lock(&l);
 }
 
 static void name_of(const char *ns, const char *key, char out[16]) { snprintf(out, 16, "%s.%s", ns, key); }
@@ -160,6 +187,7 @@ secret_t secret_get(const char *ns, const char *key, char *out, size_t cap)
     out[0] = '\0';
     const secret_t r = !locked_away() ? setting_get(ns, key, out, cap) ? SECRET_OK : SECRET_NONE
                        : s_open       ? fetch(s_data_key, ns, key, out, cap)
+                       : lock_damaged() ? SECRET_BAD
                                       : SECRET_LOCKED;
     pthread_mutex_unlock(&s_mutex);
     return r;
@@ -187,19 +215,81 @@ vault_state_t vault_state(void)
     return r;
 }
 
+bool vault_damaged(void)
+{
+    pthread_mutex_lock(&s_mutex);
+    const bool r = lock_damaged();
+    pthread_mutex_unlock(&s_mutex);
+    return r;
+}
+
+bool vault_lock(void)
+{
+    pthread_mutex_lock(&s_mutex);
+    const bool has = locked_away();
+    s_open = false;
+    sodium_memzero(s_data_key, sizeof(s_data_key)); // the only copy of it in RAM
+    pthread_mutex_unlock(&s_mutex);
+    return has;
+}
+
+/* ---- Wrong guesses ------------------------------------------------------------- */
+static bool s_timed;        // s_not_before was set from what is in flash
+static int64_t s_not_before; // no guess before this time (seconds since start)
+
+static unsigned fails_stored(void)
+{
+    char t[12];
+    return setting_get("vault", "fails", t, sizeof(t)) ? (unsigned)atoi(t) : 0;
+}
+
+static void fails_store(unsigned n)
+{
+    char t[12];
+    snprintf(t, sizeof(t), "%u", n);
+    setting_set("vault", "fails", n ? t : NULL);
+}
+
+static unsigned wait_after(unsigned fails) { return fails == 0 ? 0 : fails > 5 ? WAIT_MAX_S : 1U << fails; } // 2, 4, 8, 16, 32, 60
+
+unsigned vault_wait_seconds(void)
+{
+    pthread_mutex_lock(&s_mutex);
+    if (!s_timed) { // after a restart the wait starts again: switching it off and on gains nothing
+        s_timed = true;
+        const unsigned f = fails_stored();
+        s_not_before = f ? VAULT_NOW() + wait_after(f) : 0;
+    }
+    const int64_t left = s_not_before - VAULT_NOW();
+    pthread_mutex_unlock(&s_mutex);
+    return left > 0 ? (unsigned)left : 0;
+}
+
 bool vault_unlock(const char *passphrase)
 {
     lock_t l;
     uint8_t key[KEY], data_key[KEY];
+    if (vault_wait_seconds() || !read_lock(&l)) return false;
+    // Counted before it is checked, so that pulling the plug in the middle
+    // doesn't make a guess free.
+    unsigned fails = fails_stored();
+    if (fails < FAILS_MAX) fails++;
+    fails_store(fails);
     // Not under the mutex: it takes a while, and the vpn task needn't wait.
-    const bool ok = read_lock(&l) && stretch(passphrase, &l, key) && unseal(key, &l, LOCK_HEADER, l.sealed, sizeof(l.sealed), data_key);
+    const bool ok = stretch(passphrase, &l, key) && unseal(key, &l, LOCK_HEADER, l.sealed, sizeof(l.sealed), data_key);
+    pthread_mutex_lock(&s_mutex);
     if (ok) {
-        pthread_mutex_lock(&s_mutex);
+        fails_store(0);
+        s_not_before = 0;
         remove_readable(data_key);
         memcpy(s_data_key, data_key, KEY);
         s_open = true;
-        pthread_mutex_unlock(&s_mutex);
+        // A lock made by an earlier version is weaker than what a new one gets
+        if (l.passes < LOCK_PASSES) write_lock(passphrase, data_key);
+    } else {
+        s_not_before = VAULT_NOW() + wait_after(fails);
     }
+    pthread_mutex_unlock(&s_mutex);
     sodium_memzero(key, sizeof(key));
     sodium_memzero(data_key, sizeof(data_key));
     return ok;
@@ -244,6 +334,8 @@ static bool drop_lock(void)
     }
     s_open = false;
     sodium_memzero(s_data_key, sizeof(s_data_key));
+    fails_store(0); // there is nothing left to guess
+    s_not_before = 0;
     return ok;
 }
 

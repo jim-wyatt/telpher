@@ -32,7 +32,8 @@ if that goes wrong there is no way back.
 | What you see | What to do |
 |---|---|
 | `info` says `keyboard not attached` | Attach the Tab5 Keyboard firmly. It can be attached while running; the log says `Tab5 Keyboard attached`. Meanwhile you can type in `idf.py monitor`. |
-| Nothing happens when you type, the cursor doesn't move | An SSH session or a question may be waiting. Try Ctrl+C, or Ctrl+Alt+Del to drop a connection. |
+| Nothing happens when you type, the cursor doesn't move | An SSH session or a question may be waiting. Try Ctrl+C, or Ctrl+Alt+Del to drop a connection. If the screen shows `Locked` and `Passphrase:`, type the passphrase ([Passphrase](#passphrase)). |
+| Typing in `idf.py monitor` (or `test/deck.py`) does nothing, and Ctrl+T prints no screen | `usb keys off` was typed on the Tab5. Type `usb keys on` on the Tab5's own keyboard (it asks for the passphrase, if there is one). |
 | The picture is upside down | `flip`. |
 | The text is too small or too large | Ctrl+Alt with `+` or `-`, or `font +`, `font -`. |
 | Too dark | Ctrl+Alt with up and down. |
@@ -54,6 +55,7 @@ if that goes wrong there is no way back.
 | What you see | What it means, what to do |
 |---|---|
 | `That doesn't look like user@host or user@host:port` | Name or port not understood. Names may only have letters, digits and `. _ - :`. |
+| `The user name can have 32 characters at most.` / `The host name can have 64 characters at most.` | Longer names are refused instead of being cut short, which would connect to another computer. |
 | `First save it, with its user name: host add NAME user@address` | `auto NAME` needs a saved host with a user name. |
 | `<host>: name not found` | The name can't be resolved. Is the Tab5 on a network that knows it? `pc.local` names (mDNS) often only work on the same network; use the address, or a saved host. `ping <host>` tests it. |
 | `<host> port 22: no answer (is it on, and does its firewall allow SSH?)` | Server off, wrong address, or a firewall. After 10 seconds. |
@@ -100,7 +102,14 @@ for an Ed25519 host key, and open an issue with the server's SSH version.
 |---|---|
 | `Passphrase:` at start | You set one. Ctrl+C skips it (`locked` in the status bar). |
 | `That is not it.` | Wrong passphrase; asks again. |
+| `Wrong guesses make the next one wait: 8 s...` | After wrong guesses the next try has to wait 2, 4, 8 ... up to 60 seconds, also after a restart. Wait, then type it carefully (Caps Lock?). The right one resets it. |
+| The screen says only `Locked` and `Passphrase:` | `lock`, or 15 minutes (`lock after`) without a key press, locked the Tab5. Type the passphrase and Enter; a session that was open is still there. If you set no passphrase this can't happen. |
+| `There is no passphrase, so there is nothing to lock with.` | `lock` needs a passphrase: `passphrase set`. |
+| `usage: lock after MINUTES   (1 to 999) or   lock after off` | The pause has to be a whole number of minutes from 1 to 999, or `off`. |
+| `What is stored about the passphrase is damaged ...` | The saved lock can't be read (the settings memory is damaged, or another version of the app wrote it in a form this one doesn't know). The keys can't be opened, and the Tab5 won't store new ones unprotected. `passphrase forget` deletes the keys and starts over; if you just went back to an older version with `update back`, try the newer one again first. |
+| `Nothing has changed.` after Ctrl+C at `Passphrase:` | `host add`, `host rm`, `forget-host`, `auto`, `update from` and `update back` need the passphrase first (with one set). |
 | `It needs 8 characters at least.` | Choose a longer one. |
+| `That is short. ...` | A passphrase of less than 12 characters is accepted, but can be guessed on a fast computer. `passphrase set` again with a longer one. |
 | You forgot it | `passphrase forget` deletes the passphrase **and** the Tab5's SSH and WireGuard keys. New ones are made on demand (`key`, `vpn`); tell your servers and the hub. |
 
 ## Updates

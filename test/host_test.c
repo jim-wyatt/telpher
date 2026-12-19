@@ -24,6 +24,7 @@
 #include "keymap.h"
 #include "render.h"
 #include "statusbar.h"
+#include "target.h"
 
 static uint32_t now_ms(void)
 {
@@ -266,9 +267,48 @@ static void statusbar_unit(void)
     }
 }
 
+/* ---- user@host:port (target.h) ----------------------------------------------------- */
+static void target_unit(void)
+{
+    char user[TARGET_USER_MAX + 1], host[TARGET_HOST_MAX + 1], long_host[100], arg[300];
+    int port;
+#define TARGET(what, text, want, want_user, want_host, want_port) do { \
+        const target_error_t e = target_split(text, user, host, &port); \
+        const bool ok = e == (want) && ((want) != TARGET_OK || (!strcmp(user, want_user) && !strcmp(host, want_host) && port == (want_port))); \
+        if (!ok) { printf("FAIL target %s: %d, \"%s\" \"%s\" %d\n", what, e, user, host, port); exit(1); } \
+        printf("ok   target %s\n", what); } while (0)
+    TARGET("user@host", "me@box", TARGET_OK, "me", "box", 22);
+    TARGET("user@host:port", "me@box.example:2222", TARGET_OK, "me", "box.example", 2222);
+    TARGET("no user: asked for", "box:22", TARGET_OK, "", "box", 22);
+    TARGET("empty user", "@box", TARGET_OK, "", "box", 22);
+    TARGET("port 0", "me@box:0", TARGET_BAD, "", "", 0);
+    TARGET("port 65536", "me@box:65536", TARGET_BAD, "", "", 0);
+    TARGET("port with a tail", "me@box:22x", TARGET_BAD, "", "", 0);
+    TARGET("no port after the colon", "me@box:", TARGET_BAD, "", "", 0);
+    TARGET("port 65535", "me@box:65535", TARGET_OK, "me", "box", 65535);
+    memset(arg, 'u', 32);
+    strcpy(arg + 32, "@box");
+    TARGET("a user of 32 characters", arg, TARGET_OK, "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu", "box", 22);
+    memset(arg, 'u', 33);
+    strcpy(arg + 33, "@box");
+    TARGET("a user of 33 characters: refused, not cut", arg, TARGET_USER_TOO_LONG, "", "", 0);
+    memset(long_host, 'h', 64);
+    long_host[64] = '\0';
+    snprintf(arg, sizeof(arg), "me@%s:2222", long_host);
+    TARGET("a host of 64 characters", arg, TARGET_OK, "me", long_host, 2222);
+    snprintf(arg, sizeof(arg), "me@%sh:2222", long_host);
+    TARGET("a host of 65 characters: refused, port not lost", arg, TARGET_HOST_TOO_LONG, "", "", 0);
+    snprintf(arg, sizeof(arg), "me@%sh", long_host);
+    TARGET("a host of 65 characters, no port", arg, TARGET_HOST_TOO_LONG, "", "", 0);
+    snprintf(arg, sizeof(arg), "%s%s%s", long_host, long_host, long_host);
+    TARGET("a very long host, no user", arg, TARGET_HOST_TOO_LONG, "", "", 0);
+#undef TARGET
+}
+
 static int unit(void)
 {
     utf8_unit();
+    target_unit();
     clock_unit();
     statusbar_unit();
     key_event_t e;
