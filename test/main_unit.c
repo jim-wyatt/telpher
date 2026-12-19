@@ -161,7 +161,8 @@ static void t_order(void)
     // (the drawing task has core 1). Then the one that logs the stacks later.
     CHECK(stub_ntasks == 2);
     CHECK(!strcmp(stub_tasks[0].name, "shell") && stub_tasks[0].fn == shell_task);
-    CHECK(stub_tasks[0].stack == 80 * 1024 && stub_tasks[0].priority == 5 && stub_tasks[0].core == 0);
+    CHECK(stub_tasks[0].stack == 80 * 1024 && stub_tasks[0].priority == 5 &&
+          stub_tasks[0].core == 0);
     CHECK(!strcmp(stub_tasks[1].name, "stacks") && stub_tasks[1].priority == 1);
     // libsodium's random numbers are the chip's.
     CHECK(!strcmp(randombytes_implementation_name(), "esp32p4"));

@@ -86,8 +86,8 @@ static void forget_log(void)
 static struct entry {
     char ns[16], key[16];
     nvs_type_t type;
-    char *value; // with its NUL
-    size_t size; // strlen + 1
+    char *value;  // with its NUL
+    size_t size;  // strlen + 1
     bool damaged; // the value's checksum is wrong
 } s_nvs[MAX_ENTRIES];
 static int s_nentries;
@@ -188,9 +188,12 @@ static int open_handles(void)
 
 static bool name_ok(const char *name, esp_err_t *err)
 {
-    if (!name || !name[0]) *err = ESP_ERR_NVS_INVALID_NAME;
-    else if (strlen(name) > NVS_KEY_NAME_MAX_SIZE - 1) *err = ESP_ERR_NVS_KEY_TOO_LONG;
-    else return true;
+    if (!name || !name[0])
+        *err = ESP_ERR_NVS_INVALID_NAME;
+    else if (strlen(name) > NVS_KEY_NAME_MAX_SIZE - 1)
+        *err = ESP_ERR_NVS_KEY_TOO_LONG;
+    else
+        return true;
     return false;
 }
 
@@ -359,7 +362,8 @@ esp_err_t nvs_entry_next(nvs_iterator_t *it)
     // In the flash, erasing an entry moves no other: if the one it was at is
     // gone, the next one is where it was.
     const int was = find_entry((*it)->ns, (*it)->key);
-    for ((*it)->at = was >= 0 ? was + 1 : (*it)->at; (*it)->at < s_nentries && !matches(*it, (*it)->at); (*it)->at++) {
+    for ((*it)->at = was >= 0 ? was + 1 : (*it)->at;
+         (*it)->at < s_nentries && !matches(*it, (*it)->at); (*it)->at++) {
     }
     if ((*it)->at >= s_nentries) return iterator_end(it, ESP_ERR_NVS_NOT_FOUND);
     snprintf((*it)->key, sizeof((*it)->key), "%s", s_nvs[(*it)->at].key);
@@ -508,19 +512,24 @@ esp_io_expander_handle_t bsp_io_expander1_init(void)
     called("expander");
     return ex.missing ? NULL : &s_ex_dev;
 }
-esp_err_t esp_io_expander_set_dir(esp_io_expander_handle_t h, uint32_t pins, esp_io_expander_dir_t dir)
+esp_err_t esp_io_expander_set_dir(esp_io_expander_handle_t h, uint32_t pins,
+                                  esp_io_expander_dir_t dir)
 {
     CHECK(h == &s_ex_dev);
-    if (dir == IO_EXPANDER_INPUT) ex.inputs |= pins;
-    else ex.outputs |= pins;
+    if (dir == IO_EXPANDER_INPUT)
+        ex.inputs |= pins;
+    else
+        ex.outputs |= pins;
     return ESP_OK;
 }
 esp_err_t esp_io_expander_set_level(esp_io_expander_handle_t h, uint32_t pins, uint8_t level)
 {
     CHECK(h == &s_ex_dev);
     CHECK(ex.outputs & pins); // an output before it is driven
-    if (level) ex.high |= pins;
-    else ex.high &= ~pins;
+    if (level)
+        ex.high |= pins;
+    else
+        ex.high &= ~pins;
     for (int p = 0; p < 8; p++)
         if (pins & (1u << p))
             snprintf(ex.order + strlen(ex.order), sizeof(ex.order) - strlen(ex.order), "%d%c ", p,
@@ -591,7 +600,7 @@ static void t_get_and_set(void)
     CHECK(setting_set("hosts", "pc", "me@pc.local"));
     CHECK(get("hosts", "pc", v, sizeof(v)) && !strcmp(v, "me@pc.local"));
     CHECK(!get("hosts", "nas", v, sizeof(v)) && !v[0]); // the namespace, but not the key
-    CHECK(setting_set("hosts", "pc", "you@pc.local")); // a new value replaces the old
+    CHECK(setting_set("hosts", "pc", "you@pc.local"));  // a new value replaces the old
     CHECK(get("hosts", "pc", v, sizeof(v)) && !strcmp(v, "you@pc.local"));
     CHECK(s_nentries == 1);
     // Odd bytes: UTF-8, bytes that are no UTF-8 at all, quotes, a newline, a
@@ -630,7 +639,7 @@ static void t_too_long_for_the_buffer(void)
         CHECK(v[i] == '#'); // and not a byte of the value
     CHECK(get("vault", "ssh.key", v, 21) && !strcmp(v, "key-key-key-key-key-"));
     CHECK(!memchr(v + 21, '\0', 11) && v[21] == '#'); // nothing past what was asked
-    CHECK(setting_exists("vault", "ssh.key")); // there is one: it is only too long
+    CHECK(setting_exists("vault", "ssh.key"));        // there is one: it is only too long
     // Numbers: a value too long for one is the fallback, not its first digits.
     put(MY_SETTINGS, "bright", "12345678901234567", NVS_TYPE_STR);
     CHECK(setting_get_int("bright", 70) == 70);
@@ -823,7 +832,8 @@ static void t_each(void)
 static void t_each_fails(void)
 {
     nvs_up();
-    CHECK(setting_set("hosts", "a", "1") && setting_set("hosts", "b", "2") && setting_set("hosts", "c", "3"));
+    CHECK(setting_set("hosts", "a", "1") && setting_set("hosts", "b", "2") &&
+          setting_set("hosts", "c", "3"));
     s_fail.find = ESP_ERR_NO_MEM;
     setting_each("hosts", collect);
     CHECK(s_each_calls == 0 && s_live_iterators == 0);
@@ -871,7 +881,8 @@ static void t_start(void)
 static void t_start_without_clock(void)
 {
     rtc.fails = true;
-    put(MY_SETTINGS, "tz", "a time zone far longer than the sixty-four characters the buffer has", NVS_TYPE_STR);
+    put(MY_SETTINGS, "tz", "a time zone far longer than the sixty-four characters the buffer has",
+        NVS_TYPE_STR);
     board_init();
     CHECK(!strcmp(getenv("TZ"), CONFIG_TELPHER_TZ));
     CHECK(rtc.backup == 0 && rtc.synced_from == 0);
@@ -995,7 +1006,8 @@ static void t_log_stacks(void)
     add_task("a-task-name-that-is-long", 96); // FreeRTOS names have up to 16 characters
     board_log_stacks("at start");
     CHECK(s_log_lines == 1);
-    CHECK(logged("stack: Stack never used (bytes), at start: main=1200 IDLE0=640 a-task-name-that=96\n"));
+    CHECK(logged(
+        "stack: Stack never used (bytes), at start: main=1200 IDLE0=640 a-task-name-that=96\n"));
     // Many tasks: several whole lines, never one cut short.
     forget_log();
     s_ntasks = 0;
