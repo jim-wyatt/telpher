@@ -36,6 +36,9 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   on the bus) is no longer taken for a time in the years 2100 to 2159: such a time is not used.
 - `vpn set` refuses an endpoint whose port is more than digits: "51820x" or " 51820" was taken
   as 51820, and on the PC a number too big for an int could wrap round to a valid port.
+- When the Tab5 locked itself while the start-up "Passphrase:" waited and was unlocked on the lock
+  screen, the next line typed (a command, say) went to that prompt as a wrong guess, which also
+  made the next one wait. Now the prompt sees that the keys are open and lets it go.
 
 ### Security
 

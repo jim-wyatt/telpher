@@ -315,6 +315,14 @@ static bool unlock_or(const char *cancelled)
         wait_turn();
         const bool asked = con_ask("Passphrase: ", pass, sizeof(pass), true);
         keys_scrub();
+        // The lock screen can come up over this prompt (a pause at the start) and
+        // take the passphrase itself. What was typed here after that is not a
+        // guess: as one it would count as wrong and make the next one wait.
+        if (vault_state() != VAULT_LOCKED) {
+            wipe(pass, sizeof(pass));
+            if (asked) con_printf(C_DIM "Already unlocked, on the lock screen." C_0 "\n");
+            return asked;
+        }
         if (!asked) {
             wipe(pass, sizeof(pass)); // whatever had been typed by then
             con_printf("%s", cancelled);

@@ -58,6 +58,7 @@
 #define CTRL_SHIFT "\x88" // the next letter with Ctrl and Shift
 #define ESC        "\x89"
 #define E_ACUTE    "\x8a" // a character outside ASCII
+#define UNLOCKED   "\x8b" // a wait, in which the passphrase was typed on the lock screen
 #define CTRL_A     "\x01"
 #define CTRL_C     "\x03"
 #define CTRL_D     "\x04"
@@ -67,6 +68,7 @@
 #define CTRL_U     "\x15"
 #define CTRL_W     "\x17"
 
+static void unlocked_elsewhere(void);
 static const char *s_keys = "", *s_locked_keys = "";
 static uint32_t s_quiet_ms;  // after the script: so long without a key, then the end
 static uint32_t s_waits[64]; // the timeouts keys_get() was called with, in order
@@ -119,7 +121,12 @@ bool keys_get(key_event_t *k, uint32_t timeout_ms)
         stub_now_us += timeout_ms * 1000LL;
         return false;
     }
-    if (decode(&s_keys, k)) return true;
+    if ((unsigned char)*s_keys == 0x8b) {
+        s_keys++;
+        unlocked_elsewhere();
+    } else if (decode(&s_keys, k)) {
+        return true;
+    }
     stub_now_us += timeout_ms * 1000LL;
     return false;
 }
@@ -460,6 +467,11 @@ bool vault_unlock(const char *passphrase)
     if (s_vault == VAULT_LOCKED) s_vault = VAULT_OPEN;
     return true;
 }
+// The lock screen runs in its own task; here its effect is enough
+static void unlocked_elsewhere(void)
+{
+    if (s_vault == VAULT_LOCKED) s_vault = VAULT_OPEN;
+}
 bool vault_lock(void)
 {
     s_locks++;
@@ -744,6 +756,22 @@ static void test_start(void)
     CHECK("start: an empty passphrase asks again, a wrong one says so",
           count("Passphrase: ") >= 3 && saw("That is not it.") && saw("Unlocked.") &&
               s_unlocks == 2);
+
+    // A pause at the start brings up the lock screen over "Passphrase:", and the
+    // passphrase is typed there. The prompt underneath is still waiting: the
+    // next line typed into it is not a guess.
+    reset();
+    s_vault = VAULT_LOCKED;
+    shell(UNLOCKED "hostname" ENTER "help" ENTER);
+    CHECK("start: unlocked on the lock screen, the line typed after is no guess",
+          s_unlocks == 0 && !saw("That is not it.") && saw("Already unlocked") &&
+              !saw("hostname") && then_saw("Already unlocked", "this list"));
+    reset();
+    s_vault = VAULT_LOCKED;
+    shell(UNLOCKED CTRL_C "help" ENTER);
+    CHECK("start: unlocked on the lock screen, then Ctrl+C",
+          s_unlocks == 0 && !saw("The keys stay locked") && !saw("Already unlocked") &&
+              saw("this list"));
 
     reset();
     s_vault = VAULT_LOCKED;
