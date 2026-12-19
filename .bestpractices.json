@@ -100,5 +100,7 @@
   "dynamic_analysis_enable_assertions_status": "Met",
   "dynamic_analysis_enable_assertions_justification": "Sanitizers stop on the first error (-fno-sanitize-recover).",
   "dynamic_analysis_fixed_status": "Met",
-  "dynamic_analysis_fixed_justification": "Found bugs fixed (libvterm OSC overflow, bdee606)."
+  "dynamic_analysis_fixed_justification": "Found bugs fixed (libvterm OSC overflow, bdee606).",
+  "repo_interim_status": "Met",
+  "repo_interim_justification": "Every change goes to main through a pull request between releases, so interim versions are in the repository: https://github.com/jim-wyatt/telpher/commits/main"
 }
