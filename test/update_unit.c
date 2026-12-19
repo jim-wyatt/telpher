@@ -86,6 +86,11 @@ void con_printf(const char *fmt, ...)
         s_out_len +=
             (size_t)n < sizeof(s_out) - s_out_len ? (size_t)n : sizeof(s_out) - 1 - s_out_len;
 }
+// shell.c's, with board.c's words for a full settings memory
+void con_not_saved(void)
+{
+    con_printf("NOT SAVED\n");
+}
 static bool shown(const char *text)
 {
     return strstr(s_out, text) != NULL;
@@ -1059,11 +1064,12 @@ static void t_update_from(void)
     CHECK(!shown("Updates come from"));
     s_unlock_ok = true;
     CHECK(!update("from elsewhere"));
-    CHECK(!strcmp(s_update_host, "elsewhere") && shown("Updates come from elsewhere.\n"));
+    CHECK(!strcmp(s_update_host, "elsewhere") && shown("Updates come from elsewhere.\n") &&
+          !shown("NOT SAVED"));
     s_set_ok = false;
     again();
     CHECK(!update("from third"));
-    CHECK(!shown("Updates come from")); // not saved, not said
+    CHECK(!shown("Updates come from") && shown("NOT SAVED")); // not saved, and said
     CHECK(s_fetches == 0);
 }
 

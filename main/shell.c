@@ -62,6 +62,11 @@ void con_printf(const char *fmt, ...)
     term_write(out, n);
 }
 
+void con_not_saved(void)
+{
+    con_printf(C_ERR "%s" C_0 "\n", setting_not_saved());
+}
+
 /* ---- Line editor -------------------------------------------------------- */
 typedef struct { const char *name, *args, *help; void (*run)(int argc, char **argv); } command_t;
 static const command_t COMMANDS[];
@@ -529,7 +534,10 @@ static void cmd_lock(int argc, char **argv)
             if (!owner()) return; // a Tab5 that never locks itself is a decision for whoever has the passphrase
             char t[8];
             snprintf(t, sizeof(t), "%ld", off ? 0 : m);
-            if (!setting_set(MY_SETTINGS, "lock_after", t)) { con_printf(C_ERR "Could not save that." C_0 "\n"); return; }
+            if (!setting_set(MY_SETTINGS, "lock_after", t)) {
+                con_not_saved();
+                return;
+            }
             load_lock_after();
         }
         if (s_lock_after) con_printf("Locks itself after %d minute%s without a key press.\n", s_lock_after, s_lock_after == 1 ? "" : "s");
@@ -712,15 +720,21 @@ static void cmd_auto(int argc, char **argv)
     char name[16], saved[110];
     // Whom to log in to by itself, with this Tab5's key, is a matter of trust: only with the passphrase
     if (argc == 2 && !strcmp(argv[1], "off")) {
-        if (owner()) setting_set(MY_SETTINGS, "auto", NULL);
-        else return;
+        if (!owner()) return;
+        if (!setting_set(MY_SETTINGS, "auto", NULL)) {
+            con_not_saved();
+            return;
+        }
     } else if (argc == 2) {
         if (strlen(argv[1]) > 15 || !setting_get("hosts", argv[1], saved, sizeof(saved)) || !strchr(saved, '@')) {
             con_printf("First save it, with its user name: host add %.15s user@address\n", argv[1]);
             return;
         }
         if (!owner()) return;
-        setting_set(MY_SETTINGS, "auto", argv[1]);
+        if (!setting_set(MY_SETTINGS, "auto", argv[1])) {
+            con_not_saved();
+            return;
+        }
     }
     if (setting_get(MY_SETTINGS, "auto", name, sizeof(name))) con_printf("Connects to " C_HI "%s" C_0 " at startup, and again after a drop.\n", name);
     else con_printf("Doesn't connect by itself.   auto NAME   turns it on for a saved host.\n");
@@ -764,7 +778,7 @@ static void cmd_host(int argc, char **argv)
         else if (r == SSH_NONE_SAVED)
             con_printf("%s port %d wasn't pinned.\n", t.host, t.port);
         else if (r == SSH_REMOVE_FAILED)
-            con_printf(C_ERR "Could not change the settings." C_0 "\n");
+            con_not_saved();
         return;
     }
     if (argc == 4 && !strcmp(argv[1], "add")) {
@@ -782,10 +796,17 @@ static void cmd_host(int argc, char **argv)
             return;
         }
         if (!owner()) return; // a saved name can stand for another computer
-        if (strlen(argv[3]) > 105 || !setting_set("hosts", argv[2], argv[3])) con_printf(C_ERR "Could not save that." C_0 "\n");
-        else con_printf("Saved. Connect with: ssh %s\n", argv[2]);
+        if (strlen(argv[3]) > 105) { // setting_each() could not show it
+            con_printf("That is too long.\n");
+            return;
+        }
+        if (!setting_set("hosts", argv[2], argv[3])) {
+            con_not_saved();
+            return;
+        }
+        con_printf("Saved. Connect with: ssh %s\n", argv[2]);
     } else if (argc == 3 && !strcmp(argv[1], "rm")) {
-        if (owner()) setting_set("hosts", argv[2], NULL);
+        if (owner() && !setting_set("hosts", argv[2], NULL)) con_not_saved();
     } else {
         con_printf("Saved hosts:\n");
         setting_each("hosts", print_host);
@@ -808,7 +829,7 @@ static void cmd_forget_host(int argc, char **argv)
         else if (r == SSH_NONE_SAVED)
             con_printf("No key of %s port %d was saved.\n", t.host, t.port);
         else if (r == SSH_REMOVE_FAILED)
-            con_printf(C_ERR "Could not change the settings." C_0 "\n");
+            con_not_saved();
         if (ssh_pinned(t.host, t.port)) con_printf("Its pinned key stays: " C_HI "host unpin" C_0 " removes that.\n");
     }
 }
@@ -839,7 +860,7 @@ static void cmd_claude(int argc, char **argv)
         }
         if (!owner()) return; // it decides which computer this Tab5 connects to
         if (!setting_set(MY_SETTINGS, "claude", argv[1]) || !setting_set(MY_SETTINGS, "claude_dir", argc >= 3 ? argv[2] : NULL)) {
-            con_printf(C_ERR "Could not save that." C_0 "\n");
+            con_not_saved();
             return;
         }
     }
@@ -894,9 +915,13 @@ static void cmd_vpn(int argc, char **argv)
     if (!unlock()) return;
     bool changed = false;
     if (argc >= 2 && !strcmp(argv[1], "set")) {
-        if (argc != 6 || !vpn_set(argv[2], argv[3], argv[4], argv[5])) {
+        if (argc != 6 || !vpn_valid(argv[2], argv[3], argv[4], argv[5])) {
             con_printf("That isn't right. Example:\n  vpn set 192.0.2.5 <the hub's public key> hub.example.com:51820 192.0.2.0/24\n"
                        "The network has to contain our own address.\n");
+            return;
+        }
+        if (!vpn_set(argv[2], argv[3], argv[4], argv[5])) {
+            con_not_saved();
             return;
         }
         changed = true;
@@ -1021,14 +1046,21 @@ static void cmd_tz(int argc, char **argv)
                    "                              CET-1CEST,M3.5.0,M10.5.0/3  (Central Europe)\n");
         return;
     }
-    board_set_tz(argv[1]);
+    if (!board_set_tz(argv[1])) con_not_saved(); // it is used until the next start all the same
     cmd_date(0, NULL);
 }
 
 static void cmd_font(int argc, char **argv)
 {
-    const bool ok = argc == 2 && (!strcmp(argv[1], "+") || !strcmp(argv[1], "-")) && screen_font_step(argv[1][0] == '+' ? 1 : -1);
-    if (!ok) con_printf("usage: font + | font -     (now %s; also Ctrl+Alt with + and -)\n", screen_font_name());
+    bool saved = true;
+    const bool ok = argc == 2 && (!strcmp(argv[1], "+") || !strcmp(argv[1], "-")) &&
+                    screen_font_step(argv[1][0] == '+' ? 1 : -1, &saved);
+    if (!ok) {
+        con_printf("usage: font + | font -     (now %s; also Ctrl+Alt with + and -)\n",
+                   screen_font_name());
+        return;
+    }
+    if (!saved) con_not_saved(); // the new font holds until the next start
 }
 
 static void cmd_usb(int argc, char **argv)
@@ -1037,7 +1069,7 @@ static void cmd_usb(int argc, char **argv)
         const bool on = !strcmp(argv[2], "on");
         // Switching it on again is what somebody who can only reach the cable would want: it takes the passphrase
         if (on && !keys_usb_on() && !know_passphrase()) return;
-        keys_usb(on);
+        if (!keys_usb(on)) con_not_saved(); // it is switched all the same, until the next start
     } else if (argc != 1 && !(argc == 2 && !strcmp(argv[1], "keys"))) {
         con_printf("usage: usb keys          typing over the USB cable: on or off\n"
                    "       usb keys off      nothing typed over USB is accepted, and the screen can't be read over it\n"
@@ -1048,7 +1080,10 @@ static void cmd_usb(int argc, char **argv)
     else con_printf("Typing over USB is " C_ERR "off" C_0 ": the keyboard works, the cable doesn't. " C_HI "usb keys on" C_0 " switches it on.\n");
 }
 
-static void cmd_flip(int argc, char **argv) { screen_flip(); }
+static void cmd_flip(int argc, char **argv)
+{
+    if (!screen_flip()) con_not_saved();
+}
 static void cmd_clear(int argc, char **argv) { con_printf("\x1b[2J\x1b[3J\x1b[H"); }
 
 static void cmd_restart(int argc, char **argv)

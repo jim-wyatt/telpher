@@ -153,11 +153,9 @@ static bool same_net(const char *a, const char *b, const char *mask)
     return inet_aton(a, &x) && inet_aton(b, &y) && inet_aton(mask, &m) && (x.s_addr & m.s_addr) == (y.s_addr & m.s_addr);
 }
 
-// Everything is checked before anything is saved, so a typing error can't
-// leave half a configuration behind.
-bool vpn_set(const char *address, const char *peer_key, const char *endpoint, const char *network)
+bool vpn_valid(const char *address, const char *peer_key, const char *endpoint, const char *network)
 {
-    char net[16], mask[16], pub[KEY_B64];
+    char net[16], mask[16];
     const char *colon = strrchr(endpoint, ':');
     // The port is digits and nothing else: "51820x" is a typing error, not 51820.
     const size_t digits = colon ? strspn(colon + 1, "0123456789") : 0;
@@ -172,10 +170,19 @@ bool vpn_set(const char *address, const char *peer_key, const char *endpoint, co
         return false;
     if (sscanf(address, "%u.%u.%u.%u%c", &a, &b, &c, &d, &extra) != 4 || (a | b | c | d) > 255 || !valid_key(peer_key) || port < 1 ||
         port > 65535 || colon - endpoint >= (int)sizeof(s_host) || !parse_net(network, net, mask)) return false;
-    if (!same_net(address, net, mask)) return false;
-    if (!vpn_public_key(pub, sizeof(pub)) || // make sure we have a key of our own
+    return same_net(address, net, mask);
+}
+
+// Everything is checked before anything is saved, so a typing error can't
+// leave half a configuration behind.
+bool vpn_set(const char *address, const char *peer_key, const char *endpoint, const char *network)
+{
+    char pub[KEY_B64];
+    if (!vpn_valid(address, peer_key, endpoint, network) ||
+        !vpn_public_key(pub, sizeof(pub)) || // make sure we have a key of our own
         !setting_set("vpn", "addr", address) || !setting_set("vpn", "peer", peer_key) ||
-        !setting_set("vpn", "endpoint", endpoint) || !setting_set("vpn", "net", network)) return false;
+        !setting_set("vpn", "endpoint", endpoint) || !setting_set("vpn", "net", network))
+        return false;
     vpn_restart();
     return true;
 }

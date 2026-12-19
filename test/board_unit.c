@@ -662,7 +662,7 @@ static void t_numbers(void)
 {
     nvs_up();
     CHECK(setting_get_int("font", 1) == 1);
-    setting_set_int("font", 2);
+    CHECK(setting_set_int("font", 2));
     CHECK(!strcmp(value_of("cyberdeck", "font"), "2"));
     CHECK(setting_get_int("font", 1) == 2);
     setting_set_int("bright", -2147483647 - 1); // the longest an int gets
@@ -670,6 +670,9 @@ static void t_numbers(void)
     CHECK(setting_get_int("bright", 70) == -2147483647 - 1);
     put(MY_SETTINGS, "flip", "yes", NVS_TYPE_STR); // not a number: atoi() makes it 0
     CHECK(setting_get_int("flip", 1) == 0);
+    s_fail.commit = ESP_FAIL; // the caller can tell a number that wasn't saved
+    CHECK(!setting_set_int("font", 3));
+    s_fail.commit = 0;
 }
 
 // "Is there one?" may only say no when NVS says so. A "no" while the flash is
@@ -716,7 +719,8 @@ static void t_damaged_value(void)
 }
 
 // A setting that can't be saved says so, keeps the old value whole, and the
-// log names the setting but never its value.
+// log names the setting but never its value. setting_not_saved() tells the
+// console why, in words a person can act on.
 static void t_set_fails(void)
 {
     nvs_up();
@@ -727,20 +731,34 @@ static void t_set_fails(void)
     v[NVS_ROOM - 10] = '\0';
     CHECK(!setting_set("wifi", "pass0", v));
     CHECK(logged("Saving wifi/pass0: ESP_ERR_NVS_NOT_ENOUGH_SPACE"));
+    CHECK(!strcmp(setting_not_saved(),
+                  "Could not save that: the settings memory is full (see troubleshooting)."));
     CHECK(get("wifi", "pass0", v, sizeof(v)) && !strcmp(v, "first password"));
     // Longer than NVS takes at all.
     memset(v, 'q', NVS_MAX_VALUE);
     v[NVS_MAX_VALUE] = '\0';
     CHECK(!setting_set("wifi", "pass1", v));
     CHECK(logged("Saving wifi/pass1: ESP_ERR_NVS_VALUE_TOO_LONG"));
+    CHECK(!strcmp(setting_not_saved(), "Could not save that: it is too long."));
+    CHECK(setting_set("wifi", "pass1", "fits")); // a success doesn't change the last reason
+    CHECK(!strcmp(setting_not_saved(), "Could not save that: it is too long."));
     s_fail.commit = ESP_FAIL;
     CHECK(!setting_set("wifi", "pass0", "second password"));
+    CHECK(!strcmp(setting_not_saved(),
+                  "Could not save that: the settings memory failed (see the serial log)."));
     CHECK(!setting_set("wifi", "pass0", NULL)); // erasing needs the commit too
     s_fail.commit = 0;
     s_fail.open_rw = ESP_ERR_NVS_INVALID_STATE;
     CHECK(!setting_set("wifi", "pass0", "third password"));
+    CHECK(logged("Saving wifi/pass0: ESP_ERR_NVS_INVALID_STATE"));
+    // A group that is new takes an entry of its own: opening it can find the memory full
+    s_fail.open_rw = ESP_ERR_NVS_NOT_ENOUGH_SPACE;
+    CHECK(!setting_set("newgroup", "key", "value"));
+    CHECK(logged("Saving newgroup/key: ESP_ERR_NVS_NOT_ENOUGH_SPACE"));
+    CHECK(strstr(setting_not_saved(), "the settings memory is full"));
     s_fail.open_rw = 0;
     s_fail.erase = ESP_ERR_NVS_INVALID_STATE;
+    forget_log();
     CHECK(!setting_set("wifi", "pass0", NULL));
     CHECK(logged("Saving wifi/pass0: ESP_ERR_NVS_INVALID_STATE"));
     s_fail.erase = 0;

@@ -50,7 +50,7 @@ if that goes wrong there is no way back.
 | `... wrong password?` | Try again. Passwords are case sensitive. |
 | `... its security type isn't supported (WPA2 or WPA3 with a password, or open)` | Not supported: older WEP, or enterprise (802.1X) networks. |
 | `... no answer` | Try `R` for a new scan, or move closer. |
-| A network you joined is not in the list after a restart | It could not be saved: [Settings memory full](#settings-memory-full). |
+| `Connected to <name>. Could not save that: ...` | It works until the next start, but is not remembered: [Settings memory full](#settings-memory-full). |
 | `The Wi-Fi chip did not start (see the serial log).` | `restart`; if it stays, switch the Tab5 off and on again. If it still stays, open an issue with the log. Don't touch the chip's firmware. |
 
 ## SSH
@@ -68,8 +68,8 @@ if that goes wrong there is no way back.
 | `THE SERVER'S KEY HAS CHANGED - not connecting.` | The saved key and the server's key differ: either the server was reinstalled (or its host keys regenerated), or **something is pretending to be it**. If you know why, `forget-host <host>` (with `:port` if not 22) and connect again; if you don't, don't. |
 | `NOT THE PINNED KEY - not connecting.` | The server shows another key than the one pinned with `host pin`. `forget-host` doesn't help here: only if you know the server got a new key, `host unpin <name>` and pin the new one ([using.md](using.md#pin-a-servers-key)). |
 | `Not changed: the pin of <host:port> is saved in the same place.` | `host pin` or `host unpin` for a server whose place (a short hash of its name and port) holds the pin of another server. That pin stays, and this server can't be pinned. Very unlikely by chance: a name may have been made to look like the other one's. |
-| `It can't be saved, so you will be asked again.` / `Could not save that.` | The settings memory is full ([what to do](#settings-memory-full)) or damaged. |
 | `Not changed: the known key of <host:port> is saved in the same place.` | `forget-host` for a server whose place holds the saved key of another server. That key stays, and this server's key is asked about at each connection. Very unlikely by chance, as above. |
+| `Could not save that: ...` and `So you will be asked again.` | The server's key could not be saved: [Settings memory full](#settings-memory-full). |
 | `<user>@<host>'s password:` again and `Permission denied.` | Wrong password. After three tries it gives up with `Not logged in.` |
 | `This server only accepts keys. Type key to see this Tab5's key.` | Put the Tab5's key into `~/.ssh/authorized_keys` there ([using.md](using.md#log-in-with-a-key-no-password)). |
 | `This Tab5's key is locked, see: passphrase` | You pressed Ctrl+C at the passphrase question. `passphrase` asks again. |
@@ -132,13 +132,21 @@ The messages of `update` and of the trial of a new version are explained in [upd
 
 The settings have 24 KB of flash (`nvs` in [partitions.csv](../partitions.csv)). Each server whose key you
 trusted takes about 130 bytes of it, so after Wi-Fi, hosts, keys and the rest there is room for about a
-hundred. When it is full, nothing new can be saved: `Could not save that.`, `It can't be saved, so you will be
-asked again.`, a Wi-Fi network that is gone after a restart. `idf.py monitor` shows
-`Saving ...: ESP_ERR_NVS_NOT_ENOUGH_SPACE`.
+hundred.
+
+Every command that saves something says so when it could not, and why:
+
+| Message | What it means |
+|---|---|
+| `Could not save that: the settings memory is full (see troubleshooting).` | There is no room: make some, as below. `idf.py monitor` shows `Saving ...: ESP_ERR_NVS_NOT_ENOUGH_SPACE`. |
+| `Could not save that: the settings memory failed (see the serial log).` | The flash refused it. `idf.py monitor` shows `Saving GROUP/NAME:` and why. If it stays, the memory may be damaged: see [Starting over](#starting-over). |
+| `Could not save that: it is too long.` | A mistake in the app: please open an issue. |
+
+A font, a time zone, `usb keys off` or a Wi-Fi network that could not be saved still holds until the next
+start; after a restart it is as it was before.
 
 Make room by removing what you no longer use: `forget-host HOST` for old servers, `host rm NAME`,
-`host unpin NAME`, and `F` on old networks in `wifi`. If the log shows another error, the memory may be
-damaged: see [Starting over](#starting-over).
+`host unpin NAME`, and `F` on old networks in `wifi`.
 
 ## Starting over
 

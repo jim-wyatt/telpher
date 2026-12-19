@@ -158,9 +158,11 @@ bool keys_usb_on(void)
 {
     return s_usb_on;
 }
-void keys_usb(bool on)
+static bool s_flash_broken; // nothing can be saved
+bool keys_usb(bool on)
 {
     s_usb_on = on;
+    return !s_flash_broken;
 }
 bool keyboard_present(void)
 {
@@ -205,14 +207,16 @@ void screen_cover(const char *text)
     const size_t n = strlen(s_covers);
     snprintf(s_covers + n, sizeof(s_covers) - n, "%s|", text ? text : "(none)");
 }
-bool screen_font_step(int step)
+bool screen_font_step(int step, bool *saved)
 {
     s_font_steps += step;
+    if (saved) *saved = !s_flash_broken;
     return s_font_ok;
 }
-void screen_flip(void)
+bool screen_flip(void)
 {
     s_flips++;
+    return !s_flash_broken;
 }
 const char *screen_font_name(void)
 {
@@ -230,7 +234,6 @@ typedef struct {
 } setting_t;
 static setting_t s_set[64];
 static int s_nset;
-static bool s_flash_broken; // nothing can be saved
 
 static setting_t *find(const char *ns, const char *key)
 {
@@ -287,6 +290,12 @@ void setting_each(const char *ns, void (*fn)(const char *key, const char *value)
             fn(s_set[i].key, s_set[i].value);
 }
 
+#define NOT_SAVED "Could not save that: the settings memory is full (see troubleshooting)."
+const char *setting_not_saved(void)
+{
+    return NOT_SAVED;
+}
+
 // The value, or NULL if there is none
 static const char *get(const char *ns, const char *key)
 {
@@ -314,11 +323,12 @@ battery_t board_battery(void)
 {
     return s_battery;
 }
-void board_set_tz(const char *tz)
+bool board_set_tz(const char *tz)
 {
     snprintf(s_tz, sizeof(s_tz), "%s", tz);
     setenv("TZ", tz, 1);
     tzset();
+    return !s_flash_broken;
 }
 void update_trial_check(void)
 {
@@ -518,7 +528,7 @@ bool secret_set(const char *ns, const char *key, const char *value)
 
 /* ---- vpn.c: the network behind the tunnel is 192.0.2.0/24 ------------------------- */
 static vpn_state_t s_vpn;
-static bool s_vpn_wait_ok, s_vpn_set_ok;
+static bool s_vpn_wait_ok, s_vpn_valid, s_vpn_set_ok;
 static int s_vpn_restarts, s_vpn_sets;
 static char s_vpn_args[4][300];
 static secret_t s_vpn_psk = SECRET_NONE; // what vpn_psk() says
@@ -543,6 +553,10 @@ bool vpn_public_key(char *out, size_t cap)
     if (s_vault == VAULT_LOCKED) return false;
     snprintf(out, cap, "%s", "OUR-PUBLIC-KEY");
     return true;
+}
+bool vpn_valid(const char *address, const char *peer_key, const char *endpoint, const char *network)
+{
+    return s_vpn_valid;
 }
 bool vpn_set(const char *address, const char *peer_key, const char *endpoint, const char *network)
 {
@@ -604,7 +618,7 @@ static void reset(void)
     s_wifi_gives = -1;
     s_wifi_screens = 0;
     s_vpn = VPN_NONE;
-    s_vpn_wait_ok = s_vpn_set_ok = true;
+    s_vpn_wait_ok = s_vpn_valid = s_vpn_set_ok = true;
     s_vpn_restarts = s_vpn_sets = s_psk_sets = 0;
     s_vpn_psk = SECRET_NONE;
     s_psk_given[0] = '\0';
@@ -1007,9 +1021,22 @@ static void test_help(void)
     shell("clear" ENTER);
     CHECK("clear empties the screen and its history", saw("\x1b[2J\x1b[3J\x1b[H"));
     shell("flip" ENTER "flip" ENTER);
-    CHECK("flip", s_flips == 2);
+    CHECK("flip", s_flips == 2 && !saw("Could not save"));
     shell("font +" ENTER "font -" ENTER);
-    CHECK("font + and -", s_font_steps == 0 && !saw("usage"));
+    CHECK("font + and -", s_font_steps == 0 && !saw("usage") && !saw("Could not save"));
+    // Each is used until the next start all the same, but you should know
+    s_flash_broken = true;
+    shell("flip" ENTER);
+    CHECK("flip: flash trouble", s_flips == 3 && saw(NOT_SAVED));
+    shell("font +" ENTER);
+    CHECK("font: flash trouble", s_font_steps == 1 && saw(NOT_SAVED) && !saw("usage"));
+    shell("usb keys off" ENTER);
+    CHECK("usb keys off: flash trouble", !s_usb_on && saw(NOT_SAVED));
+    shell("tz UTC0" ENTER);
+    CHECK("tz: flash trouble", !strcmp(s_tz, "UTC0") && saw(NOT_SAVED) && saw(" UTC"));
+    s_flash_broken = false;
+    s_usb_on = true;
+    s_font_steps = 0;
     s_font_ok = false;
     shell("font +" ENTER);
     s_font_steps = 0;
@@ -1412,8 +1439,7 @@ static void test_host(void)
     CHECK("host add: the longest that is right",
           get("hosts", "x") && strlen(get("hosts", "x")) == 103);
     shell(line("host add y u@pc.local:%s22" ENTER, rep('0', 100)));
-    CHECK("host add: longer than can be read back",
-          saw("Could not save that.") && !get("hosts", "y"));
+    CHECK("host add: longer than can be read back", saw("That is too long.") && !get("hosts", "y"));
     // What ssh would refuse is not saved either
     shell("host add b1 u@pc.local:0" ENTER "host add b2 u@pc.local:99999" ENTER
           "host add b3 u@pc;reboot" ENTER "host add b4 u@" ENTER "host add b5 u@pc.local:x" ENTER);
@@ -1428,10 +1454,12 @@ static void test_host(void)
     CHECK("host add: the user may come later", get("hosts", "nouser"));
     s_flash_broken = true;
     shell("host add z u@pc.local" ENTER);
-    CHECK("host add: flash trouble", saw("Could not save that.") && !get("hosts", "z"));
+    CHECK("host add: flash trouble", saw(NOT_SAVED) && !get("hosts", "z"));
+    shell("host rm new" ENTER);
+    CHECK("host rm: flash trouble", saw(NOT_SAVED));
     s_flash_broken = false;
     shell("host rm new" ENTER "host rm nothing" ENTER);
-    CHECK("host rm", !get("hosts", "new"));
+    CHECK("host rm", !get("hosts", "new") && !saw("Could not save"));
 
     shell("host pin pc ssh-ed25519 AAAAkey" ENTER);
     CHECK("host pin a saved name", !strcmp(s_pin[0], "pc.local") && !strcmp(s_pin[1], "22") &&
@@ -1461,7 +1489,7 @@ static void test_host(void)
     s_unpin_gives = SSH_REMOVE_FAILED;
     shell("host unpin pc.local:2200" ENTER);
     CHECK("host unpin, the settings can't be written",
-          saw("Could not change the settings.") && !saw("pinned."));
+          saw(NOT_SAVED) && !saw("pinned."));
 
     shell("forget-host" ENTER);
     CHECK("forget-host: no host", saw("usage: forget-host"));
@@ -1484,7 +1512,7 @@ static void test_host(void)
     s_forget_gives = SSH_REMOVE_FAILED;
     shell("forget-host pc" ENTER);
     CHECK("forget-host, the settings can't be written",
-          saw("Could not change the settings.") && !saw("Forgot"));
+          saw(NOT_SAVED) && !saw("Forgot"));
     s_forgets = 0;
     shell("forget-host a|b" ENTER);
     CHECK("forget-host: a bad name", s_forgets == 0 && saw("doesn't look like"));
@@ -1522,7 +1550,7 @@ static void test_claude(void)
     CHECK("claude: a bad host", saw("doesn't look like") && s_runs == 4);
     s_flash_broken = true;
     shell("claude u@other.local" ENTER);
-    CHECK("claude: flash trouble", saw("Could not save that.") && s_runs == 4);
+    CHECK("claude: flash trouble", saw(NOT_SAVED) && s_runs == 4);
     s_flash_broken = false;
     s_net.state = NET_IDLE;
     shell("claude u@pc.local" ENTER);
@@ -1557,8 +1585,18 @@ static void test_auto(void)
                                             s_runs == 1 && !strcmp(s_ran.label, "u@pc"));
     shell("auto" ENTER); // the start connects, from now on
     CHECK("auto: shows the host, doesn't connect again", saw("Connects to") && s_runs == 2);
+    s_flash_broken = true;
     shell("auto off" ENTER);
-    CHECK("auto off", saw("Doesn't connect by itself.") && !auto_on() && s_runs == 3);
+    CHECK("auto off: flash trouble", saw(NOT_SAVED) && !saw("Doesn't connect") && auto_on());
+    s_flash_broken = false;
+    shell("auto off" ENTER);
+    CHECK("auto off", saw("Doesn't connect by itself.") && !auto_on());
+    const int runs = s_runs;
+    s_flash_broken = true;
+    shell("auto pc" ENTER);
+    CHECK("auto NAME: flash trouble, so no session",
+          saw(NOT_SAVED) && !auto_on() && s_runs == runs);
+    s_flash_broken = false;
 
     // At the start
     reset();
@@ -1848,7 +1886,7 @@ static void test_lock(void)
     CHECK("lock: wrong arguments", count("usage: lock ") == 2);
     s_flash_broken = true;
     shell("lock after 5" ENTER);
-    CHECK("lock after: flash trouble", saw("Could not save that."));
+    CHECK("lock after: flash trouble", saw(NOT_SAVED));
     s_flash_broken = false;
     reset();
     shell("lock after 7" ENTER);
@@ -1898,9 +1936,15 @@ static void test_other_commands(void)
                          !strcmp(s_vpn_args[1], "KEY=") &&
                          !strcmp(s_vpn_args[2], "hub.example:51820") &&
                          !strcmp(s_vpn_args[3], "192.0.2.0/24") && saw("Connecting..."));
-    s_vpn_set_ok = false;
+    s_vpn_valid = false;
     shell("vpn set 192.0.2.5 KEY= hub.example:51820 198.51.100.0/24" ENTER);
-    CHECK("vpn set: refused by vpn.c", saw("That isn't right.") && s_vpn_sets == 2);
+    CHECK("vpn set: refused by vpn.c", saw("That isn't right.") && s_vpn_sets == 1);
+    s_vpn_valid = true;
+    s_vpn_set_ok = false;
+    shell("vpn set 192.0.2.5 KEY= hub.example:51820 192.0.2.0/24" ENTER);
+    CHECK("vpn set: right, but not saved",
+          saw(NOT_SAVED) && !saw("That isn't right.") && !saw("Connecting...") && s_vpn_sets == 2);
+    s_vpn_set_ok = true;
     shell("vpn set 192.0.2.5 KEY= hub.example:51820" ENTER "vpn set a b c d e" ENTER
           "vpn set" ENTER);
     CHECK("vpn set: wrong number of arguments", count("That isn't right.") == 3 && s_vpn_sets == 2);

@@ -45,6 +45,10 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 - `forget-host` and `host unpin` now say what they did when another server's key is saved in the
   place of this one's: `forget-host` said it had forgotten a key it had left alone, and `host unpin`
   followed "Not changed" with "wasn't pinned". `forget-host` also says when there was no key to forget.
+- Every command that saves something says when it could not, and why, in the same words:
+  `Could not save that: the settings memory is full (see troubleshooting).` Before, `vpn set` said
+  "That isn't right", the Wi-Fi screen promised to use the network again, `forget-host` said it had
+  forgotten, and `update from`, `auto`, `font`, `flip`, `tz`, `usb keys` and `host rm` said nothing.
 
 ### Security
 

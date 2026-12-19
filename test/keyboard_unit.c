@@ -61,8 +61,9 @@ void term_scroll(int lines)
     s_scrolled += lines;
     s_scroll_calls++;
 }
-bool screen_font_step(int step)
+bool screen_font_step(int step, bool *saved)
 {
+    CHECK(!saved); // a key has nowhere to say it
     s_font_steps += step;
     return true;
 }
@@ -88,7 +89,7 @@ void term_dump_text(void (*put)(const char *line, void *arg), void *arg)
 
 // Only the one setting keyboard.c has.
 static char s_usb_keys[16];
-static bool s_usb_keys_set;
+static bool s_usb_keys_set, s_usb_keys_broken;
 bool setting_get(const char *ns, const char *key, char *out, size_t cap)
 {
     CHECK(!strcmp(ns, MY_SETTINGS) && !strcmp(key, "usb_keys"));
@@ -100,6 +101,7 @@ bool setting_get(const char *ns, const char *key, char *out, size_t cap)
 bool setting_set(const char *ns, const char *key, const char *value)
 {
     CHECK(!strcmp(ns, MY_SETTINGS) && !strcmp(key, "usb_keys"));
+    if (s_usb_keys_broken) return false;
     s_usb_keys_set = value != NULL;
     snprintf(s_usb_keys, sizeof(s_usb_keys), "%s", value ? value : "");
     return true;
@@ -419,10 +421,11 @@ static void t_usb_setting(void)
     strcpy(s_usb_keys, "off");
     keyboard_start();
     CHECK(!keys_usb_on());
-    keys_usb(true);
-    CHECK(keys_usb_on() && !s_usb_keys_set);
-    keys_usb(false);
-    CHECK(!keys_usb_on() && s_usb_keys_set && !strcmp(s_usb_keys, "off"));
+    CHECK(keys_usb(true) && keys_usb_on() && !s_usb_keys_set);
+    CHECK(keys_usb(false) && !keys_usb_on() && s_usb_keys_set && !strcmp(s_usb_keys, "off"));
+    // Not saved: switched all the same, until the next start, and `usb keys` says so
+    s_usb_keys_broken = true;
+    CHECK(!keys_usb(true) && keys_usb_on() && s_usb_keys_set);
 }
 
 // Something else in the setting, or one too long to read: typing over USB stays on.
