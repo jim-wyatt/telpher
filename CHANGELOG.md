@@ -37,6 +37,9 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   whose short hash is the same no longer uses it, and `host pin`, `host unpin` and `forget-host`
   no longer replace or remove it.
 - A password or answer half typed when the login is given up with Ctrl+C is wiped from memory.
+- The WireGuard keys are wiped from `vpn.c`'s memory before they are read again and when the tunnel can't start: a
+  removed preshared key stayed in RAM when the private key couldn't be read (after `passphrase forget`), and the
+  private key stayed while the preshared key was damaged.
 
 ## [0.2.0] - 2026-12-19
 
