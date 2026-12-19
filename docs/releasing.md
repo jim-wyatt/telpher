@@ -1,7 +1,9 @@
 # Releasing
 
-How the maintainer cuts a release. There are no firmware files to download:
-the project is source only, and a release is a tag with notes.
+How the maintainer cuts a release. A release is a signed tag; the rest is done
+by [release.yml](../.github/workflows/release.yml): it builds the firmware from
+the tagged source, records a signed build attestation for it, and publishes the
+release with the changelog section as notes and the firmware attached.
 
 ## Version numbers
 
@@ -31,11 +33,17 @@ the project is source only, and a release is a tag with notes.
    git push origin v0.1.0
    ```
 
-4. On GitHub, create the release from the tag. The notes are the section of
-   the changelog for that version, copied. **Attach no files**: no images, no
-   SBOM. (The SBOM is a workflow artifact.) Anyone who wants firmware builds it
-   from the tagged source.
-5. Check the release page and the tag's "Verified" mark.
+4. Pushing the tag starts the Release workflow. It attaches:
+   - `telpher-vX.Y.Z.zip`: the four images and `flash_args`, for a first install
+     over USB (unzip, then `esptool --chip esp32p4 -p PORT -b 921600 write-flash @flash_args`);
+   - `telpher-vX.Y.Z.bin`: the application image alone;
+   - `telpher-vX.Y.Z.intoto.jsonl`: the build attestation, also stored on GitHub;
+   - `SHA256SUMS`.
+
+   These images are built **without an update key**: they can't install updates
+   over the network (see [updates.md](updates.md)). The SBOM stays a workflow artifact.
+5. Check the release page, the tag's "Verified" mark, and the attestation:
+   `gh attestation verify telpher-vX.Y.Z.zip --repo jim-wyatt/telpher`.
 
 ## The tag and the version on the Tab5
 
