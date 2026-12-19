@@ -57,7 +57,9 @@
 
 static const char *TAG = "vpn";
 
-#define KEY_B64 45 // 32 bytes in base64, with the NUL
+#define KEY_B64      45 // 32 bytes in base64, with the NUL
+#define ENDPOINT_MAX 80 // "host:port" as saved, with the NUL: load() reads no more
+#define NETWORK_MAX  24 // "192.0.2.0/24" as saved, with the NUL
 static char s_priv[KEY_B64], s_peer[KEY_B64], s_addr[16], s_host[64], s_net[16], s_mask[16];
 static wireguard_config_t s_cfg;
 static wireguard_ctx_t s_ctx;
@@ -128,6 +130,10 @@ bool vpn_set(const char *address, const char *peer_key, const char *endpoint, co
     const int port = colon ? atoi(colon + 1) : 0;
     unsigned a, b, c, d;
     char extra;
+    // A setting too long to be read back would be saved, and then never used.
+    if (strlen(address) >= sizeof(s_addr) || strlen(endpoint) >= ENDPOINT_MAX ||
+        strlen(network) >= NETWORK_MAX)
+        return false;
     if (sscanf(address, "%u.%u.%u.%u%c", &a, &b, &c, &d, &extra) != 4 || (a | b | c | d) > 255 || !valid_key(peer_key) || port < 1 ||
         port > 65535 || colon - endpoint >= (int)sizeof(s_host) || !parse_net(network, net, mask)) return false;
     if (!same_net(address, net, mask)) return false;
@@ -140,7 +146,7 @@ bool vpn_set(const char *address, const char *peer_key, const char *endpoint, co
 
 static vpn_state_t load(void) // VPN_WAITING: ready to connect
 {
-    char endpoint[80], network[24];
+    char endpoint[ENDPOINT_MAX], network[NETWORK_MAX];
     if (!setting_get("vpn", "addr", s_addr, sizeof(s_addr)) ||
         !setting_get("vpn", "peer", s_peer, sizeof(s_peer)) || !setting_get("vpn", "endpoint", endpoint, sizeof(endpoint)) ||
         !setting_get("vpn", "net", network, sizeof(network)) || !parse_net(network, s_net, s_mask) ||
@@ -231,7 +237,7 @@ void vpn_restart(void) { s_restart = true; }
 // A name is looked up first, which can take a moment (DNS).
 bool vpn_covers(const char *host)
 {
-    char network[24], net[16], mask[16], ip[16];
+    char network[NETWORK_MAX], net[16], mask[16], ip[16];
     if (!setting_get("vpn", "net", network, sizeof(network)) || !parse_net(network, net, mask)) return false;
     struct in_addr a;
     if (!inet_aton(host, &a)) { // a name: what counts is where it leads

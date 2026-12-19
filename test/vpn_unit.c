@@ -475,6 +475,36 @@ static void t_set_needs_a_key(void)
     REFUSED(GOOD_ADDR, PEER, GOOD_EP, GOOD_NET);
 }
 
+// What vpn_set() takes, the task must be able to read back and use.
+static void t_set_takes_only_what_works(void)
+{
+    char ep[100], longest[100];
+    memset(ep, 'h', 50);
+    strcpy(ep + 50, ".example:00000000000000000000051820"); // 85 characters, a name of 58
+    memset(longest, 'h', 63);
+    strcpy(longest + 63, ":000000000051820"); // 79 characters, a name of 63: just fits
+    const char *cases[][3] = {
+        {GOOD_ADDR, ep, GOOD_NET},
+        {GOOD_ADDR, GOOD_EP, "000192.000000000.2.0/024"},
+        {"192.000.002.0005", GOOD_EP, GOOD_NET},
+        {"192.000.002.005", longest, "192.000.002.000/0000024"}, // each as long as can be read
+    };
+    vpn_start();
+    int taken = 0;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
+        s_inits = s_tunnels = 0; // the task starts from nothing each time
+        if (!vpn_set(cases[i][0], PEER, cases[i][1], cases[i][2])) continue; // refused: fine
+        taken++;
+        run_task(1);
+        if (s_inits != 1 || vpn_state() == VPN_NONE) {
+            printf("     %s: vpn_set(\"%s\", PEER, \"%s\", \"%s\") was taken, but can't be used\n",
+                   s_test, cases[i][0], cases[i][1], cases[i][2]);
+            s_failed++;
+        }
+    }
+    CHECK(taken == 1 && s_given.port == 51820 && !strcmp(s_given.addr, "192.000.002.005"));
+}
+
 /* ---- The tunnel ------------------------------------------------------------------ */
 static void t_task_start(void)
 {
@@ -710,6 +740,7 @@ int main(void)
     RUN(t_set_refuses_networks);
     RUN(t_set_saves);
     RUN(t_set_needs_a_key);
+    RUN(t_set_takes_only_what_works);
     RUN(t_task_start);
     RUN(t_task_cant_start);
     RUN(t_not_set_up);

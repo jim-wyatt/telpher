@@ -33,6 +33,9 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 - A key that is in flash but can't be read (flash trouble) counted as missing, so a new SSH or
   WireGuard key could be made in its place, which the servers and the hub don't know. Now it counts
   as damaged, and nothing is replaced.
+- `vpn set` with an address, `host:port` or network longer than the tunnel reads back (leading zeros, a
+  port with many digits) said yes and saved it, but the tunnel then never started, as if nothing was set.
+  These are now refused.
 - A new version on trial whose check of the update path hung for three minutes, and which then could
   not restart into the version before, was kept after all if the check came back with the manifest
   later. Now it stays given up, and the next restart goes back, as the trial intends.
