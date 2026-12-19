@@ -977,8 +977,13 @@ static void t_scan(void)
     air("del\x7fname", "pw-1", -32);
     air("bell\x07", "pw-1", -33);
     air("\x01", "pw-1", -34);
+    air("csi\xc2\x9bJ", "", -36); // C1 CSI as UTF-8: a terminal may act on it
+    air("raw\x9bJ", "", -37);     // the same as a raw byte
+    air("over\xc1\x9b", "", -38); // overlong: "[" in two bytes
+    air("cut\xc3", "", -39);      // a character broken off at the end
+    air("bad\xff", "", -41);      // a byte no UTF-8 has
     air("strong", "", -35); // the same name again, weaker
-    air("caf\xc3\xa9", "", -40)->ax = true;
+    air("caf\xc3\xa9\xf0\x9f\x90\x88", "", -40)->ax = true;
     air(full, "pw-1", -60)->auth = WIFI_AUTH_WPA3_PSK;
     air("far", "pw-1", -128);
     start(1);
@@ -987,14 +992,14 @@ static void t_scan(void)
     CHECK(n == 4);
     CHECK(!strcmp(aps[0].ssid, "strong") && aps[0].rssi == -20 && aps[0].channel == 165 &&
           !aps[0].open);
-    CHECK(!strcmp(aps[1].ssid, "caf\xc3\xa9") && aps[1].open && aps[1].wifi6);
+    CHECK(!strcmp(aps[1].ssid, "caf\xc3\xa9\xf0\x9f\x90\x88") && aps[1].open && aps[1].wifi6);
     CHECK(!strcmp(aps[2].ssid, full) && !aps[2].open && !aps[2].wifi6);
     CHECK(!strcmp(aps[3].ssid, "far") && aps[3].rssi == -128);
     for (int i = 0; i < n; i++)
         for (const unsigned char *p = (const unsigned char *)aps[i].ssid; *p; p++)
             CHECK(*p >= 0x20 && *p != 0x7f);
     // fewer asked for than there are
-    CHECK(net_scan(aps, 2) == 2 && !strcmp(aps[1].ssid, "caf\xc3\xa9"));
+    CHECK(net_scan(aps, 2) == 2 && !strcmp(aps[1].ssid, "caf\xc3\xa9\xf0\x9f\x90\x88"));
     CHECK(net_scan(aps, 0) == 0);
     CHECK(radio_free());
 }
