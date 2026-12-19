@@ -363,16 +363,18 @@ void screen_cover(const char *text)
     s_covered = text != NULL;
     snprintf(s_cover, sizeof(s_cover), "%s", text ? text : "");
 }
-bool screen_font_step(int step)
+bool screen_font_step(int step, bool *saved)
 {
+    if (saved) *saved = true;
     return true;
 }
 int screen_brightness(int delta)
 {
     return 50;
 }
-void screen_flip(void)
+bool screen_flip(void)
 {
+    return true;
 }
 const char *screen_font_name(void)
 {
@@ -424,6 +426,14 @@ bool setting_set(const char *ns, const char *key, const char *value)
     snprintf(s->value, sizeof(s->value), "%s", value);
     return true;
 }
+const char *setting_not_saved(void)
+{
+    return "not saved";
+}
+bool setting_room(int *used, int *total)
+{
+    return false;
+}
 bool setting_clear(const char *ns)
 {
     for (int i = s_nset - 1; i >= 0; i--)
@@ -452,8 +462,9 @@ battery_t board_battery(void)
 {
     return (battery_t){0};
 }
-void board_set_tz(const char *tz)
+bool board_set_tz(const char *tz)
 {
+    return true;
 }
 void update_trial_check(void)
 {
@@ -515,6 +526,10 @@ bool vpn_public_key(char *out, size_t cap)
     return false;
 }
 bool vpn_set(const char *address, const char *peer_key, const char *endpoint, const char *network)
+{
+    return false;
+}
+bool vpn_valid(const char *address, const char *peer, const char *endpoint, const char *network)
 {
     return false;
 }
