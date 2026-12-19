@@ -499,6 +499,22 @@ static void t_set_saves(void)
           vpn_valid(GOOD_ADDR, PEER, GOOD_EP, GOOD_NET));
 }
 
+// The flash fills up at any of the four settings: false, as vpn.h says. Each
+// time all four are written again, so the next try that works leaves them whole.
+static void t_set_flash_full(void)
+{
+    char pub[64];
+    CHECK(vpn_public_key(pub, sizeof(pub))); // the key is not what this is about
+    for (int k = 0; k < 4; k++) {
+        s_settings_fail_after = k;
+        CHECK(!vpn_set(GOOD_ADDR, PEER, GOOD_EP, GOOD_NET));
+    }
+    s_settings_fail_after = 4;
+    CHECK(vpn_set(GOOD_ADDR, PEER, GOOD_EP, GOOD_NET));
+    CHECK(!strcmp(setting("addr"), GOOD_ADDR) && !strcmp(setting("peer"), PEER));
+    CHECK(!strcmp(setting("endpoint"), GOOD_EP) && !strcmp(setting("net"), GOOD_NET));
+}
+
 // The vault is locked and there is no key yet: nothing is saved.
 static void t_set_needs_a_key(void)
 {
@@ -556,6 +572,32 @@ static void t_not_set_up(void)
     vpn_start();
     run_task(3);
     CHECK(vpn_state() == VPN_NONE && s_inits == 0);
+}
+
+// Half a configuration (a power cut during `vpn set`, or flash trouble) or a
+// damaged one: no tunnel is tried, and nothing in it is used.
+static void t_half_configured(void)
+{
+    static const char *const KEYS[] = {"addr", "peer", "endpoint", "net"};
+    static const char *const DAMAGED[][2] = {
+        {"endpoint", "hub.example"}, // no port
+        {"net", "192.0.2.0/33"},     // no such network
+        {"addr", "198.51.100.5"},    // not in the tunnel's network
+        {"addr", "192.0.2.5x"},      // no address
+    };
+    vpn_start();
+    for (size_t i = 0; i < 4 + sizeof(DAMAGED) / sizeof(*DAMAGED); i++) {
+        configured();
+        if (i < 4)
+            setting_set("vpn", KEYS[i], NULL);
+        else
+            setting_set("vpn", DAMAGED[i - 4][0], DAMAGED[i - 4][1]);
+        run_task(2);
+        if (s_inits || s_lookups || vpn_state() != VPN_NONE) {
+            printf("     %s: case %zu: a tunnel was tried\n", s_test, i);
+            s_failed++;
+        }
+    }
 }
 
 static void t_connects(void)
@@ -925,11 +967,13 @@ int main(void)
     RUN(t_set_refuses_endpoints);
     RUN(t_set_refuses_networks);
     RUN(t_set_saves);
+    RUN(t_set_flash_full);
     RUN(t_set_needs_a_key);
     RUN(t_set_takes_only_what_works);
     RUN(t_task_start);
     RUN(t_task_cant_start);
     RUN(t_not_set_up);
+    RUN(t_half_configured);
     RUN(t_connects);
     RUN(t_waits_for_everything);
     RUN(t_name_lookup_waits);

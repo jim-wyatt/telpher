@@ -416,6 +416,9 @@ bool vault_off(void)
     }
     sodium_memzero(value, sizeof(value));
     ok = ok && drop_lock();
+    // Failed with the lock still there: the secrets already written back
+    // readable must go again, or they would wait in flash until the next unlock.
+    if (!ok && s_open && locked_away()) remove_readable(s_data_key);
     pthread_mutex_unlock(&s_mutex);
     return ok;
 }

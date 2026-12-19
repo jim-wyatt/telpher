@@ -32,15 +32,15 @@ static size_t load(const char *path, void *out, size_t cap)
 // s_pub: the key test/update.sh signed GOOD_MANIFEST with. s_pk, s_sk: a key
 // pair made here, to sign manifests that are genuine but wrong inside.
 static uint8_t s_pub[32], s_pk[32], s_sk[64];
+static manifest_t s_m;                  // what the last signed_ok() read
 static bool signed_ok(const char *body) // signed properly, so only the content can be wrong
 {
     uint8_t sig[64];
     char b64[100], text[3000];
-    manifest_t m;
     crypto_sign_detached(sig, NULL, (const uint8_t *)body, strlen(body), s_sk);
     sodium_bin2base64(b64, sizeof(b64), sig, 64, sodium_base64_VARIANT_ORIGINAL);
     const int n = snprintf(text, sizeof(text), "%ssig %s\n", body, b64);
-    return manifest_read(text, n, s_pk, &m);
+    return manifest_read(text, n, s_pk, &s_m);
 }
 
 int main(int argc, char **argv)
@@ -86,9 +86,56 @@ int main(int argc, char **argv)
     check("control characters in the note: refused", !signed_ok(H V "size 5\n" S "note \x1b[2J\n"));
     check("lines missing or in another order: refused", !signed_ok(H V S "note hi\n") && !signed_ok(H "size 5\n" V S "note hi\n"));
     check("extra line: refused", !signed_ok(H V "size 5\n" S "note hi\nmore x\n"));
+    // A genuine signature on a manifest that is wrong inside: the server's key may
+    // have been taken, or publish.py has a bug. The Tab5 still checks each line.
+    check("the largest size, 16 MB: accepted",
+          signed_ok(H V "size 16777216\n" S "note hi\n") && s_m.size == 16777216);
+    check("a byte more: refused", !signed_ok(H V "size 16777217\n" S "note hi\n"));
+    check("a size that starts with no digit: refused",
+          !signed_ok(H V "size a5\n" S "note hi\n") && !signed_ok(H V "size  5\n" S "note hi\n") &&
+              !signed_ok(H V "size +5\n" S "note hi\n"));
+    check("a hash of 64 characters that aren't hex: refused",
+          !signed_ok(
+              H V "size 5\nsha256 "
+                  "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a0g\nnote hi\n"));
+    check("a hash too long: refused",
+          !signed_ok(
+              H V "size 5\nsha256 "
+                  "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a0800\nnote hi\n"));
+    check("a field name that only starts right: refused",
+          !signed_ok(H V "size:5\n" S "note hi\n") && !signed_ok(H V "size 5\n" S "notes hi\n"));
+    check("DEL or a byte above 127 in the note: refused",
+          !signed_ok(H V "size 5\n" S "note a\x7f\n") &&
+              !signed_ok(H V "size 5\n" S "note caf\xc3\xa9\n"));
+    char note[300];
+    snprintf(note, sizeof(note), H V "size 5\n" S "note %0*d\n", (int)sizeof(s_m.note), 0);
+    bool ok = !signed_ok(note);
+    snprintf(note, sizeof(note), H V "size 5\n" S "note %0*d\n", (int)sizeof(s_m.note) - 1, 0);
+    check("a note too long for the screen's line: refused; one shorter: whole",
+          ok && signed_ok(note) && strlen(s_m.note) == sizeof(s_m.note) - 1);
+    memcpy(bad, good, n);
+    bad[5] = '\0';
+    check("a NUL byte inside: refused", !manifest_read(bad, n, s_pub, &m));
+    {
+        // A signature line that is base64, but one byte short of a signature
+        char text[2000];
+        const char *sig = strstr(good, "\nsig ") + 5;
+        uint8_t raw[64];
+        size_t len = 0;
+        char b64[100];
+        sodium_base642bin(raw, sizeof(raw), sig, strcspn(sig, "\n"), NULL, &len, NULL,
+                          sodium_base64_VARIANT_ORIGINAL);
+        sodium_bin2base64(b64, sizeof(b64), raw, 63, sodium_base64_VARIANT_ORIGINAL);
+        const int k = snprintf(text, sizeof(text), "%.*s%s\n", (int)(sig - good), good, b64);
+        check("a signature one byte short: refused",
+              len == 64 && !manifest_read(text, k, s_pub, &m));
+    }
 
     check("newer, same, older", version_newer("20261218.204512", "20261218.204511") && version_newer("20270101.000000", "20261231.235959") &&
           !version_newer("20261218.204512", "20261218.204512") && !version_newer("20261218.204511", "20261218.204512"));
+    check("any version is newer than one of another form (a build of your own)",
+          version_newer("20261218.204512", "") && version_newer("20261218.204512", "1.2.3") &&
+              version_newer("20000101.000000", "dev"));
     check("nonsense is never newer", !version_newer("99999999", "20261218.204512") && !version_newer("9999999a.000000", "20261218.204512"));
 
     // The trial of a new version: only the right server itself can send it back

@@ -491,7 +491,7 @@ esp_err_t rx8130_sync_rtc_from_system(rx8130_handle_t r)
 }
 
 static struct {
-    bool fails, read_fails;
+    bool fails, read_fails, current_fails;
     float volts, amps;
 } ina;
 static struct ina226_dev_t {
@@ -517,7 +517,7 @@ esp_err_t ina226_read_current(ina226_handle_t i, float *amps)
 {
     CHECK(i == &s_ina_dev);
     *amps = ina.amps;
-    return ESP_OK;
+    return ina.current_fails ? ESP_FAIL : ESP_OK;
 }
 
 // The second I/O expander: pin 6 says whether USB power is there, 7 switches
@@ -1068,6 +1068,13 @@ static void t_battery(void)
     ina.volts = 8.0f;
     CHECK(!board_battery().usb);
     ina.read_fails = true;
+    b = board_battery();
+    CHECK(!b.valid && !b.usb && !b.charging && b.percent == 0);
+    // The voltage read, the current not: no half reading, the status bar shows none
+    ina.read_fails = false;
+    ex.level_fails = false;
+    ina.current_fails = true;
+    ina.amps = -0.5f;
     b = board_battery();
     CHECK(!b.valid && !b.usb && !b.charging && b.percent == 0);
 }

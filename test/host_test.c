@@ -186,6 +186,8 @@ static void clock_unit(void)
     MOVED("never more than a day back", -D, T - D, T, true, -D);
     MOVED("extremes don't overflow", MAX, MAX, MIN, true, D);
     MOVED("extremes don't overflow, back", MIN, MIN, MAX, true, -D);
+    MOVED("a jump ahead counts as a day ahead", 0, T + 5 * D, T, true, D);
+    MOVED("a jump back counts as a day back", 0, T - 5 * D, T, true, -D);
     // A hostile network answers a day ahead of the clock chip at every start, and the
     // clock chip keeps what was taken: in all, it gets no more than a day ahead.
     int64_t chip = T, moved = 0;
@@ -225,6 +227,16 @@ static void clock_unit(void)
     FLOOR("month name across two", NULL, "anF  1 2027", CLOCK_FLOOR_MIN);
     FLOOR("day 32", NULL, "Mar 32 2027", CLOCK_FLOOR_MIN);
     FLOOR("date before the minimum", NULL, "Jan  1 2025", CLOCK_FLOOR_MIN);
+    FLOOR("29 February 2100 (no leap year)", "21000229.000000", NULL, CLOCK_FLOOR_MIN);
+    FLOOR("29 February 2400 (a leap year)", "24000229.000000", NULL, 13574563200);
+    FLOOR("minute 60", "20270301.126000", NULL, CLOCK_FLOOR_MIN);
+    FLOOR("date: 29 February in a leap year", NULL, "Feb 29 2028", 1835395200 - day);
+    FLOOR("date: 29 February 2100", NULL, "Feb 29 2100", CLOCK_FLOOR_MIN);
+    FLOOR("date: day 0", NULL, "Mar  0 2027", CLOCK_FLOOR_MIN);
+    FLOOR("date: year 10000", NULL, "Mar  1 10000", CLOCK_FLOOR_MIN);
+    FLOOR("date: no year", NULL, "Mar  1", CLOCK_FLOOR_MIN);
+    FLOOR("date: a month name too short", NULL, "Ma 1 2027", CLOCK_FLOOR_MIN);
+    FLOOR("date: lower case", NULL, "mar  1 2027", CLOCK_FLOOR_MIN);
 
     SPAN(0, "0 seconds");
     SPAN(1, "1 second");
@@ -513,6 +525,20 @@ static void usbkeys_unit(void)
     USB("Tab, Backspace (DEL and BS)", "\t\x7f\b", "<Tab><BS><BS>");
     USB("Ctrl+T asks for the screen as text", "\x14", "<dump>");
     USB("bytes above 127: nothing", "\x80\xc3\xa9", "");
+    // xterm's modifier number is 1 + Shift 1 + Alt 2 + Ctrl 4
+    USB("Shift, Alt, Ctrl and all three with arrows", "\x1b[1;2A\x1b[1;3B\x1b[1;5D\x1b[1;8C",
+        "S-<Up>M-<Down>C-<Left>C-M-S-<Right>");
+    USB("modifier 1 is none", "\x1b[1;1H\x1bO1;1F", "<Home><End>");
+    USB("Ctrl+Del, Shift+PgUp", "\x1b[3;5~\x1b[5;2~", "C-<Del>S-<PgUp>");
+    USB("a modifier of three digits: only the bits we know", "\x1b[1;133A", "C-<Up>");
+    USB("a number of many digits: no overflow, nothing", "\x1b[99999999999999999993~x", "x");
+    USB("~ with no number: nothing", "\x1b[~x", "x");
+    USB("ESC [ and a letter we don't know: nothing, then typing goes on", "\x1b[Zq", "q");
+    USB("Ctrl+A, Ctrl+Z, Ctrl+] ^ _", "\x01\x1a\x1d\x1e\x1f", "C-aC-zC-]C-^C-_");
+    USB("Alt+Ctrl+\\ stays the byte", "\x1b\x1c", "M-\x1c");
+    USB("ESC O is a sequence, not Alt+O", "\x1bOA", "<Up>");
+    USB_QUIET("ESC ESC: Alt+ESC, then no Esc after the pause", "\x1b\x1b", true, "M-\x1b");
+    USB_QUIET("ESC [ and a pause: nothing", "\x1b[", true, "");
 }
 
 /* ---- The RX8130 clock chip's registers (components/rx8130/rx8130_decode.c) ---- */
@@ -554,6 +580,16 @@ static void rtc_unit(void)
     // No range check catches the year's tens (found by test/libfuzzer/rtc.c)
     RTC("year's tens above 9 (2100)", false, 0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0xA0);
     RTC("2099", true, 0x00, 0x00, 0x00, 0x01, 0x31, 0x12, 0x99);
+    RTC("60 minutes", false, 0x00, 0x60, 0x00, 0x01, 0x01, 0x01, 0x27);
+    RTC("29 February 2000 (every 400 years a leap year)", true, 0x00, 0x00, 0x00, 0x01, 0x29, 0x02,
+        0x00);
+    // The weekday is not checked, only read: no bit is Sunday, more than one the first
+    const uint8_t days[][2] = {{0x00, 0}, {0x40, 6}, {0x41, 0}, {0x0C, 2}, {0x80, 0}};
+    for (size_t i = 0; i < sizeof(days) / sizeof(days[0]); i++) {
+        const uint8_t w[7] = {0x00, 0x00, 0x00, days[i][0], 0x01, 0x01, 0x27};
+        assert(rx8130_decode_time(w, &t) && t.tm_wday == days[i][1]);
+    }
+    printf("ok   clock chip weekday bits: none, Saturday, several, the unused top bit\n");
 }
 
 /* ---- user@host:port (target.h) ----------------------------------------------------- */
@@ -1291,6 +1327,123 @@ static void term_unit(void)
 // All the unit tests; each prints "ok ..." and the first failure ends the
 // program with "FAIL ...". The key checks compare what the terminal would send
 // to the server (EXPECT) with the bytes a PC terminal sends for the same keys.
+/* ---- Keys that work the Tab5, not the terminal (keymap.c) --------------------- */
+// The key a press at (r, c) gives, with what is held now; KEY_NONE: none.
+static key_event_t key_at(int r, int c, uint32_t t)
+{
+    key_event_t e = {.code = KEY_NONE};
+    if (!keymap_event(r, c, true, t, &e)) e = (key_event_t){.code = KEY_NONE};
+    rel(r, c, t + 20);
+    return e;
+}
+#define KEY_IS(what, e, want_code, want_mods)                                              \
+    do {                                                                                   \
+        const key_event_t k_ = (e);                                                        \
+        if (k_.code != (want_code) || k_.mods != (want_mods)) {                            \
+            printf("FAIL keymap %s: code %d mods %d, not %d %d\n", what, k_.code, k_.mods, \
+                   want_code, want_mods);                                                  \
+            exit(1);                                                                       \
+        }                                                                                  \
+        printf("ok   keymap %s\n", what);                                                  \
+    } while (0)
+enum {
+    CTRL_R = 4,
+    CTRL_C = 0,
+    ALT_R = 4,
+    ALT_C = 1,
+    SYM_R = 3,
+    SYM_C = 0,
+    SHIFT_R = 3,
+    SHIFT_C = 1
+};
+
+static void keymap_unit(void)
+{
+    keymap_release_all();
+    uint32_t t = 100000;
+    press(CTRL_R, CTRL_C, t);
+    press(ALT_R, ALT_C, t);
+    KEY_IS("Ctrl+Alt+Del: end the session", key_at(0, 13, t += 100), KEY_DISCONNECT, 0);
+    KEY_IS("Ctrl+Alt+Up: brighter", key_at(3, 11, t += 100), KEY_BRIGHTER, 0);
+    KEY_IS("Ctrl+Alt+Down: dimmer", key_at(4, 11, t += 100), KEY_DIMMER, 0);
+    KEY_IS("Ctrl+Alt+minus: smaller font", key_at(0, 11, t += 100), KEY_FONT_SMALLER, 0);
+    KEY_IS("Ctrl+Alt+Left: just that", key_at(4, 10, t += 100), KEY_LEFT, MOD_CTRL | MOD_ALT);
+    rel(ALT_R, ALT_C, t += 100);
+    KEY_IS("Ctrl+Del is Del for the session", key_at(0, 13, t += 100), KEY_DEL, MOD_CTRL);
+    KEY_IS("Ctrl+Up is Up for the session", key_at(3, 11, t += 100), KEY_UP, MOD_CTRL);
+    const key_event_t minus = key_at(0, 11, t += 100);
+    KEY_IS("Ctrl+minus is a minus for the session", minus, KEY_CHAR, MOD_CTRL);
+    assert(minus.cp == '-');
+    rel(CTRL_R, CTRL_C, t += 100);
+    assert(keymap_mods() == 0);
+
+    press(SYM_R, SYM_C, t += 100);
+    KEY_IS("Sym+Up: PgUp", key_at(3, 11, t += 100), KEY_PGUP, 0);
+    press(SHIFT_R, SHIFT_C, t += 100);
+    KEY_IS("Sym+Shift+Up: scroll the history up", key_at(3, 11, t += 100), KEY_SCROLL_UP, 0);
+    KEY_IS("Sym+Shift+Down: scroll it down", key_at(4, 11, t += 100), KEY_SCROLL_DOWN, 0);
+    rel(SYM_R, SYM_C, t += 100);
+    KEY_IS("Shift+Up without Sym: Shift+Up for the session", key_at(3, 11, t += 100), KEY_UP,
+           MOD_SHIFT);
+    rel(SHIFT_R, SHIFT_C, t += 100);
+    assert(!keymap_sym() && keymap_shift() == SHIFT_OFF);
+    printf("ok   keymap no modifier left over\n");
+
+    // Aa: held long and let go without a key is no tap
+    press(SHIFT_R, SHIFT_C, t += 1000);
+    assert(keymap_shift() == SHIFT_HELD);
+    rel(SHIFT_R, SHIFT_C, t += 500);
+    assert(keymap_shift() == SHIFT_OFF);
+    key_event_t e = key_at(2, 1, t += 100);
+    assert(e.code == KEY_CHAR && e.cp == 'q');
+    printf("ok   keymap Aa held long, nothing typed: no capital next\n");
+    // Two taps too far apart: the second takes the first back
+    press(SHIFT_R, SHIFT_C, t += 1000);
+    rel(SHIFT_R, SHIFT_C, t += 50);
+    assert(keymap_shift() == SHIFT_ONCE);
+    press(SHIFT_R, SHIFT_C, t += 500);
+    rel(SHIFT_R, SHIFT_C, t += 50);
+    assert(keymap_shift() == SHIFT_OFF);
+    e = key_at(2, 1, t += 100);
+    assert(e.cp == 'q');
+    printf("ok   keymap Aa tapped twice slowly: off again\n");
+    press(SHIFT_R, SHIFT_C, t += 1000);
+    rel(SHIFT_R, SHIFT_C, t += 50);
+    press(SHIFT_R, SHIFT_C, t += 100);
+    rel(SHIFT_R, SHIFT_C, t += 50);
+    assert(keymap_shift() == SHIFT_LOCK);
+    press(SHIFT_R, SHIFT_C, t += 1000);
+    rel(SHIFT_R, SHIFT_C, t += 50);
+    assert(keymap_shift() == SHIFT_OFF);
+    printf("ok   keymap Aa: caps lock shows, and a tap ends it\n");
+
+    // Positions the keyboard can't send are nothing
+    const int bad[][2] = {{-1, 0}, {KB_ROWS, 0}, {0, -1}, {0, KB_COLS}, {INT32_MIN, INT32_MAX}};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        e = (key_event_t){.code = KEY_TAB};
+        assert(!keymap_event(bad[i][0], bad[i][1], true, t, &e) && e.code == KEY_TAB);
+        assert(!keymap_event(bad[i][0], bad[i][1], false, t, &e) && e.code == KEY_TAB);
+    }
+    printf("ok   keymap positions off the keyboard: nothing\n");
+
+    // Repeat: the last key pressed repeats; letting go of another doesn't stop it,
+    // and a modifier does
+    press(2, 1, t += 1000);
+    press(2, 2, t += 10);
+    rel(2, 1, t += 10);
+    assert(keymap_repeat(t += 400, &e) && e.cp == 'w');
+    rel(2, 2, t += 10);
+    assert(!keymap_repeat(t += 400, &e));
+    press(2, 1, t += 10);
+    press(CTRL_R, CTRL_C, t += 10);
+    assert(!keymap_repeat(t += 400, &e));
+    rel(CTRL_R, CTRL_C, t += 10);
+    rel(2, 1, t += 10);
+    printf("ok   keymap repeat: the last key, until it or a modifier is let go\n");
+    term_discard_output();
+    keymap_release_all();
+}
+
 static int unit(void)
 {
     utf8_unit();
@@ -1321,6 +1474,7 @@ static int unit(void)
     press(4, 0, 12000); press(4, 1, 12010); assert(keymap_event(0, 12, true, 12020, &e) && e.code == KEY_FONT_BIGGER);
     printf("ok   Ctrl+Alt+plus: font\n");
     keymap_release_all();
+    keymap_unit();
     attention_unit();
     render_unit();
     term_unit();
