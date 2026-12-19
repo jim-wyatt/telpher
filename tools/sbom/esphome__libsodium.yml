@@ -1,0 +1,15 @@
+# Software bill of materials entry for the downloaded component of the same name,
+# copied there by tools/sbom.sh and read by esp-idf-sbom.
+name: libsodium
+version: 1.0.21
+url: https://libsodium.org
+repository: https://github.com/jedisct1/libsodium
+supplier: 'Person: Frank Denis'
+description: libsodium 1.0.21 in ESPHome's port for ESP-IDF (esphome/libsodium 1.10021.12)
+license: ISC
+copyright:
+  - Copyright (c) 2013-2026 Frank Denis
+# NVD has no CPE for libsodium: the search by keyword finds its CVEs
+# (needs `esp-idf-sbom check --extended-scan`).
+cve-keywords:
+  - libsodium

@@ -1,0 +1,25 @@
+# Software bill of materials entry, read by esp-idf-sbom.
+# This component has no code of its own: it compiles Argon2id and BLAKE2b from
+# the libsodium sources that come with esphome/libsodium.
+name: argon2
+version: 1.0.21
+url: https://libsodium.org
+repository: https://github.com/jedisct1/libsodium
+supplier: 'Person: Frank Denis'
+description: Argon2id password hashing, built from the sources of libsodium 1.0.21
+license: ISC
+copyright:
+  - Copyright (c) 2013-2026 Frank Denis
+# libsodium has no CPE in NVD. Argon2's own entry is the closest real one;
+# the keyword finds CVEs that NVD has not assigned to any product yet.
+cpe:
+  - cpe:2.3:a:argon2_project:argon2:-:*:*:*:*:*:*:*
+cve-keywords:
+  - libsodium
+cve-exclude-list:
+  - cve: CVE-2026-118767
+    reason: Botan's Python binding. Found by the keyword "argon2", not a part of this firmware.
+    justification: component_not_present
+  - cve: CVE-2026-115837
+    reason: sequoia-openpgp. Found by the keyword "argon2", not a part of this firmware.
+    justification: component_not_present

@@ -1,0 +1,14 @@
+# Software bill of materials entry for the downloaded component of the same name,
+# copied there by tools/sbom.sh and read by esp-idf-sbom.
+name: lvgl
+version: 9.6.1
+url: https://lvgl.io
+repository: https://github.com/lvgl/lvgl
+supplier: 'Organization: LVGL Kft'
+description: LVGL, Light and Versatile Graphics Library
+license: MIT
+copyright:
+  - Copyright (c) 2025 LVGL Kft
+# NVD has no CPE for LVGL.
+cve-keywords:
+  - lvgl

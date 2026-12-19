@@ -1,0 +1,18 @@
+# Software bill of materials entry for the downloaded component of the same name,
+# copied there by tools/sbom.sh and read by esp-idf-sbom.
+name: wireguard
+version: 0.4.8
+url: https://github.com/esphome-libs/wireguard
+repository: https://github.com/esphome-libs/wireguard
+supplier: 'Organization: ESPHome'
+description: WireGuard for ESP-IDF, ESPHome's fork of esp_wireguard, which builds on wireguard-lwip
+license: BSD-3-Clause
+copyright:
+  - Copyright (c) 2021 Kenta Ida
+  - Copyright (c) 2022 Tomoyuki Sakurai
+  - Copyright (c) 2023-2024 Simone Rossetto
+  - Copyright (c) 2021 Daniel Hope (www.floorsense.nz)
+# NVD's "wireguard:wireguard" is the Linux/Windows project, not this
+# library. Its upstream, smartalock's wireguard-lwip, has CVEs by name.
+cve-keywords:
+  - wireguard-lwip

@@ -1,0 +1,19 @@
+# Software bill of materials entry, read by esp-idf-sbom.
+name: libvterm
+version: "0.3"
+url: https://github.com/neovim/libvterm
+repository: https://github.com/neovim/libvterm
+supplier: 'Organization: Neovim'
+originator: 'Person: Paul Evans'
+description: Terminal emulator core, Neovim's copy of libvterm (commit 934bc2f) with local changes
+license: MIT
+copyright:
+  - Copyright (c) 2008 Paul Evans
+# NVD knows the original libvterm of Paul Evans under this name. Its only CVE
+# (CVE-2018-20786) is for versions up to 0+bzr726, long before this copy.
+cpe:
+  - cpe:2.3:a:leonerd:libvterm:{}:*:*:*:*:*:*:*
+cve-exclude-list:
+  - cve: CVE-2026-155334
+    reason: Same fault as the one fixed here (string command broken off by ESC after a control character). parser.c checks the length, marked HARDENED.
+    justification: vulnerable_code_not_present
