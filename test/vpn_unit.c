@@ -209,6 +209,9 @@ static struct {
     char priv[64], psk[64], peer[64], addr[32], mask[32], host[80];
     uint16_t port, keepalive;
 } s_given; // what the last init was given
+// Where the last init found the keys: vpn.c's own copies, 45 bytes each
+// (KEY_B64), so a test can see whether they are wiped later.
+static const char *s_priv_at, *s_psk_at;
 static esp_err_t s_init_err, s_allowed_err, s_peer_up = ESP_FAIL;
 static esp_err_t s_connect_answers[32]; // what connect returns, in turn; then ESP_OK
 static int s_nanswers, s_answered;
@@ -227,6 +230,8 @@ esp_err_t esp_wireguard_init(wireguard_config_t *config, wireguard_ctx_t *ctx)
     CHECK(s_tunnels == 0); // the last one was taken down first
     s_inits++;
     if (s_init_err) return s_init_err;
+    s_priv_at = config->private_key;
+    if (config->preshared_key) s_psk_at = config->preshared_key;
     copy(s_given.priv, sizeof(s_given.priv), config->private_key);
     copy(s_given.peer, sizeof(s_given.peer), config->public_key);
     copy(s_given.psk, sizeof(s_given.psk), config->preshared_key);
@@ -820,6 +825,56 @@ static void t_psk_locked(void)
     CHECK(vpn_state() == VPN_LOCKED && s_inits == 0);
 }
 
+// vpn.c's copy of a key holds no byte of it any more.
+static bool wiped(const char *key)
+{
+    if (!key) return false;
+    for (int i = 0; i < 45; i++)
+        if (key[i]) return false;
+    return true;
+}
+
+// `passphrase forget` deletes both keys; the tunnel then can't start again,
+// and vpn.c's copies of the keys must not stay behind.
+static void forget_keys(int round)
+{
+    if (round == 3) {
+        s_priv[0] = s_psk[0] = '\0';
+        vpn_restart();
+    }
+}
+static void t_keys_wiped_when_gone(void)
+{
+    configured();
+    strcpy(s_psk, PSK);
+    s_peer_up = ESP_OK;
+    s_meanwhile = forget_keys;
+    vpn_start();
+    run_task(6);
+    CHECK(s_inits == 1 && !strcmp(s_given.psk, PSK) && s_disconnects == 1);
+    CHECK(vpn_state() == VPN_NONE && wiped(s_priv_at) && wiped(s_psk_at));
+}
+
+// A preshared key that is damaged later stops the tunnel: our private key is
+// not kept for it meanwhile.
+static void damage_psk(int round)
+{
+    if (round == 3) {
+        strcpy(s_psk, "AAAA");
+        vpn_restart();
+    }
+}
+static void t_keys_wiped_when_psk_damaged(void)
+{
+    configured();
+    strcpy(s_psk, PSK);
+    s_peer_up = ESP_OK;
+    s_meanwhile = damage_psk;
+    vpn_start();
+    run_task(6);
+    CHECK(s_inits == 1 && vpn_state() == VPN_NONE && wiped(s_priv_at) && wiped(s_psk_at));
+}
+
 /* ---- Running them ------------------------------------------------------------- */
 static int run(const char *name, void (*test)(void))
 {
@@ -876,6 +931,8 @@ int main(void)
     RUN(t_psk_not_saved);
     RUN(t_psk_damaged);
     RUN(t_psk_locked);
+    RUN(t_keys_wiped_when_gone);
+    RUN(t_keys_wiped_when_psk_damaged);
     printf(failed ? "%d test(s) of vpn.c failed\n" : "vpn.c: all tests passed\n", failed);
     return failed != 0;
 }

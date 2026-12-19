@@ -95,6 +95,10 @@ typedef struct {
 } setting_t;
 static setting_t s_settings[64];
 static int s_nsettings, s_setting_writes;
+// Room for so many more values; -1: no limit. As in NVS, a new value is
+// written before the old one is erased, so even replacing one needs room;
+// the same value again and erasing need none.
+static int s_room = -1;
 
 static setting_t *find_setting(const char *ns, const char *key)
 {
@@ -116,9 +120,13 @@ bool setting_set(const char *ns, const char *key, const char *value)
     setting_t *s = find_setting(ns, key);
     s_setting_writes++;
     if (!value) {
+        if (s && s_room >= 0) s_room++;
         if (s) *s = s_settings[--s_nsettings];
         return true;
     }
+    if (s && !strcmp(s->value, value)) return true;
+    if (s_room == 0) return false;
+    if (!s && s_room > 0) s_room--;
     if (!s) {
         if (s_nsettings == 64) abort();
         s = &s_settings[s_nsettings++];
@@ -350,6 +358,7 @@ typedef struct {
     bool ax;
     bool hidden; // not in a scan, but can be joined by name
     bool silent; // never answers a join
+    uint8_t ssid33; // the record's last name byte: 0, unless a test wants a name without its end
 } air_t;
 static air_t s_air[40];
 static int s_nair;
@@ -372,6 +381,9 @@ static wifi_config_t s_cfg;  // the last configuration net.c set
 static int s_on = -1;        // the network (in s_air) we are on; -1: none
 static uint8_t s_late[8];    // disconnects that come in just after the next set_config
 static int s_nlate;
+static uint8_t s_early[8]; // and those handled while it is on its way
+static int s_nearly;
+static uint8_t s_tried[32][33]; // the name set at each connect
 static wifi_ps_type_t s_ps = WIFI_PS_MIN_MODEM;
 
 esp_err_t esp_wifi_scan_start(const wifi_scan_config_t *config, bool block)
@@ -393,7 +405,7 @@ esp_err_t esp_wifi_scan_get_ap_records(uint16_t *n, wifi_ap_record_t *records)
                                 .authmode = s_air[i].auth,
                                 .phy_11ax = s_air[i].ax};
         memcpy(r->ssid, s_air[i].ssid, 32);
-        r->ssid[32] = '\0';
+        r->ssid[32] = s_air[i].ssid33;
     }
     *n = (uint16_t)k;
     return ESP_OK;
@@ -402,6 +414,14 @@ esp_err_t esp_wifi_set_config(wifi_interface_t interface, wifi_config_t *conf)
 {
     s_configs++;
     CHECK(interface == WIFI_IF_STA);
+    // The C6 doesn't have the new configuration yet: the event task runs
+    // first, as it may on the board, where it has the higher priority.
+    for (int i = 0; i < s_nearly; i++) {
+        queue_disconnect(s_early[i]);
+        while (deliver()) {
+        }
+    }
+    s_nearly = 0;
     s_cfg = *conf;
     for (int i = 0; i < s_nlate; i++)
         queue_disconnect(s_late[i]);
@@ -413,6 +433,7 @@ esp_err_t esp_wifi_set_config(wifi_interface_t interface, wifi_config_t *conf)
 esp_err_t esp_wifi_connect(void)
 {
     s_connects++;
+    if (s_connects <= 32) memcpy(s_tried[s_connects - 1], s_cfg.sta.ssid, 32);
     if (s_connect_err) return s_connect_err;
     const size_t len = strnlen((const char *)s_cfg.sta.ssid, 32);
     for (int i = 0; i < s_nair; i++) {
@@ -892,6 +913,27 @@ static void t_late_goodbye(void)
     CHECK(net_info().state == NET_UP);
 }
 
+// The old network's goodbye comes even later, while the new network is on its
+// way to the C6: the next try must still be for the new one, not the old.
+static void t_late_goodbye_before_config(void)
+{
+    save(0, "home", "pw-home-1");
+    air("home", "pw-home-1", -50);
+    air("cafe", "pw-cafe-1", -60);
+    start(2);
+    CHECK(net_info().state == NET_UP && !strcmp(net_info().ssid, "home"));
+    const int connects = s_connects;
+    s_early[s_nearly++] = WIFI_REASON_BEACON_TIMEOUT;
+    CHECK(net_join("cafe", "pw-cafe-1"));
+    CHECK(!strcmp(net_info().ssid, "cafe") && !strcmp(net_info().ip, "192.0.2.11"));
+    CHECK(s_connects > connects);
+    for (int i = connects; i < s_connects && i < 32; i++)
+        CHECK(!memcmp(s_tried[i], "cafe", 5));
+    while (deliver()) {
+    }
+    CHECK(net_info().state == NET_UP && !strcmp(net_info().ip, "192.0.2.11"));
+}
+
 // Disconnects while joining: four more tries, then it gives up.
 static void t_flaky_router(void)
 {
@@ -929,6 +971,61 @@ static void t_saved_full(void)
           !strcmp(names[1], "net8"));
     CHECK(saved_is(0, "net3", "pw-net-3") && saved_is(5, "net4", "pw-net-4") &&
           saved_is(7, "net1", "pw-net-1"));
+}
+
+// Each saved name has its own password, or neither is saved.
+static bool saved_pairs_right(void)
+{
+    char s[14], p[14];
+    bool right = true;
+    for (int i = 0; i < NET_MAX_SAVED; i++) {
+        snprintf(s, sizeof(s), "s%d", i);
+        snprintf(p, sizeof(p), "p%d", i);
+        const char *name = setting("wifi", s), *pass = setting("wifi", p);
+        if (!name || !pass) {
+            right &= !name && !pass;
+            continue;
+        }
+        bool its_own = false;
+        for (int a = 0; a < s_nair; a++)
+            its_own |= !strcmp((char *)s_air[a].ssid, name) && !strcmp(s_air[a].pass, pass);
+        right &= its_own;
+    }
+    return right;
+}
+
+// The settings are full while a network is added: no name is left with
+// another network's password, nor without one.
+static void t_saved_settings_full(void)
+{
+    save(0, "home", "pw-home-1");
+    save(1, "cafe", "pw-cafe-1");
+    air("home", "pw-home-1", -50);
+    air("cafe", "pw-cafe-1", -60);
+    air("attic", "pw-attic-1", -70);
+    start(2);
+    CHECK(net_info().state == NET_UP && !strcmp(net_info().ssid, "home"));
+    for (int room = 0; room < 4; room++) {
+        s_room = room;
+        CHECK(net_join("attic", "pw-attic-1") && net_join("cafe", NULL));
+        CHECK(saved_pairs_right());
+    }
+}
+
+// What a save cut short leaves behind: a name without a password, an empty
+// slot, a name twice. Only whole slots count, each name once, newest first.
+static void t_saved_cut_short(void)
+{
+    save(0, "home", "pw-home-1");
+    set("wifi", "s1", "cafe"); // its password never came
+    save(3, "attic", "pw-attic-1");
+    save(4, "home", "pw-home-0");
+    set("wifi", "s5", "loft"); // open: its password is empty
+    set("wifi", "p5", "");
+    start(1);
+    char names[NET_MAX_SAVED][33];
+    CHECK(net_saved(names) == 3);
+    CHECK(!strcmp(names[0], "home") && !strcmp(names[1], "attic") && !strcmp(names[2], "loft"));
 }
 
 static void t_forget(void)
@@ -1004,6 +1101,23 @@ static void t_scan(void)
     CHECK(net_scan(aps, 2) == 2 && !strcmp(aps[1].ssid, "caf\xc3\xa9\xf0\x9f\x90\x88"));
     CHECK(net_scan(aps, 0) == 0);
     CHECK(radio_free());
+}
+
+// A record whose name fills all 33 bytes, without a 0 at the end: it is read
+// as its first 32 bytes, not on into the bytes after it.
+static void t_scan_name_without_end(void)
+{
+    char full[33];
+    memset(full, 'x', 32);
+    full[32] = '\0';
+    air(full, "", -40)->ssid33 = 'y';
+    air(full, "", -45)->ssid33 = 'z'; // the same 32 bytes: the same network
+    air("after", "", -50);
+    start(1);
+    net_ap_t aps[4];
+    CHECK(net_scan(aps, 4) == 2);
+    CHECK(!strcmp(aps[0].ssid, full) && aps[0].rssi == -40 && aps[0].channel == 6);
+    CHECK(!strcmp(aps[1].ssid, "after"));
 }
 
 // More networks than records: net.c says how many it has room for.
@@ -1270,10 +1384,14 @@ int main(void)
     RUN(t_join_calls_fail);
     RUN(t_switch_networks);
     RUN(t_late_goodbye);
+    RUN(t_late_goodbye_before_config);
     RUN(t_flaky_router);
     RUN(t_saved_full);
+    RUN(t_saved_settings_full);
+    RUN(t_saved_cut_short);
     RUN(t_forget);
     RUN(t_scan);
+    RUN(t_scan_name_without_end);
     RUN(t_scan_crowded);
     RUN(t_scan_fails);
     RUN(t_scan_fails_at_start);

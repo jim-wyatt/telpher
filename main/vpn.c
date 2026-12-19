@@ -176,9 +176,15 @@ bool vpn_set(const char *address, const char *peer_key, const char *endpoint, co
     return true;
 }
 
+// Called only while no tunnel is running, so nothing reads s_cfg's keys while
+// they are wiped and read again.
 static vpn_state_t load(void) // VPN_WAITING: ready to connect
 {
     char endpoint[ENDPOINT_MAX], network[NETWORK_MAX];
+    // First, before any way out: keys that were removed (`vpn psk off`,
+    // `passphrase forget`) must not stay in RAM because a later step fails.
+    sodium_memzero(s_priv, sizeof(s_priv));
+    sodium_memzero(s_psk, sizeof(s_psk));
     if (!setting_get("vpn", "addr", s_addr, sizeof(s_addr)) ||
         !setting_get("vpn", "peer", s_peer, sizeof(s_peer)) || !setting_get("vpn", "endpoint", endpoint, sizeof(endpoint)) ||
         !setting_get("vpn", "net", network, sizeof(network)) || !parse_net(network, s_net, s_mask) ||
@@ -189,10 +195,12 @@ static vpn_state_t load(void) // VPN_WAITING: ready to connect
     if (key != SECRET_OK) return key == SECRET_LOCKED ? VPN_LOCKED : VPN_NONE;
     // A damaged preshared key is not left out: the hub would refuse us anyway,
     // and `vpn` says what is wrong.
-    sodium_memzero(s_psk, sizeof(s_psk)); // nothing left of one that was removed
     const secret_t psk = secret_get("vpn", "psk", s_psk, sizeof(s_psk));
-    if (psk == SECRET_LOCKED) return VPN_LOCKED;
-    if (psk == SECRET_BAD || (psk == SECRET_OK && !valid_key(s_psk))) return VPN_NONE;
+    if (psk == SECRET_LOCKED || psk == SECRET_BAD || (psk == SECRET_OK && !valid_key(s_psk))) {
+        sodium_memzero(s_priv, sizeof(s_priv)); // no tunnel: nothing needs them
+        sodium_memzero(s_psk, sizeof(s_psk));
+        return psk == SECRET_LOCKED ? VPN_LOCKED : VPN_NONE;
+    }
     *colon = '\0';
     strlcpy(s_host, endpoint, sizeof(s_host));
     s_cfg = (wireguard_config_t)ESP_WIREGUARD_CONFIG_DEFAULT();

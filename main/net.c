@@ -58,6 +58,7 @@ static const char *TAG = "net";
 #define BIT_UP     BIT0
 #define BIT_FAILED BIT1
 #define BIT_READY  BIT2     // the radio is running
+#define BIT_RETRY  BIT3     // a join lost its link: join() tries again
 static EventGroupHandle_t s_events;
 // A FreeRTOS mutex: a task that takes it while another holds it waits.
 static SemaphoreHandle_t s_radio;      // one scan or join at a time
@@ -72,8 +73,12 @@ static known_t s_known[NET_MAX_SAVED]; // protected by s_radio, like everything 
 static int s_nknown;
 static volatile int s_rssi;
 
-// The link is gone. While joining, try a few times; then give up. A link that
-// was up is left to net_task, which picks the best network again.
+// The link is gone. While joining, join() tries a few times; then it gives up.
+// A link that was up is left to net_task, which picks the best network again.
+// No esp_wifi_connect() here: this runs in the event task, and the old
+// network's goodbye can come late, while join() is still handing the new
+// network to the C6. A connect then would go to the old one, and make the
+// C6 refuse the new one ("already connecting").
 static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     if (id != WIFI_EVENT_STA_DISCONNECTED) return;
@@ -83,12 +88,11 @@ static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data)
     xEventGroupClearBits(s_events, BIT_UP);
     s_ip[0] = '\0';
     if (s_stay_off) return;
-    if (s_state == NET_JOINING && ++s_tries > 4) {
-        xEventGroupSetBits(s_events, BIT_FAILED);
+    if (s_state == NET_JOINING) {
+        xEventGroupSetBits(s_events, ++s_tries > 4 ? BIT_FAILED : BIT_RETRY);
         return;
     }
     if (s_state == NET_UP) s_state = NET_IDLE; // lost: the watch task brings it back
-    else esp_wifi_connect();
 }
 
 // The router gave us an address (DHCP): only now is the network usable.
@@ -102,13 +106,14 @@ static void on_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
 }
 
 // Joins one network and waits up to 25 s for an address. s_stay_off keeps
-// on_wifi() from reconnecting to the old network while we switch.
+// on_wifi() from counting the old network's goodbye as a failed try. Every
+// connect is made here, after the new configuration is set.
 static bool join(const char *ssid, const char *pass) // with s_radio held
 {
     s_stay_off = true;
     esp_wifi_disconnect();
     vTaskDelay(pdMS_TO_TICKS(200));
-    xEventGroupClearBits(s_events, BIT_UP | BIT_FAILED);
+    xEventGroupClearBits(s_events, BIT_UP | BIT_FAILED | BIT_RETRY);
     s_tries = 0;
     s_state = NET_JOINING;
     s_stay_off = false;
@@ -118,8 +123,19 @@ static bool join(const char *ssid, const char *pass) // with s_radio held
     cfg.sta.threshold.authmode = pass[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN; // WPA3 is accepted too
     cfg.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
     EventBits_t bits = 0;
+    const EventBits_t news = BIT_UP | BIT_FAILED | BIT_RETRY;
+    const TickType_t began = xTaskGetTickCount(), limit = pdMS_TO_TICKS(25000);
     if (esp_wifi_set_config(WIFI_IF_STA, &cfg) == ESP_OK && esp_wifi_connect() == ESP_OK) {
-        bits = xEventGroupWaitBits(s_events, BIT_UP | BIT_FAILED, pdFALSE, pdFALSE, pdMS_TO_TICKS(25000));
+        for (TickType_t waited = 0; !(bits & (BIT_UP | BIT_FAILED)) && waited < limit;) {
+            bits = xEventGroupWaitBits(s_events, news, pdFALSE, pdFALSE, limit - waited);
+            if (bits & BIT_RETRY) {
+                // Cleared first: a disconnect that comes after it asks again.
+                // A try that is still running answers "already connecting": no harm.
+                xEventGroupClearBits(s_events, BIT_RETRY);
+                esp_wifi_connect();
+            }
+            waited = xTaskGetTickCount() - began;
+        }
     }
     if (bits & BIT_UP) {
         // Answer keystrokes at once instead of sleeping between beacons.
@@ -134,33 +150,47 @@ static bool join(const char *ssid, const char *pass) // with s_radio held
 
 /* ---- Remembered networks (call with s_radio held) ------------------------------ */
 // Settings "s0".."s7" hold the names, "p0".."p7" the passwords, newest first.
+// A slot counts only with both. The two are written one after the other, and
+// the second can fail (the settings are full) or never come (a power cut).
+// So when a slot gets another name, its password is erased first: the slot is
+// then empty for a moment, never a name with another network's password.
+// Erasing needs no room in the settings.
 static void known_save(void)
 {
-    char key[14];
+    char s[14], p[14], had[33];
     for (int i = 0; i < NET_MAX_SAVED; i++) {
-        snprintf(key, sizeof(key), "s%d", i);
-        setting_set("wifi", key, i < s_nknown ? s_known[i].ssid : NULL);
-        key[0] = 'p';
-        setting_set("wifi", key, i < s_nknown ? s_known[i].pass : NULL);
-    }
-}
-
-static void known_load(void)
-{
-    char key[14];
-    for (s_nknown = 0; s_nknown < NET_MAX_SAVED; s_nknown++) {
-        known_t *k = &s_known[s_nknown];
-        snprintf(key, sizeof(key), "s%d", s_nknown);
-        if (!setting_get("wifi", key, k->ssid, sizeof(k->ssid))) break;
-        key[0] = 'p';
-        setting_get("wifi", key, k->pass, sizeof(k->pass));
+        snprintf(s, sizeof(s), "s%d", i);
+        snprintf(p, sizeof(p), "p%d", i);
+        const known_t *k = i < s_nknown ? &s_known[i] : NULL;
+        const bool same = k && setting_get("wifi", s, had, sizeof(had)) && !strcmp(had, k->ssid);
+        if (!same) setting_set("wifi", p, NULL);
+        if (k && setting_set("wifi", s, k->ssid) && setting_set("wifi", p, k->pass)) continue;
+        if (!same) setting_set("wifi", s, NULL); // the same name keeps its old password
     }
 }
 
 static int known_find(const char *ssid)
 {
-    for (int i = 0; i < s_nknown; i++) if (!strcmp(s_known[i].ssid, ssid)) return i;
+    for (int i = 0; i < s_nknown; i++)
+        if (!strcmp(s_known[i].ssid, ssid)) return i;
     return -1;
+}
+
+// Skips empty slots, and a name a newer slot has already: a save cut short
+// can leave both.
+static void known_load(void)
+{
+    char key[14];
+    s_nknown = 0;
+    for (int i = 0; i < NET_MAX_SAVED; i++) {
+        known_t *k = &s_known[s_nknown];
+        snprintf(key, sizeof(key), "s%d", i);
+        const bool named = setting_get("wifi", key, k->ssid, sizeof(k->ssid));
+        key[0] = 'p';
+        const bool whole = named && setting_get("wifi", key, k->pass, sizeof(k->pass));
+        if (whole && known_find(k->ssid) < 0) s_nknown++;
+    }
+    if (s_nknown < NET_MAX_SAVED) memset(&s_known[s_nknown], 0, sizeof(known_t));
 }
 
 static void known_remove(int i)
@@ -256,6 +286,10 @@ static int scan(net_ap_t *out, int max) // with s_radio held
     const bool ok = esp_wifi_scan_start(NULL, true) == ESP_OK && esp_wifi_scan_get_ap_records(&n, aps) == ESP_OK;
     int count = 0;
     for (int i = 0; ok && i < n && count < max; i++) { // strongest first; list each name once
+        // A name has 32 bytes at most; the 33rd is for the 0 that ends it.
+        // ESP-Hosted copies at most 32 into a zeroed record, but what follows
+        // reads up to that 0, so it is not left to another component.
+        aps[i].ssid[sizeof(aps[i].ssid) - 1] = '\0';
         bool seen = !aps[i].ssid[0]; // hidden
         seen |= !ssid_fits(aps[i].ssid); // see ssid.h
         for (int k = 0; k < count; k++) seen |= !strcmp(out[k].ssid, (char *)aps[i].ssid);

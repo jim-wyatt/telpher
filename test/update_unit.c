@@ -244,6 +244,11 @@ bool vpn_covers(const char *host)
 {
     return s_through_tunnel;
 }
+static secret_t s_psk = SECRET_NONE; // whether there is a WireGuard preshared key
+secret_t vpn_psk(void)
+{
+    return s_psk;
+}
 vault_state_t vault_state(void)
 {
     return s_vault;
@@ -597,6 +602,7 @@ static void reset(void)
     s_auto_host[0] = '\0';
     s_net = NET_UP;
     s_vpn = VPN_NONE;
+    s_psk = SECRET_NONE;
     s_vault = VAULT_OFF;
     s_have_other = s_rollback_possible = true;
     s_state = ESP_OTA_IMG_VALID;
@@ -1089,6 +1095,49 @@ static void t_back(void)
     CHECK(!update("back"));
     CHECK(s_backs == 2 && shown(C_ERR "That failed." C_0 "\n"));
     CHECK(s_restarts == 0 && s_bootable == NULL);
+    CHECK(!shown("preshared key"));
+}
+
+// The version before, as its app description says: "IMG <version>" (the fake
+// esp_ota_get_partition_description() above).
+static void before_is(const char *version)
+{
+    s_written = (size_t)snprintf((char *)s_flash, sizeof(s_flash), "IMG %s", version);
+}
+
+// Versions before VPN_PSK_SINCE know no WireGuard preshared key: going back to
+// one is still possible, but only after a warning.
+static void t_back_with_psk(void)
+{
+    s_psk = SECRET_OK;
+    before_is(OLDER);
+    s_answer = "no";
+    CHECK(!update("back"));
+    CHECK(s_asked == 1 && s_backs == 0 &&
+          shown("The version before knows no WireGuard preshared key") && shown("vpn psk off"));
+    again();
+    s_answer = "yes";
+    CHECK(update("back"));
+    CHECK(s_backs == 1 && shown("knows no WireGuard preshared key"));
+
+    again();
+    before_is("20261219.154216"); // the first one that knows it
+    CHECK(update("back"));
+    CHECK(s_backs == 2 && !shown("preshared key"));
+    again();
+    before_is(NEWER);
+    CHECK(update("back"));
+    CHECK(s_backs == 3 && !shown("preshared key"));
+
+    again();
+    s_written = 0; // can't be read: counts as older
+    CHECK(update("back"));
+    CHECK(s_backs == 4 && shown("knows no WireGuard preshared key"));
+    again();
+    before_is(OLDER);
+    s_psk = SECRET_NONE; // nothing to lose
+    CHECK(update("back"));
+    CHECK(s_backs == 5 && !shown("preshared key"));
 }
 
 /* ---- The tests: the trial ------------------------------------------------------- */
@@ -1610,6 +1659,7 @@ int main(int argc, char **argv)
     RUN(t_update_from);
     RUN(t_usage);
     RUN(t_back);
+    RUN(t_back_with_psk);
     RUN(t_not_a_trial);
     RUN(t_trial_starts);
     RUN(t_proved);

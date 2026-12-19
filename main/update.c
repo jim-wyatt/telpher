@@ -362,6 +362,17 @@ static bool yes(const char *question)
     return con_ask(question, a, sizeof(a), false) && (a[0] | 32) == 'y';
 }
 
+// Is the version `update back` would start older than the preshared key? With
+// two slots it is the one in the other. One that can't be read counts as older:
+// a warning too many costs less than a tunnel that fails without one.
+static bool before_knows_no_psk(void)
+{
+    esp_app_desc_t d;
+    const esp_partition_t *other = esp_ota_get_next_update_partition(NULL);
+    return !other || esp_ota_get_partition_description(other, &d) != ESP_OK ||
+           version_newer(VPN_PSK_SINCE, d.version);
+}
+
 // `update`, `update from NAME`, `update keep`, `update back` (shell.c). Each
 // answer is printed to the console.
 void cmd_update(int argc, char **argv)
@@ -379,11 +390,22 @@ void cmd_update(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "back")) {
         if (!esp_ota_check_rollback_is_possible()) con_printf("There is no earlier version to go back to.\n");
         else if (!shell_unlock()) return; // an older version may have holes that were closed since
-        else if (yes("Go back to the version before this one? (yes/no) ")) {
-            con_printf("Restarting...\n");
-            vTaskDelay(pdMS_TO_TICKS(300));
-            esp_ota_mark_app_invalid_rollback_and_reboot(); // returns only if it can't
-            con_printf(C_ERR "That failed." C_0 "\n");
+        else {
+            // An older version starts the tunnel without it, the hub refuses
+            // that, and if updates come through the tunnel the only way
+            // forward again is USB (docs/updates.md).
+            if (vpn_psk() == SECRET_OK && before_knows_no_psk()) {
+                con_printf(C_ERR "The version before knows no WireGuard preshared key" C_0
+                                 " (it is older than " VPN_PSK_SINCE "):\n"
+                                 "the hub would refuse its tunnel. First " C_HI "vpn psk off" C_0
+                                 ", and remove it on the hub too.\n");
+            }
+            if (yes("Go back to the version before this one? (yes/no) ")) {
+                con_printf("Restarting...\n");
+                vTaskDelay(pdMS_TO_TICKS(300));
+                esp_ota_mark_app_invalid_rollback_and_reboot(); // returns only if it can't
+                con_printf(C_ERR "That failed." C_0 "\n");
+            }
         }
         return;
     }
