@@ -3,9 +3,12 @@
 All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the version numbers
 follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/releasing.md)).
-There is no release yet.
 
 ## [Unreleased]
+
+## [0.1.0] - 2026-12-19
+
+The first release.
 
 ### Added
 
@@ -40,6 +43,11 @@ There is no release yet.
 - Contribution files: contributing guide, code of conduct, issue and pull request
   templates, third-party notices and release rules.
 - docs/debugging.md: the log, crashes, the screen as text, and a debugger on the Tab5.
+- Releases built by CI from the signed tag, with a signed build attestation. The
+  firmware is attached for a first install over USB; it has no update key, so it
+  can't install updates over the network.
+- A coverage report of the PC tests (`tools/coverage.sh`, and in CI), and a second
+  CodeQL scan of the C code built on a PC.
 
 ### Changed
 
@@ -67,3 +75,6 @@ There is no release yet.
 - A terminal over-read after ESC, and an unsafe shift in the DECRQSS request.
 - A message when the settings were lost; the unused stack of every task is logged.
 - Decoding of UTF-8 from outside in the status bar.
+
+[Unreleased]: https://github.com/jim-wyatt/telpher/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/jim-wyatt/telpher/releases/tag/v0.1.0
