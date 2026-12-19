@@ -17,6 +17,17 @@
  *              addresses, which the client never asked for, before the greeting
  * It accepts only the password PASSWORD below, and never prints what it was given.
  * After login it greets, and ends the session.
+ *
+ * "It never lies" above means: OpenSSH always behaves, and a test of ssh.c
+ * also needs a server that doesn't. Everything a server sends is untrusted
+ * (CLAUDE.md), so most modes here are a server that is broken or hostile on
+ * purpose, and test/ssh.sh checks that the client neither shows its escape
+ * codes nor waits for it for ever. Built with libssh's server half, and with
+ * AddressSanitizer like the client.
+ *
+ * Keyboard-interactive is the SSH login where the server sends questions
+ * (prompts) with a name and an instruction, and the client shows them and
+ * sends the answers. All of that text comes from the server.
  */
 #include <libssh/libssh.h>
 #include <libssh/server.h>
@@ -60,6 +71,7 @@ static void flood(ssh_session s)
     ssh_set_blocking(s, 1);
 }
 
+// Sends this mode's round of keyboard-interactive questions; libssh's result.
 static int ask(ssh_message m)
 {
     static char big[100001];
@@ -90,6 +102,10 @@ static int ask(ssh_message m)
     return ssh_message_auth_interactive_request(m, name, instr, n, prompts, echo);
 }
 
+// One connection, from the key exchange to the end. libssh's server API hands
+// over each request of the client as a message; every one gets an answer, or
+// the client would wait. Logged in ("in"), it opens one session channel and
+// answers a shell or command with the greeting.
 static void session(ssh_session s)
 {
     const int PW = SSH_AUTH_METHOD_PASSWORD, KB = SSH_AUTH_METHOD_INTERACTIVE, PK = SSH_AUTH_METHOD_PUBLICKEY;

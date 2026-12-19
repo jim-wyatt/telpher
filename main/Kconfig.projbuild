@@ -1,6 +1,15 @@
+# Build-time options of the app. Kconfig is the language ESP-IDF (like the
+# Linux kernel) uses to describe options; `idf.py menuconfig` shows them as
+# menus, and the choices are saved in sdkconfig. Each option reaches the C
+# code as a macro with CONFIG_ in front: TELPHER_TZ below is
+# CONFIG_TELPHER_TZ in board.c. ESP-IDF reads a file of this name in any
+# component.
+#
 # Shows up in `idf.py menuconfig` as "Telpher".
 menu "Telpher"
 
+    # The time zone the clock shows until the `tz` command saves one in NVS
+    # (board.c, clock_init). The clock chip itself keeps UTC.
     config TELPHER_TZ
         string "Time zone (POSIX TZ string)"
         default "UTC0"

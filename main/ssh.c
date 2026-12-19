@@ -4,18 +4,36 @@
  *   connect -> check the server's identity -> log in -> open a terminal on
  *   the other side -> pass keys out and text in until it closes
  *
+ * Every SSH server has a host key, a key pair that identifies it. During the
+ * key exchange it proves that it holds the private half, so whoever shows the
+ * same public key again is the same server. A fingerprint is a short hash of
+ * that public key, for people to compare ("SHA256:..."). The trap is the first
+ * connection: nothing is known yet, so you have to decide whether to trust it.
+ *
  * Identity: the first time you connect to a host, you are shown its key
  * fingerprint and asked; the answer is saved in NVS. If the key is ever
  * different, the connection is refused (someone may be in the middle), until
  * `forget-host` removes the saved one. A pinned server (`host pin`) is never
  * asked about: only the pinned key of the pinned type is accepted, and only
  * that type is offered, so the server can't fall back to another of its keys.
+ * Pinning is for when you know the server's key beforehand (from its admin, or
+ * `ssh-keygen -l` on it): then even the first connection is checked.
  *
  * Login: first this board's own key (Ed25519, made on first use and kept in
  * NVS, see vault.c; `key` prints the public half for ~/.ssh/authorized_keys), then a
  * password, which is never stored and never logged.
+ * Ed25519 is a signature scheme: we sign data that belongs to this one session
+ * with the private key, and the server checks the signature with the public
+ * key it was given. The private key never leaves the Tab5.
  *
  * Only libssh, app.h and vault.h are used, so test/ can also run this file on the PC.
+ *
+ * Works with: shell.c (`ssh`, `key`, `host`, `forget-host`, and asking
+ * questions on the console), term.c (the terminal the session draws in),
+ * keyboard.c (keys_get()), vault.c (our private key), board.c (settings: known
+ * hosts in "sshhosts", pins in "sshpins"), update.c (ssh_fetch() brings
+ * updates). test/ssh.sh runs it against a real server on the PC.
+ * docs/how-it-works.md: "SSH".
  */
 #include <ctype.h>
 #include <errno.h>
@@ -44,6 +62,7 @@ void ssh_set_message_callback(ssh_session session, int (*callback)(ssh_session s
 #endif
 #define ANSWER_S 10 // and give it this long to answer
 
+// Milliseconds from a clock that never jumps, also when the time of day is set.
 static int64_t now_ms(void)
 {
     struct timespec t;
@@ -79,6 +98,8 @@ static bool library_ready(void)
 }
 
 /* ---- This board's key --------------------------------------------------- */
+// Our private key from the vault, as a libssh key. create: make and save a new
+// one if there is none yet. NULL: none, locked, damaged, or it can't be saved.
 static ssh_key load_key(bool create)
 {
     static char pem[600];
@@ -103,6 +124,8 @@ static ssh_key load_key(bool create)
     return NULL;
 }
 
+// Prints the public half as one authorized_keys line. Makes the key the first
+// time, so `key` is all a new user has to type.
 void ssh_show_key(void)
 {
     if (!library_ready()) return;
@@ -118,6 +141,8 @@ void ssh_show_key(void)
     ssh_key_free(key);
 }
 
+// Deletes our key and makes a new one. Servers that knew the old one must be
+// given the new one before they let us in again.
 void ssh_new_key(void)
 {
     if (secret_set("ssh", "key", NULL)) ssh_show_key();
@@ -208,6 +233,9 @@ bool ssh_unpin_host(const char *host, int port)
     return setting_set("sshpins", slot, NULL);
 }
 
+// Is the server the one we know? Pinned: its key must be the pinned one.
+// Known: it must be the saved one. New: ask, and save it if you say yes.
+// False: don't go on (no password or key has been offered yet).
 static bool check_host(ssh_session s, const ssh_target_t *t)
 {
     ssh_key key = NULL;
@@ -282,6 +310,7 @@ static bool login_wait(ssh_session s, int64_t since)
 }
 
 // One libssh login call, repeated while it is not done. Stopped: SSH_AUTH_ERROR.
+// ({ ... }) is a GCC "statement expression": a block whose last line is its value.
 #define AUTH(s, call) ({ \
     const int64_t since_ = now_ms(); \
     int rc_; \
@@ -363,6 +392,8 @@ static bool login(ssh_session s, const ssh_target_t *t, ssh_result_t *why)
 
 /* ---- The TCP connection --------------------------------------------------- */
 // Opened here rather than by libssh, whose own code for it stumbles over lwIP.
+// A TCP connection to host:port, or -1 after saying why. A non-blocking
+// connect() and select() let us give up after timeout_s seconds.
 static int open_connection(const char *host, int port, int timeout_s)
 {
     char service[8];
@@ -422,6 +453,8 @@ static int refuse(ssh_session s, ssh_message m, void *data) { return 1; }
 /* ---- The session ---------------------------------------------------------- */
 enum { LOST = -1, LEFT = -2, KILLED = -3 }; // or the exit status of what ran there, 0 and up
 
+// The exit status the server reported for what ran there, KILLED for a
+// signal, or LOST if it reported nothing.
 static int how_it_ended(ssh_channel ch)
 {
     uint32_t status = 0;
@@ -433,6 +466,9 @@ static int how_it_ended(ssh_channel ch)
     return killed ? KILLED : (int)(status & 0xff);
 }
 
+// The session itself: server text to the terminal, keys to the server, and a
+// keepalive when it is quiet. Returns how it ended (see the enum above).
+// buf is static: 8 KB would be a large share of the shell task's stack.
 static int pump(ssh_session s, ssh_channel ch)
 {
     static char buf[8192];
@@ -536,6 +572,7 @@ static ssh_session log_in_to(const ssh_target_t *t, ssh_result_t *why)
     return NULL;
 }
 
+// Ends the session and frees everything, also the socket.
 static void hang_up(ssh_session s, ssh_channel ch)
 {
     const socket_t fd = ssh_get_fd(s); // before ssh_disconnect() forgets it
@@ -550,6 +587,8 @@ static void hang_up(ssh_session s, ssh_channel ch)
     if (fd >= 0) close(fd);
 }
 
+// An interactive session (app.h). It asks the server for a terminal of our
+// size, then hands over to pump() until it ends.
 ssh_result_t ssh_run(const ssh_target_t *t, const char *command)
 {
     ssh_result_t result;
@@ -595,6 +634,7 @@ ssh_result_t ssh_run(const ssh_target_t *t, const char *command)
 }
 
 /* ---- What a command prints, as data --------------------------------------- */
+// For update.c: what the command prints goes to take(), not to the screen.
 ssh_result_t ssh_fetch(const ssh_target_t *t, const char *command, bool (*take)(void *ctx, const void *data, size_t n), void *ctx)
 {
     static char buf[8192];

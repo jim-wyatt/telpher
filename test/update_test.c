@@ -1,4 +1,15 @@
 // PC test of main/manifest.c and main/trial_rule.h; run by test/update.sh.
+//
+// An update is only installed if its manifest carries a valid Ed25519
+// signature from the key in main/update_key.h (see tools/publish.py). Anyone
+// who could slip past manifest_read() could put any program on the Tab5, so
+// this tries hard to make it accept something it shouldn't: a forged
+// signature, every single changed bit, every cut-off length, extra text. It
+// is built with AddressSanitizer (test/update.sh), so reading even one byte
+// too far fails the test. libsodium does the PC's own signing here, the same
+// library the app checks with.
+//
+//   update_test PUBLIC_KEY GOOD_MANIFEST FORGED_MANIFEST
 #include <sodium.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,6 +29,8 @@ static size_t load(const char *path, void *out, size_t cap)
     return n;
 }
 
+// s_pub: the key test/update.sh signed GOOD_MANIFEST with. s_pk, s_sk: a key
+// pair made here, to sign manifests that are genuine but wrong inside.
 static uint8_t s_pub[32], s_pk[32], s_sk[64];
 static bool signed_ok(const char *body) // signed properly, so only the content can be wrong
 {

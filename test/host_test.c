@@ -8,6 +8,19 @@
  *   host_test cast OUT.json ROWSxCOLS FONT SECONDS KEYS FPS CMD...
  *       the same, but saves every change of the screen (see "Recording" below);
  *       {500} in KEYS waits 500 ms
+ *
+ * Why on the PC: flashing the board takes a minute and shows little when
+ * something goes wrong. The files tested here (term.c, render.c, keymap.c,
+ * clock_rule.c, statusbar.c and target.h) are plain C with no ESP-IDF calls,
+ * so the PC's gcc builds the very same code, and a test run takes a second.
+ * The parts that touch hardware (screen.c, keyboard.c) are left out: this file
+ * stands in for them, with a block of memory as the frame buffer and a key
+ * position as the keyboard.
+ *
+ * "run" and "cast" start a real program (vim, tmux) in a pseudo terminal, the
+ * same kind of fake terminal device that SSH gives a program on a server, and
+ * show its output the way the Tab5 would: the README's picture is made this
+ * way, and site/demo/record.sh makes the web page's recordings.
  */
 #define _GNU_SOURCE
 #include <assert.h>
@@ -47,6 +60,9 @@ static void expect(const char *what, const char *want, size_t n)
 }
 #define EXPECT(what, s) expect(what, s, sizeof(s) - 1)
 
+// A key at row r, column c of the Tab5 Keyboard (the layout is in keymap.c),
+// pressed or let go at t milliseconds: the time matters for double taps and
+// key repeat. What the key sends goes to the terminal, as it does on the Tab5.
 static void press(int r, int c, uint32_t t)
 {
     key_event_t e;
@@ -346,6 +362,9 @@ static void target_unit(void)
 #undef TARGET
 }
 
+// All the unit tests; each prints "ok ..." and the first failure ends the
+// program with "FAIL ...". The key checks compare what the terminal would send
+// to the server (EXPECT) with the bytes a PC terminal sends for the same keys.
 static int unit(void)
 {
     utf8_unit();
@@ -506,6 +525,9 @@ int main(int argc, char **argv)
     }
 
     term_init(rows, cols);
+    // forkpty() starts the program with a pseudo terminal of this size: what it
+    // prints comes out of fd and goes into the terminal, and the terminal's
+    // answers and the KEYS go back into fd.
     int fd;
     struct winsize ws = {.ws_row = rows, .ws_col = cols};
     pid_t pid = forkpty(&fd, NULL, NULL, &ws);
@@ -564,6 +586,9 @@ int main(int argc, char **argv)
     printf("%zu bytes in, full redraw %.1f ms on the PC\n", in, (now_ms() - r0) / 20.0);
     FILE *o = fopen(argv[2], "wb");
     fprintf(o, "P6 %d %d 255\n", SCREEN_W, SCREEN_H);
+    // The frame buffer is the portrait panel's (see render.h); a PPM picture
+    // is landscape like the screen, so each pixel is read across. Colours are
+    // RGB565 (5 bits red, 6 green, 5 blue in 16 bits) and widened to 8 bits.
     for (int y = 0; y < SCREEN_H; y++)
         for (int x = 0; x < SCREEN_W; x++) {
             uint16_t v = fb[(PANEL_H - 1 - x) * PANEL_W + y];

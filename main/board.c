@@ -1,5 +1,14 @@
 /*
  * Battery, clock and saved settings.
+ *
+ * The parts of the Tab5 that are not screen, keyboard or Wi-Fi: app.h lists
+ * what this file offers. main.c calls board_init() first of all. The battery
+ * is measured by the INA226 chip (components/ina226), the time is kept by the
+ * RX8130 clock chip (components/rx8130), and both sit on the board's internal
+ * I2C bus, which M5Stack's board support package ("bsp/m5stack_tab5.h", a
+ * downloaded component) sets up. Settings are used by most other files:
+ * shell.c (saved hosts), net.c (Wi-Fi networks), vault.c (keys), ...
+ * In docs/how-it-works.md this is the `main/board.c` line of the table.
  */
 #include <math.h>
 #include <stdio.h>
@@ -25,6 +34,10 @@ static ina226_handle_t s_ina;
 static esp_io_expander_handle_t s_exp1;
 
 /* ---- Settings ---------------------------------------------------------------- */
+// NVS ("non-volatile storage") is ESP-IDF's key-value store in its own area of
+// the flash chip, so values survive a restart and a power cut. Values sit in
+// namespaces (a group name of up to 15 characters, here "ns"); each is opened,
+// read or written, committed and closed. All our settings are strings.
 bool setting_get(const char *ns, const char *key, char *out, size_t cap)
 {
     nvs_handle_t h;
@@ -72,6 +85,7 @@ void setting_purge(const char *ns)
     if (err != ESP_OK) ESP_LOGE(TAG, "Purging %s: %s", ns, esp_err_to_name(err));
 }
 
+// Numbers are stored as text, like every other setting.
 int setting_get_int(const char *key, int fallback)
 {
     char t[16];
@@ -85,6 +99,8 @@ void setting_set_int(const char *key, int value)
     setting_set(MY_SETTINGS, key, t);
 }
 
+// Values longer than 109 characters are skipped: setting_get() can't read them
+// into this buffer.
 void setting_each(const char *ns, void (*fn)(const char *, const char *))
 {
     nvs_iterator_t it = NULL;
@@ -98,6 +114,9 @@ void setting_each(const char *ns, void (*fn)(const char *, const char *))
 }
 
 /* ---- Charger and Wi-Fi power (expander 0x44) ----------------------------------- */
+// The ESP32-P4 has too few pins for everything on the board, so some switches
+// hang on I/O expanders: small I2C chips with 8 pins each that can be read or
+// set like the chip's own GPIO (general-purpose input/output) pins.
 static void set_output(uint32_t pin, bool level)
 {
     esp_io_expander_set_dir(s_exp1, pin, IO_EXPANDER_OUTPUT);
@@ -116,6 +135,8 @@ static void charger_init(void)
     set_output(IO_EXPANDER_PIN_NUM_7, 1);  // charger on
 }
 
+// Called by screen.c for the status bar. valid is false when there is no
+// battery, or the INA226 could not be read.
 battery_t board_battery(void)
 {
     battery_t b = {0};
@@ -129,6 +150,9 @@ battery_t board_battery(void)
 }
 
 /* ---- Clock ------------------------------------------------------------------------ */
+// The system clock (what time() reads) always counts UTC, and so does the
+// clock chip. TZ only changes how localtime() shows it. The time zone is a POSIX
+// TZ string such as "UTC0" (see Kconfig.projbuild for the default).
 void board_set_tz(const char *tz)
 {
     setting_set(MY_SETTINGS, "tz", tz);
@@ -141,6 +165,9 @@ void board_clock_from_network(void)
     if (s_rtc) rx8130_sync_rtc_from_system(s_rtc);
 }
 
+// The ESP32-P4 forgets the time at every reset; the RX8130 keeps it on its own
+// battery. Take it from there if it is valid, otherwise the clock stays at 1970
+// until net.c gets the time from the network.
 static void clock_init(void)
 {
     char tz[64];
@@ -160,6 +187,10 @@ bool board_settings_were_reset(void) { return s_settings_reset; }
 
 // Unused stack of each task, to see on the board how close any comes. Needs
 // the trace facility (on already, for the task list).
+// A FreeRTOS task is a thread with its own stack of a fixed size, chosen when
+// it is created (xTaskCreate). There is no virtual memory behind it: a task
+// that uses more than that writes over other memory and crashes the board.
+// The "high water mark" is the least free stack the task ever had.
 void board_log_stacks(const char *when)
 {
     const UBaseType_t cap = uxTaskGetNumberOfTasks() + 4;
@@ -178,8 +209,13 @@ void board_log_stacks(const char *when)
     free(t);
 }
 
+// esp_err_t is ESP-IDF's error code (ESP_OK is 0). ESP_ERROR_CHECK() stops
+// the board with a message and a restart if it is not ESP_OK: used here for
+// what nothing can work without.
 void board_init(void)
 {
+    // The two errors mean the NVS area is full or was written by a newer NVS
+    // version: it can only be erased. Anything else is a real fault.
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         ESP_LOGW("board", "The settings memory could not be used (%s): erased, all settings are gone", esp_err_to_name(err));

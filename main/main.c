@@ -1,5 +1,5 @@
 /*
- * Telpher: a console and SSH client for the Tab5 + keyboard.
+ * Telpher: a console and SSH client for the Tab5 + keyboard. Start here.
  *
  *   Tab5 Keyboard --> keyboard.c/keymap.c --> key queue
  *                                               |
@@ -9,7 +9,16 @@
  *                                         |
  *                                      screen.c/render.c --> frame buffer
  *
- * See app.h for what each file offers.
+ * See app.h for what each file offers, and docs/how-it-works.md for the
+ * picture as a whole.
+ *
+ * There is no main(): at power-on the bootloader (a small program at the start
+ * of the flash) picks a copy of this app and loads it, ESP-IDF's start-up code
+ * sets up the chip and starts FreeRTOS (the small operating system that comes
+ * with ESP-IDF), and then it calls app_main() below in a task of its own. app_main()
+ * only starts things: each part then runs in its own FreeRTOS task (a thread
+ * with its own stack), and returning from app_main() ends only that first
+ * task, not the program.
  */
 #include "app.h"
 #include "esp_log.h"
@@ -28,6 +37,7 @@ static void log_stacks_later(void *arg)
     vTaskDelete(NULL);
 }
 
+// The order matters: see the comment on each line.
 void app_main(void)
 {
     board_init();                 // first: it resets the chip that also powers the Wi-Fi
@@ -42,6 +52,9 @@ void app_main(void)
     vpn_start();                  // waits for the Wi-Fi
     // The SSH key exchange runs in this task, and the post-quantum part of it
     // (ML-KEM) alone puts some 40 KB on the stack.
+    // The arguments: function, name, stack size in bytes, argument, priority
+    // (higher runs first when both are ready), no handle wanted, and core 0 of
+    // the two (the drawing task in screen.c has core 1).
     if (xTaskCreatePinnedToCore(shell_task, "shell", 80 * 1024, NULL, 5, NULL, 0) != pdPASS) {
         ESP_LOGE("main", "Not enough memory for the console");
         if (update_on_trial()) esp_restart();

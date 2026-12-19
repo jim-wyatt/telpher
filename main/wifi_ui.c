@@ -4,6 +4,11 @@
  * A full-screen text program, drawn with the same escape codes a program on a
  * server would use, on the terminal's "alternate screen": leaving it brings
  * back what was there before.
+ *
+ * The `wifi` command in shell.c opens it and it runs in the shell's task: it
+ * prints with con_printf() and reads keys with keys_get() like any command.
+ * The work (scanning, joining, remembering networks) is done by net.c. In
+ * docs/how-it-works.md this is `main/wifi_ui.c`.
  */
 #include <stdio.h>
 #include <string.h>
@@ -11,11 +16,15 @@
 #include "app.h"
 
 #define MAX_ROWS 28
+// One line of the list. A remembered network that is not in range has only a name.
 typedef struct { net_ap_t ap; bool in_range, saved; } item_t;
 
 static item_t s_items[MAX_ROWS];
-static int s_n, s_pick, s_top;
+static int s_n, s_pick, s_top;            // lines in the list, the chosen one, the first shown
 
+// Network names come from anyone nearby; net_scan() already leaves out names
+// with control characters, so they can't send escape sequences to the terminal.
+// The choice stays on the same network, if it is still there.
 static void collect(void) // networks in range, then remembered ones that aren't
 {
     static net_ap_t aps[20];
@@ -37,6 +46,9 @@ static void collect(void) // networks in range, then remembered ones that aren't
     for (int i = 0; i < s_n; i++) if (!strcmp(s_items[i].ap.ssid, keep)) s_pick = i;
 }
 
+// The whole screen again: title, state, the list (scrolled so that the choice
+// is visible), message and help at the bottom. \x1b[H\x1b[2J: cursor home,
+// clear the screen; \x1b[K: clear to the end of the line; \x1b[7m: reversed.
 static void draw(const char *message)
 {
     int rows, cols;
@@ -60,6 +72,8 @@ static void draw(const char *message)
     con_printf("\x1b[%d;1H  %s\n" C_DIM "  Up/Down choose   Enter connect   F forget   H hidden network   R scan again   Esc done" C_0, rows - 1, message);
 }
 
+// Join a network: with the remembered password first, then by asking for one
+// (unless the network is open). The password is wiped from the stack at the end.
 static void connect_to(const char *ssid, bool open, bool saved, bool hidden)
 {
     char pass[65] = "", prompt[110], msg[160];
@@ -90,6 +104,8 @@ static void connect_to(const char *ssid, bool open, bool saved, bool hidden)
     draw(msg);
 }
 
+// \x1b[?1049h / l: switch to the alternate screen and back. \x1b[?25l / h:
+// hide and show the cursor.
 void wifi_screen(void)
 {
     con_printf("\x1b[?1049h\x1b[?25l");
@@ -100,11 +116,11 @@ void wifi_screen(void)
     net_state_t shown = net_info().state;
     for (;;) {
         key_event_t k;
-        if (!keys_get(&k, 500)) {
+        if (!keys_get(&k, 500)) { // no key for half a second: show a change of state
             if (net_info().state != shown) { shown = net_info().state; draw(""); }
             continue;
         }
-        const uint32_t c = k.code == KEY_CHAR ? k.cp | 32 : 0;
+        const uint32_t c = k.code == KEY_CHAR ? k.cp | 32 : 0; // | 32: 'R' and 'r' alike
         item_t *it = s_n ? &s_items[s_pick] : NULL;
         if (k.code == KEY_ESC || c == 'q') break;
         else if (k.code == KEY_UP && s_pick > 0) s_pick--;

@@ -1,8 +1,18 @@
 /*
  * Installing a new version of this app over the network.
  *
- * The flash has two places for the app (partitions.csv). The running one
- * downloads the new one into the other place, checks it, and restarts:
+ * Works with: manifest.c (reads and checks the signed manifest), trial_rule.h
+ * (what one try of a new version proves), ssh.c (ssh_fetch() brings the
+ * files), shell.c (runs `update` and calls update_trial_check()), main.c
+ * (update_start()) and tools/publish.py, which makes what this file fetches.
+ * docs/how-it-works.md lists it under updates; docs/updates.md is the guide.
+ *
+ * The flash chip is divided into partitions, named areas with a fixed place
+ * and size (partitions.csv). Two of them, ota_0 and ota_1, are "OTA slots"
+ * (over the air): each can hold a whole app. A small partition, otadata, says
+ * which slot to start. The bootloader, the first program that runs after a
+ * reset, reads it and starts that app. The running one downloads the new one
+ * into the other place, checks it, and restarts:
  *
  *   fetch the manifest over SSH -> check its signature -> newer than us? ask
  *   -> fetch the image, straight into the other place -> check its hash
@@ -17,6 +27,13 @@
  * The trial is the bootloader's (CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE): an
  * app that hasn't called esp_ota_mark_app_valid_cancel_rollback() by the time
  * of the next restart, whatever caused it, is not started again.
+ * That is "rollback": the bootloader goes back to the slot that worked before,
+ * so a new version that crashes at start can't lock you out. The trap: a
+ * version that starts but can no longer fetch updates would be kept, and then
+ * only a USB cable helps. That is why the trial also tries the update path.
+ *
+ * Most ESP-IDF functions return an esp_err_t: ESP_OK (0) or an error code,
+ * which esp_err_to_name() turns into words for the log.
  */
 #include "update.h"
 
@@ -48,7 +65,9 @@ static const uint8_t UPDATE_KEY[32];
 static const bool HAVE_KEY = false;
 #endif
 
-static const char *TAG = "update";
+static const char *TAG = "update"; // shown in front of each line of the log
+// volatile: several tasks read and write these, so the compiler must not keep
+// a copy in a register. Each is one word, so a read never sees half a write.
 static volatile bool s_trial;
 
 // What the check of the update path found (update_trial_check)
@@ -61,6 +80,8 @@ const char *update_version(void) { return esp_app_get_description()->version; }
 bool update_on_trial(void) { return s_trial; }
 
 /* ---- The trial -------------------------------------------------------------- */
+// Ends the trial: the bootloader starts this version from now on. False: the
+// note in otadata could not be written, so the trial goes on.
 static bool keep(void)
 {
     const esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
@@ -88,6 +109,8 @@ static void go_back(const char *why)
 // Ten good seconds in a row, and that check, will do. A crash in between
 // restarts the Tab5, and the bootloader then starts the old version; a check
 // that hangs is ended here the same way.
+// This runs as a FreeRTOS task of its own (a thread, see xTaskCreate() below)
+// that looks once a second, and ends itself with vTaskDelete(NULL).
 static void trial_task(void *arg)
 {
     for (int good = 0; s_trial && (good < 10 || s_proof == UNPROVED || s_proof == DISPROVED); vTaskDelay(pdMS_TO_TICKS(1000))) {
@@ -100,12 +123,17 @@ static void trial_task(void *arg)
     vTaskDelete(NULL);
 }
 
+// Is this a new version that has not proved itself yet? When the bootloader
+// first starts a freshly installed slot, it marks it PENDING_VERIFY, and it
+// stays so until keep() or until it is given up.
 void update_start(void)
 {
     esp_ota_img_states_t state;
     const esp_partition_t *here = esp_ota_get_running_partition();
     s_trial = esp_ota_get_state_partition(here, &state) == ESP_OK && state == ESP_OTA_IMG_PENDING_VERIFY;
     ESP_LOGI(TAG, "Version %s in %s%s", update_version(), here->label, s_trial ? ", on trial" : "");
+    // 4 KB of stack and priority 3: it does little and only needs to run now and
+    // then. A higher number runs first when several tasks are ready.
     if (s_trial) xTaskCreate(trial_task, "trial", 4096, NULL, 3, NULL);
 }
 
@@ -120,6 +148,8 @@ static const struct { const char *manifest, *image; } WAYS[] = {
 
 typedef struct { char text[MANIFEST_MAX]; size_t len; } small_file_t;
 
+// ssh_fetch() hands over the output piece by piece. A manifest is small: more
+// than MANIFEST_MAX bytes is not one, and false stops the download.
 static bool take_manifest(void *ctx, const void *data, size_t n)
 {
     small_file_t *f = ctx;
@@ -141,8 +171,12 @@ static ssh_result_t fetch_manifest(const ssh_target_t *t, small_file_t *f, int *
     return r;
 }
 
+// The saved host that has the updates: `update from NAME`, or else the host the
+// console connects to by itself (setting "auto").
 static bool update_host(char *out, size_t cap) { return setting_get(MY_SETTINGS, "update", out, cap) || setting_get(MY_SETTINGS, "auto", out, cap); }
 
+// The download of the image while it runs: where it goes, the hash so far, and
+// the first error from writing the flash.
 typedef struct {
     esp_ota_handle_t ota;
     crypto_hash_sha256_state sha;
@@ -151,6 +185,8 @@ typedef struct {
     esp_err_t err;
 } image_t;
 
+// Each piece goes straight into the other slot and into the hash. The image is
+// megabytes and RAM is not, so it is never held in memory as a whole.
 static bool take_image(void *ctx, const void *data, size_t n)
 {
     image_t *im = ctx;
@@ -170,6 +206,10 @@ static bool take_image(void *ctx, const void *data, size_t n)
     return true;
 }
 
+// Downloads the image into the other slot and makes it the one to start next.
+// True only if its size and hash are what the signed manifest says and ESP-IDF
+// found it a valid app of the same version. Anything less, and the half-written
+// slot is given up: the running version stays, nothing is lost.
 static bool install(const ssh_target_t *t, const manifest_t *m, const char *command)
 {
     const esp_partition_t *other = esp_ota_get_next_update_partition(NULL);
@@ -226,6 +266,7 @@ static bool install(const ssh_target_t *t, const manifest_t *m, const char *comm
 
 static small_file_t s_file; // the manifest, also for `update`
 
+// Wi-Fi is up, and if the host is reached through the tunnel, the tunnel too.
 static bool route_up(const ssh_target_t *t) { return net_info().state == NET_UP && (!vpn_covers(t->host) || vpn_state() == VPN_UP); }
 
 // Also the tunnel, if there is one: a name may only be found through it.
@@ -235,6 +276,8 @@ static bool all_up(void)
     return net_info().state == NET_UP && (vpn == VPN_UP || vpn == VPN_NONE);
 }
 
+// One try of the update path. s_check_began_s lets trial_task() see a try that
+// hangs.
 static attempt_t attempt(const ssh_target_t *t)
 {
     manifest_t m;
@@ -299,6 +342,7 @@ void update_trial_check(void)
 }
 
 /* ---- The command ------------------------------------------------------------- */
+// The 300 ms let the console show the last line before the chip resets.
 static void restart(void)
 {
     con_printf("Restarting...\n");
@@ -312,6 +356,8 @@ static bool yes(const char *question)
     return con_ask(question, a, sizeof(a), false) && (a[0] | 32) == 'y';
 }
 
+// `update`, `update from NAME`, `update keep`, `update back` (shell.c). Each
+// answer is printed to the console.
 void cmd_update(int argc, char **argv)
 {
     char from[110];

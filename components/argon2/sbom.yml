@@ -1,4 +1,6 @@
-# Software bill of materials entry, read by esp-idf-sbom.
+# Software bill of materials entry, read by esp-idf-sbom in CI. An
+# SBOM lists what the firmware is built from, so that known vulnerabilities
+# (CVEs) in any part can be looked up.
 # This component has no code of its own: it compiles Argon2id and BLAKE2b from
 # the libsodium sources that come with esphome/libsodium.
 name: argon2

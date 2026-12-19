@@ -1,15 +1,25 @@
 /*
- * The screen, without LVGL.
+ * The screen, without LVGL (a graphics library for buttons and windows, which
+ * a grid of characters doesn't need).
  *
- * The BSP starts the panel; after that we own its frame buffer (720 x 1280
- * RGB565 in PSRAM, which the display hardware reads out continuously). A
+ * The BSP (M5Stack's "board support package", a component that knows how this
+ * board is wired) starts the panel; after that we own its frame buffer (720 x
+ * 1280 RGB565 in PSRAM, which the display hardware reads out continuously).
+ * PSRAM is the 32 MB memory chip next to the processor: slower than the less
+ * than 1 MB of RAM inside the chip, but big enough for pictures. A
  * task looks 60 times a second whether the terminal changed, compares every
  * character cell with what is already on the glass, and redraws only the
  * cells that differ. Typing a letter touches two cells, not a megapixel.
  *
- * The CPU writes through its cache, so after drawing the touched part is
- * pushed out to PSRAM with esp_cache_msync(); otherwise the display would
- * keep showing old pixels.
+ * The CPU's writes land in its cache (a small fast copy of recent memory)
+ * and reach PSRAM only later, so after drawing the touched part is pushed out
+ * to PSRAM with esp_cache_msync(); otherwise the display would keep showing
+ * old pixels. The display hardware reads PSRAM by itself (DMA: a copy engine
+ * that works without the CPU), so it never sees what is still in the cache.
+ *
+ * Works with: term.c (what to draw), render.c (how a cell is drawn),
+ * statusbar.c (the bottom row), keymap.c, net.c, board.c, vpn.c, vault.c and
+ * update.c (what the status bar shows). docs/how-it-works.md: "Screen".
  */
 #include <stdio.h>
 #include <string.h>
@@ -36,6 +46,9 @@
 
 static const char *TAG = "screen";
 
+// The font files are built into the app (EMBED_FILES in main/CMakeLists.txt);
+// the build names their start after the file. asm("...") gives the C name we
+// use for that symbol.
 extern const uint8_t font_s[] asm("_binary_term10x20_bin_start");
 extern const uint8_t font_m[] asm("_binary_term12x24_bin_start");
 extern const uint8_t font_l[] asm("_binary_term16x32_bin_start");
@@ -47,8 +60,10 @@ static uint16_t *s_fb;
 static font_t s_font;
 static int s_font_index, s_rows, s_cols, s_brightness;
 static bool s_flip;
-static volatile bool s_redraw_all;
+static volatile bool s_redraw_all;    // volatile: set by other tasks, read by the drawing task
 static cell_t *s_next, *s_shown;      // wanted / on the glass, rows + 1 for the status bar
+// A FreeRTOS mutex: only one task at a time may hold it. Here it keeps font and
+// flip changes away from the drawing task while it draws.
 static SemaphoreHandle_t s_lock;      // font and flip changes vs. the drawing task
 static char s_left[112];
 static int s_dirty_lo, s_dirty_hi;    // frame-buffer lines touched in this round
@@ -57,6 +72,8 @@ static bool s_cover_changed;
 
 #define CURSOR_SHIFT 4                // the cursor shape is kept in the cell's attr
 
+// Note that landscape columns x .. x + w - 1 were drawn. They are rows of the
+// portrait panel, so that is what s_dirty_lo/hi count: frame-buffer lines.
 static void mark(int x, int w)
 {
     const int a = s_flip ? x : PANEL_H - x - w, b = a + w;
@@ -64,6 +81,7 @@ static void mark(int x, int w)
     if (b > s_dirty_hi) s_dirty_hi = b;
 }
 
+// Called with s_lock held, or before the drawing task runs.
 static void use_font(int index)
 {
     s_font_index = index;
@@ -82,6 +100,8 @@ static void put_text(cell_t *row, int col, const char *s, uint32_t color)
     }
 }
 
+// Fill the status bar's cells: collect what the other modules know, and let
+// statusbar.c decide what fits.
 static void build_status(cell_t *row)
 {
     static battery_t bat;
@@ -150,6 +170,10 @@ static bool same(const cell_t *a, const cell_t *b)
     return a->cp == b->cp && a->fg == b->fg && a->bg == b->bg && a->attr == b->attr;
 }
 
+// One round of drawing: get the wanted cells into s_next (the terminal, or
+// the lock screen's text), compare them with s_shown, draw the differences,
+// and push the lines that changed out of the cache. The status bar is looked
+// at every round, the terminal only when terminal_changed.
 static void draw(bool terminal_changed)
 {
     int rows, cols;
@@ -199,12 +223,15 @@ static void draw(bool terminal_changed)
             mark(x0 + c * s_font.w, s_font.w);
         }
     }
-    if (s_dirty_hi > s_dirty_lo) {
+    if (s_dirty_hi > s_dirty_lo) { // C2M: from the cache to memory
         esp_cache_msync(s_fb + s_dirty_lo * PANEL_W, (size_t)(s_dirty_hi - s_dirty_lo) * PANEL_W * 2,
                         ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
     }
 }
 
+// The drawing task. A FreeRTOS task is a function that runs on its own, like a
+// thread, and never returns. xTaskDelayUntil() sleeps until 16 ms after the
+// last wake-up, so the rounds keep their pace however long drawing took.
 static void screen_task(void *arg)
 {
     uint32_t seen = 0;
@@ -225,6 +252,8 @@ static void screen_task(void *arg)
 }
 
 /* ---- API --------------------------------------------------------------------- */
+// Start the panel, read the saved font, flip and brightness, set up the
+// terminal, and start the drawing task. False: the screen can't be used.
 bool screen_start(void)
 {
     // Board version 3 (ST7121 panel) needs a slightly slower DSI link; it is
@@ -237,9 +266,13 @@ bool screen_start(void)
     const bsp_display_config_t cfg = {.dsi_bus.lane_bit_rate_mbps = st7121 ? 965 : BSP_LCD_MIPI_DSI_LANE_BITRATE_MBPS};
     esp_lcd_panel_handle_t panel;
     esp_lcd_panel_io_handle_t io;
+    // ESP-IDF functions return an esp_err_t: ESP_OK, or a code that says what
+    // went wrong. Here any failure means there is no screen.
     if (bsp_display_new(&cfg, &panel, &io) != ESP_OK) return false;
     // What the panel shows when its data stops, as in a crash or a restart:
-    // black. The chip's own default is 0x3fff, a glaring cyan.
+    // black. The chip's own default is 0x3fff, a glaring cyan. ESP-IDF has no
+    // function for this, so it is written straight into the register of the
+    // MIPI-DSI bridge (the hardware that streams the frame buffer to the panel).
     MIPI_DSI_BRIDGE.dpi_rsv_dpi_data.val = 0;
     mipi_dsi_brg_ll_update_dpi_config(&MIPI_DSI_BRIDGE);
     if (esp_lcd_dpi_panel_get_frame_buffer(panel, 1, (void **)&s_fb) != ESP_OK) return false;
@@ -247,6 +280,8 @@ bool screen_start(void)
 
     s_lock = xSemaphoreCreateMutex();
     const size_t n = (TERM_MAX_ROWS + 1) * TERM_MAX_COLS;
+    // heap_caps_calloc() says which memory to use: these go to PSRAM, so the
+    // scarce internal RAM is left for what needs it (stacks, Wi-Fi buffers).
     s_next = heap_caps_calloc(n, sizeof(cell_t), MALLOC_CAP_SPIRAM);
     s_shown = heap_caps_calloc(n, sizeof(cell_t), MALLOC_CAP_SPIRAM);
     s_flip = setting_get_int("flip", 0);
@@ -259,6 +294,9 @@ bool screen_start(void)
     draw(true);
     bsp_display_brightness_set(s_brightness);
     ESP_LOGI(TAG, "%d x %d characters, %s panel", s_cols, s_rows, st7121 ? "ST7121" : "other");
+    // The drawing task: 6 KB of stack (in ESP-IDF stack sizes are in bytes),
+    // priority 6 (higher runs first: above the shell's 5, below the keyboard's
+    // 7), and pinned to core 1 of the two, away from the console on core 0.
     return xTaskCreatePinnedToCore(screen_task, "screen", 6144, NULL, 6, NULL, 1) == pdPASS;
 }
 
@@ -276,6 +314,7 @@ bool screen_font_step(int step)
 
 const char *screen_font_name(void) { return FONT_NAMES[s_font_index]; }
 
+// The lock screen (shell.c) puts its text here; see app.h.
 void screen_cover(const char *text)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -295,6 +334,8 @@ void screen_flip(void)
     setting_set_int("flip", s_flip);
 }
 
+// Called from the keyboard task (Ctrl+Alt+Up/Down). Kept between 5 and 100 %,
+// the same limits screen_start() applies to the saved value.
 int screen_brightness(int delta)
 {
     s_brightness += delta;
@@ -305,4 +346,6 @@ int screen_brightness(int delta)
     return s_brightness;
 }
 
+// The label at the left of the status bar: ssh.c sets the session's, and ""
+// brings back "tab5".
 void status_left(const char *text) { snprintf(s_left, sizeof(s_left), "%s", text); }

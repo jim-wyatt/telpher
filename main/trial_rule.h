@@ -9,6 +9,9 @@
  * this version: it refuses the signature of the key it would take, or what it
  * sent is not the signed manifest. A connection that breaks off, also later,
  * could still be the network's doing.
+ *
+ * update.c runs the trial and calls trial_attempt() after each try; app.h has
+ * ssh_result_t. docs/how-it-works.md lists it under updates.
  */
 #pragma once
 
@@ -23,6 +26,7 @@ typedef enum {
     NO_PROOF, // it would ask, doesn't know our key, or has no files: no conclusion
 } attempt_t;
 
+// What one try to fetch the manifest proves about this version.
 // r: what ssh_fetch() said; genuine: the manifest's signature is right.
 static inline attempt_t trial_attempt(ssh_result_t r, bool genuine)
 {

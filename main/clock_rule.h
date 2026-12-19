@@ -5,6 +5,12 @@
  * time it likes. A time far in the future would do lasting harm: WireGuard
  * handshakes carry the time, and the hub refuses every handshake older than
  * the newest it has seen, until its tunnel is reset.
+ *
+ * The time comes by SNTP (Simple Network Time Protocol): the Tab5 asks a time
+ * server and takes its answer, with no way to check who sent it. net.c asks
+ * these functions before the clock takes an answer, and shell.c's `date`
+ * shows what was refused. test/run.sh checks them on the PC.
+ * docs/how-it-works.md, "Time", explains the rule in words.
  */
 #pragma once
 
@@ -41,6 +47,7 @@ clock_verdict_t clock_judge(int64_t net, int64_t now, bool known, int64_t floor,
 // `date`. Then it begins again at 0.
 int64_t clock_moved(int64_t moved, int64_t net, int64_t now, bool known);
 
+// The earliest time the clock may ever show, in seconds since 1970.
 // No time can be earlier than the build of the running app. version is its
 // version, "YYYYMMDD.HHMMSS" in UTC; date is __DATE__ from the build ("Dec 18
 // 2026"), for versions of another form. Never earlier than CLOCK_FLOOR_MIN.

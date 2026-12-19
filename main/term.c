@@ -1,3 +1,16 @@
+/*
+ * The terminal (see term.h for what it offers).
+ *
+ * libvterm (components/libvterm) does the hard part: it reads the bytes a
+ * program sends, escape sequences included, and keeps a grid of cells. This
+ * file adds what libvterm leaves to its user: the history of lines that
+ * scrolled off the top, colours in the panel's format, encoding keys, and a
+ * lock so that several tasks can use it. libvterm tells us about changes by
+ * calling the cb_* functions below ("callbacks").
+ *
+ * Plain C with POSIX threads, no ESP-IDF: test/run.sh builds it on the PC.
+ * On the Tab5, ESP-IDF maps pthread mutexes onto FreeRTOS ones.
+ */
 #include "term.h"
 
 #include <pthread.h>
@@ -8,6 +21,7 @@
 
 #include "vterm.h"
 
+// The s_ prefix marks variables that live as long as the program ("static").
 static VTerm *s_vt;
 static VTermScreen *s_scr;
 static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -21,16 +35,24 @@ static int s_cursor_shape = 1;
 typedef struct { uint16_t len; cell_t *cells; } line_t;
 static line_t s_hist[TERM_SCROLLBACK];
 static cell_t *s_hist_cells;
+// s_offset: how many lines the user has scrolled back; 0 is the live screen.
 static int s_hist_next, s_hist_count, s_offset;
+// The drawing task waits for the lock: term_write() pauses for it. volatile
+// tells the compiler that another task changes it, so it is read every time.
 static volatile bool s_snapshot_waiting;
 
-// Bytes waiting to be sent to the program on the other side
+// Bytes waiting to be sent to the program on the other side: encoded keys, and
+// libvterm's answers when a program asks the terminal something (its size, say).
 static char s_out[8192];
 static size_t s_out_len;
 
 #define LOCK()   pthread_mutex_lock(&s_lock)
 #define UNLOCK() pthread_mutex_unlock(&s_lock)
 
+// Default text and background, and the 16 basic colours a program can ask for
+// by number (black, red, green, ... then the bright ones). Ours are softer than
+// the classic ones, for a small screen held close. Programs that use 256 or
+// millions of colours get those from libvterm unchanged.
 #define COLOR_FG 0xd6dde6
 #define COLOR_BG 0x0b0f14
 static const uint32_t PALETTE[16] = {
@@ -38,6 +60,7 @@ static const uint32_t PALETTE[16] = {
     0x5c6773, 0xff8f8f, 0x95eba9, 0xffd98a, 0x8cc4ff, 0xe2b3ff, 0x8aeaf0, 0xffffff,
 };
 
+// Keep the top 5, 6 and 5 bits of red, green and blue.
 uint16_t rgb565(uint32_t c)
 {
     return (c >> 8 & 0xf800) | (c >> 5 & 0x07e0) | (c >> 3 & 0x001f);
@@ -63,6 +86,7 @@ static uint16_t mix565(uint16_t a, uint16_t b)
     return ((a & 0xf7de) >> 1) + ((b & 0xf7de) >> 1);
 }
 
+// libvterm's cell -> our cell_t, which has only what render.c needs to draw it.
 static void convert(const VTermScreenCell *c, cell_t *o)
 {
     static color_memo_t fg, bg; // (the lock is held)
@@ -78,6 +102,9 @@ static void convert(const VTermScreenCell *c, cell_t *o)
 }
 
 /* ---- libvterm callbacks (called with the lock held) -------------------- */
+// libvterm calls these from inside vterm_input_write() etc., so the lock taken
+// by our caller is already held. Most of them only bump s_gen, which tells the
+// drawing task that there is something new to draw.
 static int cb_damage(VTermRect r, void *u) { s_gen++; return 1; }
 static int cb_moverect(VTermRect d, VTermRect s, void *u) { s_gen++; return 1; }
 
@@ -100,6 +127,8 @@ static int cb_prop(VTermProp prop, VTermValue *val, void *u)
     return 1; // accept every property, or libvterm forgets it
 }
 
+// A line scrolled off the top of the screen: keep it in the history ring. The
+// oldest line is written over once TERM_SCROLLBACK lines are kept.
 static int cb_pushline(int cols, const VTermScreenCell *cells, void *u)
 {
     line_t *l = &s_hist[s_hist_next];
@@ -112,6 +141,7 @@ static int cb_pushline(int cols, const VTermScreenCell *cells, void *u)
     return 1;
 }
 
+// The program asked to clear the history too (ESC [ 3 J, as `clear` does).
 static int cb_sb_clear(void *u)
 {
     s_hist_count = s_hist_next = s_offset = 0;
@@ -124,6 +154,7 @@ static const VTermScreenCallbacks CALLBACKS = {
     .settermprop = cb_prop, .sb_pushline = cb_pushline, .sb_clear = cb_sb_clear,
 };
 
+// Everything that should go to the program on the other side ends up here.
 static void cb_output(const char *s, size_t len, void *u)
 {
     if (len > sizeof(s_out) - s_out_len) return; // nobody is reading: drop it
@@ -141,6 +172,8 @@ static VTermColor vcolor(uint32_t c)
 
 bool term_init(int rows, int cols)
 {
+    // About 1.5 MB. ESP-IDF serves allocations this large from PSRAM, the
+    // big external memory chip; the chip's own internal RAM is far smaller.
     s_hist_cells = calloc((size_t)TERM_SCROLLBACK * TERM_MAX_COLS, sizeof(cell_t));
     s_vt = vterm_new(rows, cols);
     if (!s_hist_cells || !s_vt) return false;
@@ -150,6 +183,8 @@ bool term_init(int rows, int cols)
     vterm_output_set_callback(s_vt, cb_output, NULL);
     s_scr = vterm_obtain_screen(s_vt);
     vterm_screen_set_callbacks(s_scr, &CALLBACKS, NULL);
+    // The alternate screen is the second picture that full-screen programs
+    // (vim, htop) draw on, so that what was there before comes back when they end.
     vterm_screen_enable_altscreen(s_scr, 1);
     vterm_screen_set_damage_merge(s_scr, VTERM_DAMAGE_SCROLL);
     VTermState *st = vterm_obtain_state(s_vt);
@@ -187,7 +222,10 @@ void term_get_size(int *rows, int *cols)
 // modes behind, but keep the text that was on the main screen.
 void term_reset(void)
 {
-    // \x18 first: the session may have ended in the middle of an escape sequence
+    // \x18 first: the session may have ended in the middle of an escape sequence.
+    // Then: main screen, screen not reversed, soft reset, cursor on, normal cursor
+    // keys and keypad, no bracketed paste, no mouse reports, block cursor,
+    // default colours, full-height scrolling region.
     static const char RESET[] = "\x18\x1b[?1049l\x1b[?5l\x1b[!p\x1b[?25h\x1b[?1l\x1b>\x1b[?2004l\x1b[?1000l\x1b[?1002l\x1b[?1003l"
                                 "\x1b[?1006l\x1b[0 q\x1b[0m\x1b[r";
     LOCK();
@@ -225,6 +263,7 @@ void term_write(const char *data, size_t len)
     }
 }
 
+// A Unicode code point as UTF-8 (one to four bytes) into the output.
 static void out_cp(uint32_t cp)
 {
     char b[4];
@@ -238,6 +277,8 @@ static void out_cp(uint32_t cp)
 
 void term_key(const key_event_t *k)
 {
+    // Our key codes -> libvterm's, which knows the escape sequences they send
+    // (cursor keys, for instance, send something else inside vim than outside).
     static const VTermKey MAP[] = {
         [KEY_TAB] = VTERM_KEY_TAB, [KEY_BACKSPACE] = VTERM_KEY_BACKSPACE, [KEY_ESC] = VTERM_KEY_ESCAPE,
         [KEY_DEL] = VTERM_KEY_DEL, [KEY_INS] = VTERM_KEY_INS, [KEY_UP] = VTERM_KEY_UP, [KEY_DOWN] = VTERM_KEY_DOWN,
@@ -278,6 +319,7 @@ void term_key(const key_event_t *k)
     UNLOCK();
 }
 
+// Take up to cap bytes from the front; the rest waits for the next call.
 size_t term_read_output(char *buf, size_t cap)
 {
     LOCK();
@@ -306,10 +348,13 @@ void term_scroll(int lines)
     UNLOCK();
 }
 
+// Read without the lock: one int, and a value that is a moment old does no harm.
 int term_scroll_offset(void) { return s_offset; }
 bool term_app_mode(void) { return s_altscreen; }
 uint32_t term_generation(void) { return s_gen; }
 
+// Row r as it is seen now: while scrolled back by s_offset lines, the first
+// s_offset rows come from the history and the rest from libvterm's screen.
 static void read_row(int r, cell_t *out)
 {
     const cell_t blank = {.cp = ' ', .fg = rgb565(COLOR_FG), .bg = rgb565(COLOR_BG)};
@@ -328,6 +373,7 @@ static void read_row(int r, cell_t *out)
 
 void term_snapshot(cell_t *out, term_cursor_t *cur)
 {
+    // Ask term_write() to let go of the lock between its pieces.
     s_snapshot_waiting = true;
     LOCK();
     s_snapshot_waiting = false;
@@ -339,6 +385,9 @@ void term_snapshot(cell_t *out, term_cursor_t *cur)
     UNLOCK();
 }
 
+// The lock is let go before each put(): put() prints, and printing over USB can
+// be slow. The buffers (about 2 KB) are static, not on the stack of the
+// caller, keyboard.c's USB task, which has 4 KB in all.
 void term_dump_text(void (*put)(const char *line, void *arg), void *arg)
 {
     static cell_t row[TERM_MAX_COLS];

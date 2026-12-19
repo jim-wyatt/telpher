@@ -1,6 +1,10 @@
 /*
  * "[user@]host[:port]" taken apart. No ESP-IDF in here, so test/run.sh checks
  * it on the PC.
+ *
+ * shell.c uses it for `ssh` and saved hosts. It is all in this header, as a
+ * static inline function, so the PC test can include it without linking any
+ * other file of the app.
  */
 #pragma once
 
@@ -18,6 +22,7 @@ typedef enum {
     TARGET_BAD,           // empty, or a port that isn't a number from 1 to 65535
 } target_error_t;
 
+// Splits arg into user, host and port (22, the SSH port, if none is given).
 // user stays empty if arg has no "user@": the caller may ask for it. Nothing is cut off.
 static inline target_error_t target_split(const char *arg, char user[TARGET_USER_MAX + 1], char host[TARGET_HOST_MAX + 1], int *port)
 {

@@ -8,6 +8,21 @@
  *                                             a leading '*': that one answer to any number of questions
  * Environment: SSHLOG=1 lets libssh log everything it does (to stderr).
  * After a run it prints how much memory it needed at most.
+ *
+ * On the Tab5, ssh.c is surrounded by the console, the keyboard and the
+ * settings store (NVS, in flash). Here each of those is a stand-in written
+ * below, with the names that main/app.h declares: settings are small files in
+ * the folder $SETTINGS, questions are answered from ANSWERS, and keys come
+ * from KEYS. main/ssh.c, main/term.c and main/vault.c are the real files.
+ *
+ * KEYS, one character at a time, 40 ms apart: '~' waits 2 s, '^' and a letter
+ * is Ctrl+letter, '%' is a font change (a new terminal size), '!' is the
+ * disconnect key, a newline is Enter. Everything else is typed as it is.
+ *
+ * What test/ssh.sh looks for in the output: "[result N" is the ssh_result_t
+ * that ssh_run() returned (0 ended, 1 lost, 2 refused, 3 failed,
+ * 4 unreachable, 5 signature refused, in the order of app.h), and lines that
+ * start with '|' are the terminal's text afterwards, as the screen showed it.
  */
 #include <dirent.h>
 #include <sys/resource.h>
@@ -24,6 +39,7 @@
 
 static const char *s_dir, *s_answers = "", *s_keys = "";
 
+/* ---- Stand-ins for board.c: settings as files ---------------------------- */
 static void path(char *out, const char *ns, const char *key) { sprintf(out, "%s/%s.%s", s_dir, ns, key); }
 bool setting_get(const char *ns, const char *key, char *out, size_t cap)
 {
@@ -62,6 +78,7 @@ void con_printf(const char *fmt, ...)
 // Anything in a prompt that would start an escape sequence or move the cursor. C1 controls
 // (raw or as UTF-8) are not counted: the terminal runs in UTF-8 mode, where it ignores them;
 // the screen dump of the test shows that it really does.
+/* ---- Stand-ins for shell.c and screen.c ---------------------------------- */
 static bool has_control(const char *s)
 {
     for (const unsigned char *p = (const unsigned char *)s; *p; p++)
@@ -84,6 +101,7 @@ bool con_ask(const char *prompt, char *out, size_t cap, bool mask)
     return true;
 }
 void status_left(const char *t) { printf("[status: %s]\n", t); }
+// Stand-in for keyboard.c: the next key from KEYS when it is due (see above).
 bool keys_get(key_event_t *k, uint32_t ms)
 {
     static struct timespec next;
@@ -106,6 +124,8 @@ bool keys_get(key_event_t *k, uint32_t ms)
 }
 static size_t s_got, s_max;
 static uint32_t s_sum;
+// ssh_fetch() hands over the data here. It only keeps a checksum (the same
+// as test/ssh.sh computes in Python) and says stop once MAX bytes came.
 static bool take(void *ctx, const void *d, size_t n)
 {
     for (size_t i = 0; i < n; i++) s_sum = s_sum * 31 + ((const uint8_t *)d)[i];

@@ -6,10 +6,18 @@
  * this works from any Wi-Fi without opening ports anywhere. Only addresses in
  * the hub's network go through the tunnel; the rest uses Wi-Fi as before.
  *
+ * Each side has a key pair on Curve25519 (X25519): the private half never
+ * leaves the device, the public half is what you copy to the other side.
+ * There are no passwords and no accounts: a packet that doesn't come from the
+ * one known key is dropped.
+ *
  * Needs the right time: handshakes carry a timestamp that must never go
  * backwards (that is how the hub spots replayed ones). The RTC takes care.
+ * (The RTC is the clock chip with its own battery, board.c; clock_rule.c
+ * decides which network time it may take.)
  *
- * Settings, in NVS namespace "vpn":
+ * Settings, in NVS namespace "vpn" (NVS is ESP-IDF's key-value store in a
+ * flash partition of its own; board.c has setting_get() and setting_set()):
  *   priv      our private key, made here and never shown (see vault.c)
  *   addr      our address in the tunnel, e.g. 192.0.2.5
  *   peer      the hub's public key
@@ -18,6 +26,14 @@
  *
  * The library (esphome/wireguard) works inside lwIP, so its functions have to
  * run in the TCP/IP task: that is what esp_netif_tcpip_exec() is for.
+ * lwIP is the TCP/IP stack in ESP-IDF. It runs in a FreeRTOS task of its own
+ * (a task is a thread), and most of its functions must not be called from
+ * any other task at the same time.
+ *
+ * Works with: shell.c (the `vpn` command calls vpn_set() and friends), vault.c
+ * (the private key), net.c (is the Wi-Fi up?), ssh.c and update.c (is a host
+ * reached through the tunnel?). docs/how-it-works.md, "WireGuard", lists three
+ * build settings without which the tunnel connects but carries nothing.
  */
 #include "vpn.h"
 
@@ -45,9 +61,12 @@ static const char *TAG = "vpn";
 static char s_priv[KEY_B64], s_peer[KEY_B64], s_addr[16], s_host[64], s_net[16], s_mask[16];
 static wireguard_config_t s_cfg;
 static wireguard_ctx_t s_ctx;
+// Written by vpn_task, read by others: volatile so each read is fresh.
 static volatile vpn_state_t s_state = VPN_NONE;
+// Set by any task, taken (read and cleared in one step) by vpn_task.
 static atomic_bool s_restart;
 
+// A WireGuard key as people copy it: 32 bytes in base64, 44 characters.
 static bool valid_key(const char *b64)
 {
     unsigned char raw[33];
@@ -56,6 +75,8 @@ static bool valid_key(const char *b64)
            sodium_base642bin(raw, sizeof(raw), b64, KEY_B64 - 1, NULL, &n, NULL, sodium_base64_VARIANT_ORIGINAL) == 0 && n == 32;
 }
 
+// The public half is worked out from the private one each time, so only the
+// private key is stored. The copies on the stack are wiped before returning.
 bool vpn_public_key(char *out, size_t cap)
 {
     unsigned char priv[32], pub[32];
@@ -98,6 +119,8 @@ static bool same_net(const char *a, const char *b, const char *mask)
     return inet_aton(a, &x) && inet_aton(b, &y) && inet_aton(mask, &m) && (x.s_addr & m.s_addr) == (y.s_addr & m.s_addr);
 }
 
+// Everything is checked before anything is saved, so a typing error can't
+// leave half a configuration behind.
 bool vpn_set(const char *address, const char *peer_key, const char *endpoint, const char *network)
 {
     char net[16], mask[16], pub[KEY_B64];
@@ -140,6 +163,7 @@ static vpn_state_t load(void) // VPN_WAITING: ready to connect
 }
 
 /* ---- These run in the TCP/IP task ------------------------------------------ */
+// esp_netif_tcpip_exec() runs each in that task and waits for its esp_err_t.
 static esp_err_t do_init(void *arg) { return esp_wireguard_init(&s_cfg, &s_ctx); }
 static esp_err_t do_connect(void *arg)
 {
@@ -149,6 +173,9 @@ static esp_err_t do_connect(void *arg)
 static esp_err_t do_disconnect(void *arg) { return esp_wireguard_disconnect(&s_ctx); }
 static esp_err_t do_check(void *arg) { return esp_wireguard_peer_is_up(&s_ctx); }
 
+// Looks once a second: start the tunnel when Wi-Fi, settings, key and time
+// are all there, take it down when the Wi-Fi goes, and start it again after
+// new settings or two minutes without an answer from the hub.
 static void vpn_task(void *arg)
 {
     bool running = false;
@@ -162,6 +189,7 @@ static void vpn_task(void *arg)
         }
         if (!running) {
             s_state = load();
+            // 1750000000 is June 2025: a clock before it was never set.
             if (s_state != VPN_WAITING || !wifi || time(NULL) < 1750000000) continue; // without the time there's no point
             memset(&s_ctx, 0, sizeof(s_ctx));
             esp_err_t err = esp_netif_tcpip_exec(do_init, NULL);
@@ -189,11 +217,16 @@ static void vpn_task(void *arg)
 }
 
 // libsodium knows no random source on this chip and aborts without one.
+// libsodium is the cryptography library behind the keys here and in vault.c,
+// manifest.c and update.c; this hands it the chip's random number generator.
 static const char *rng_name(void) { return "esp32p4"; }
 static uint32_t rng_word(void) { return esp_random(); }
 static void rng_fill(void *buf, size_t n) { esp_fill_random(buf, n); }
 static randombytes_implementation s_rng = {.implementation_name = rng_name, .random = rng_word, .buf = rng_fill};
 
+// Called once by main.c, before the console starts. Note that this also sets
+// up libsodium for the whole app: vault.c and the others need it to have a
+// random source, and nothing else calls sodium_init().
 void vpn_start(void)
 {
     randombytes_set_implementation(&s_rng);
@@ -202,12 +235,15 @@ void vpn_start(void)
         s_state = VPN_FAILED;
         return;
     }
+    // 6 KB of stack, priority 4 (higher numbers run first when several tasks
+    // are ready). The encryption itself runs in the TCP/IP task, not here.
     if (xTaskCreate(vpn_task, "vpn", 6144, NULL, 4, NULL) != pdPASS) s_state = VPN_FAILED;
 }
 
 vpn_state_t vpn_state(void) { return s_state; }
 void vpn_restart(void) { s_restart = true; }
 
+// A name is looked up first, which can take a moment (DNS).
 bool vpn_covers(const char *host)
 {
     char network[24], net[16], mask[16], ip[16];

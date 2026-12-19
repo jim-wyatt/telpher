@@ -1,5 +1,9 @@
 /*
  * INA226 power monitor driver - see include/ina226.h for the overview.
+ *
+ * Used by main/board.c only. The ESP_RETURN_ON_ERROR / ESP_RETURN_ON_FALSE
+ * macros (esp_check.h) log a message and return the error code at once if a
+ * step fails, so each function stops at the first problem.
  */
 #include "ina226.h"
 
@@ -10,6 +14,8 @@
 
 static const char *TAG = "ina226";
 
+// A transfer that takes longer than this has failed. 400 kHz is I2C's
+// common "fast mode", which the chip handles.
 #define I2C_TIMEOUT_MS 50
 #define I2C_SPEED_HZ   400000
 

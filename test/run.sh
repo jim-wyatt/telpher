@@ -9,6 +9,11 @@
 #     (also FPS=1..60, default 15. Here {500} in KEYS waits 500 ms, for example
 #     KEYS=$'ihello{800}\e:q!\r'; a literal {3} is written {{0}3}.
 #     The format is described in host_test.c)
+# The PC's gcc builds the same main/*.c files the app uses (no ESP-IDF needed);
+# test/host_test.c stands in for the screen and keyboard. The fuzz build adds
+# -fsanitize=address,undefined (AddressSanitizer, UBSan): the program then stops
+# at the first bad memory access or undefined behaviour, which on the board
+# could go unnoticed. Four fuzz runs, with seeds SEED to SEED+3, use the CPU's cores.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; l="$here/.."; jobs=()
 # A folder per run, so that two runs at the same time don't overwrite each other's programs.

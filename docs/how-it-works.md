@@ -34,6 +34,46 @@ Wi-Fi link to the ESP32-C6.
 | `test/` | tests that run on a PC; see the README |
 | `site/` | the project's web page, built from the README by `site/build.py` |
 
+## Reading the code
+
+Every file starts with a comment that says what it is for and which files it works with. If you are
+new to embedded devices, this order works well:
+
+1. [main/main.c](../main/main.c): what starts, and in which order. Then [main/app.h](../main/app.h),
+   the map of what each file offers the others.
+2. [main/shell.c](../main/shell.c): the console you type into. Most commands lead from here to the rest.
+3. [main/term.h](../main/term.h), then `term.c`, `screen.c` and `render.c`: how text gets onto the screen.
+4. [main/keyboard.c](../main/keyboard.c) and `keymap.c`: how keys get in.
+5. [main/net.c](../main/net.c), `ssh.c` and `vpn.c`: the network.
+6. [main/vault.c](../main/vault.c), `update.c` and `manifest.c`: the keys and the updates. The sections
+   below say why they work the way they do.
+7. [test/host_test.c](../test/host_test.c): how the plain C files are tested on a PC.
+
+Words you will meet, and where the code explains them:
+
+| Word | In short | Explained in |
+|---|---|---|
+| component | a folder that ESP-IDF builds as one library | `main/CMakeLists.txt` |
+| Kconfig, menuconfig, sdkconfig | build-time options, the menu to set them, and the file that keeps them | `main/Kconfig.projbuild`, `CMakeLists.txt` |
+| FreeRTOS task | a thread with its own fixed-size stack and a priority | `main/main.c`, `screen_start()` in `main/screen.c` |
+| queue, mutex, event group | how tasks hand over data, take turns and wait for each other | `main/keyboard.c`, `main/screen.c`, `main/net.c` |
+| tick | FreeRTOS's unit of time, 1 ms here (`pdMS_TO_TICKS`) | `keys_get()` in `main/keyboard.c` |
+| `esp_err_t`, `ESP_ERROR_CHECK` | ESP-IDF's error codes, and stopping on the ones nothing can work without | `board_init()` in `main/board.c` |
+| NVS | the settings store in flash | "Settings" in `main/board.c` |
+| PSRAM, internal RAM, cache, DMA | the big slow memory, the small fast one, and why the screen needs `esp_cache_msync()` | `main/screen.c` |
+| frame buffer, RGB565 | the memory the display shows, 16 bits per pixel | `main/render.h` |
+| I2C, GPIO, register | the bus to small chips, the processor's pins, and the values inside a chip | `main/keyboard.c`, `components/ina226/include/ina226.h` |
+| interrupt, polling | being told at once, or looking now and then | `keyboard_task()` in `main/keyboard.c` |
+| ESP32-C6, SDIO, ESP-Hosted | the second chip that does the Wi-Fi, and how the ESP32-P4 talks to it | `main/net.c`, `components/c6_sdio_fix` |
+| partition, OTA slot, bootloader, rollback | how the flash is divided, and how a broken update is undone | `main/update.c` |
+| eFuse | bits in the chip that can be set once and never cleared. The ESP32's flash encryption is switched on with them, which is why it can't be undone | "Passphrase" below |
+| weak function, SNTP | how `net.c` gets to judge every network time | `main/net.c`, `main/clock_rule.h` |
+| Argon2id, ChaCha20-Poly1305 | passphrase to key, and encryption that notices any change | `main/vault.c` |
+| Ed25519, SHA-256 | signatures and fingerprints of data | `main/manifest.c`, `tools/publish.py` |
+| host key, fingerprint, pinning | how the SSH client knows it talks to the right server | `main/ssh.c` |
+| WireGuard, lwIP | the tunnel, and the TCP/IP stack it runs in | `main/vpn.c` |
+| AddressSanitizer, fuzzing | how the PC tests catch memory errors and hostile input | `test/fuzz.c`, `test/run.sh` |
+
 ## Hardware
 
 | Part | Details |
@@ -56,9 +96,9 @@ The keyboard turns the portrait panel on its side. Instead of drawing a
 landscape picture and rotating it, every glyph is stored and drawn by column:
 one landscape column is a run of neighbouring pixels in the frame buffer. The
 drawing task compares the terminal's cells with what is on the glass and draws
-only the differences. A full redraw takes about 10 ms. The CPU writes through
-its cache, so `esp_cache_msync()` pushes the changed lines out to PSRAM, where
-the display hardware reads them.
+only the differences. A full redraw takes about 10 ms. The CPU's writes stay
+in its cache for a while, so `esp_cache_msync()` pushes the changed lines out to
+PSRAM, where the display hardware reads them.
 
 Writing to flash, as an update does, stops all code that runs from flash for a
 moment. The display's interrupt must go on regardless, or the panel flashes
@@ -130,8 +170,8 @@ send a time without even seeing the question.
 The keys are encrypted (ChaCha20-Poly1305) with a random data key, and that one
 with a key made from the passphrase. Changing the passphrase therefore rewrites
 one setting only, and a power cut can't lose the keys. Argon2id makes the key
-from the passphrase: it has to fill 16 MB of memory twice, which takes the
-Tab5 two seconds and makes every guess expensive for an attacker too.
+from the passphrase: it has to fill 16 MB of memory three times, which takes the
+Tab5 about three seconds and makes every guess expensive for an attacker too.
 
 Deleting a setting normally only marks it as deleted, and it stays readable in
 the flash. Settings are therefore opened with `NVS_READWRITE_PURGE`, which

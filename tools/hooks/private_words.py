@@ -11,6 +11,12 @@ contributors need nothing.
 
 Matching ignores case. The word that matched is never printed, only the
 place: the list would end up in terminal logs and CI output otherwise.
+
+How it fits: .pre-commit-config.yaml runs this as the hooks "private-words"
+(on the files of a commit) and "private-words-message" (on its message). It
+backs up the rule in CLAUDE.md that this public repository holds no
+addresses, network names or other personal details. gitleaks, another hook,
+looks for keys and passwords.
 """
 
 import os
@@ -21,6 +27,7 @@ DEFAULT = "~/.config/tab5/private-words"
 
 
 def load_words():
+    """The private words as lowercase bytes, or None if there is no list."""
     path = Path(os.environ.get("TAB5_PRIVATE_WORDS") or DEFAULT).expanduser()
     if not path.is_file():
         print(f"private-words: no list at {path.name}, check skipped")
@@ -44,6 +51,7 @@ def check_text(label, data, words):
 
 
 def main(argv):
+    """Checks the files (or the commit message); 1 if any held a private word, else 0."""
     message = argv[:1] == ["--message"]
     paths = argv[1:] if message else argv
     words = load_words()

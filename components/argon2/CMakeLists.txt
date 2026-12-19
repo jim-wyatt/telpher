@@ -1,6 +1,11 @@
 # Argon2id, which turns a passphrase into a key (main/vault.c). The libsodium
 # that comes with the WireGuard library leaves it out of its build, but does
 # bring the source files: compile the ones that are missing.
+# This file only points at those sources in managed_components/ (downloaded by
+# the build); none of the C code is in this folder. Argon2id is a "memory-hard"
+# key derivation: it needs a lot of memory for each guess, so that guessing
+# passphrases is slow even on fast hardware (see "Passphrase" in
+# docs/how-it-works.md).
 idf_build_get_property(project PROJECT_DIR)
 set(src "${project}/managed_components/esphome__libsodium/libsodium/src/libsodium")
 set(with_pick "${src}/crypto_pwhash/argon2/argon2-core.c" "${src}/crypto_generichash/blake2b/ref/generichash_blake2b.c")
@@ -33,6 +38,7 @@ idf_component_register(
 )
 # argon2.c includes its neighbours with quotes; the copy is somewhere else
 target_include_directories(${COMPONENT_LIB} PRIVATE "${src}/crypto_pwhash/argon2")
+# Silences warnings in libsodium's code, which we don't change.
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-unused-function -Wno-unknown-pragmas -Wno-unused-variable -Wno-type-limits)
 # These two choose the fastest variant for a PC's processor. libsodium's build
 # has empty stand-ins with the same names; here the plain C variant is the only one.

@@ -5,6 +5,12 @@
 # Needs libsodium (after a build), sshd and libssh's headers. Without installing them system-wide:
 #   apt-get download openssh-server libssh-dev; for d in *.deb; do dpkg -x $d DIR; done
 #   DEBROOT=DIR test/ssh.sh
+# How: test/ssh_test.c runs the real main/ssh.c on the PC. For the key login a real OpenSSH
+# server (sshd) runs as you, on 127.0.0.1 only, with a throw-away host key; for what sshd can't
+# do, test/ssh_server.c plays the server. run() takes ANSWERS, KEYS and a command (see
+# ssh_test.c); check() looks for a text in the output, never() for one that must not be there.
+# "result N" is what ssh_run() returned: 0 ended, 1 lost, 2 refused, 3 failed, 4 unreachable,
+# 5 signature refused (ssh_result_t in main/app.h). Lines starting with '|' are the screen.
 # shellcheck disable=SC2016 # the commands in single quotes are meant for the server's shell
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; l="$here/.."; root="${DEBROOT:-}"; b="$(mktemp -d)"

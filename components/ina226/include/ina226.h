@@ -13,6 +13,19 @@
  * through a 5 mOhm shunt (M5Stack firmware: calibrate(0.005, 8.192)).
  *
  * Datasheet: https://www.ti.com/lit/ds/symlink/ina226.pdf
+ *
+ * Where it fits: main/board.c reads voltage and current for the battery level
+ * in the status bar (board_battery). See the table in docs/how-it-works.md.
+ *
+ * Some words for newcomers:
+ *   - I2C is a slow two-wire bus that several chips share; each answers to its
+ *     own 7-bit address. ESP-IDF's i2c_master driver does the signalling.
+ *   - A register is a numbered value inside the chip (here 16 bits each).
+ *     Writing and reading registers is all there is to talking to it.
+ *   - Every function returns an esp_err_t, ESP-IDF's error code: ESP_OK (0)
+ *     when it worked, otherwise a code that esp_err_to_name() turns into text.
+ *     Measurements come back through pointer arguments.
+ *   - "LSB" below is the value of one step of a register (its lowest bit).
  */
 #pragma once
 
@@ -60,6 +73,8 @@ typedef enum {
     INA226_MODE_SHUNT_BUS_CONT = 7, /* the usual choice */
 } ina226_mode_t;
 
+/* Everything ina226_new() sets up. More averaging and longer conversion times
+ * give steadier numbers but fewer of them per second. */
 typedef struct {
     ina226_avg_t averaging;
     ina226_conv_time_t bus_conv_time;
@@ -81,23 +96,36 @@ typedef struct {
 
 #define INA226_TAB5_ADDRESS 0x41
 
+/* A pointer to what the driver keeps per chip (defined in ina226.c only). The
+ * caller keeps it and passes it back, but never looks inside. */
 typedef struct ina226_dev_t *ina226_handle_t;
 
 /**
  * Attach to the bus, check the chip IDs, write configuration + calibration.
+ * ESP_ERR_NOT_FOUND: something answers at that address, but it is not an
+ * INA226. On any error nothing is kept and *out is left alone.
  */
 esp_err_t ina226_new(i2c_master_bus_handle_t bus, uint8_t address,
                      const ina226_config_t *cfg, ina226_handle_t *out);
+/** Detach from the bus and free the handle. */
 esp_err_t ina226_del(ina226_handle_t ina);
 
 /** Change averaging / conversion times / mode at run time. */
 esp_err_t ina226_configure(ina226_handle_t ina, ina226_avg_t avg, ina226_conv_time_t bus_ct,
                            ina226_conv_time_t shunt_ct, ina226_mode_t mode);
 
-/** Compute and write the calibration register; returns the value written. */
+/**
+ * Compute and write the calibration register; the value written goes to
+ * *cal_out (may be NULL). ESP_ERR_INVALID_ARG if the shunt and current don't
+ * give a value the register can hold.
+ */
 esp_err_t ina226_calibrate(ina226_handle_t ina, float shunt_ohms, float max_current_a,
                            uint16_t *cal_out);
 
+/* The latest measurements, already converted to volts, amps and watts. The
+ * chip measures on its own all the time (in the continuous modes), so a read
+ * returns at once. Current is negative when it flows the other way: on the
+ * Tab5, while the battery charges. */
 esp_err_t ina226_read_bus_voltage(ina226_handle_t ina, float *volts);
 esp_err_t ina226_read_shunt_voltage(ina226_handle_t ina, float *volts);
 esp_err_t ina226_read_current(ina226_handle_t ina, float *amps);  /* signed */
@@ -106,7 +134,7 @@ esp_err_t ina226_read_power(ina226_handle_t ina, float *watts);   /* always >= 0
 /** Resolution of one current-register step, in A (set by ina226_calibrate). */
 float ina226_current_lsb(ina226_handle_t ina);
 
-/** Raw 16-bit register access (big-endian on the wire). */
+/** Raw 16-bit register access (big-endian on the wire: high byte first). */
 esp_err_t ina226_read_reg(ina226_handle_t ina, uint8_t reg, uint16_t *val);
 esp_err_t ina226_write_reg(ina226_handle_t ina, uint8_t reg, uint16_t val);
 

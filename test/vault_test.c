@@ -1,4 +1,15 @@
 // PC test of main/vault.c; run by test/vault.sh.
+//
+// The vault keeps the SSH and WireGuard private keys, encrypted with
+// ChaCha20-Poly1305 under a passphrase if there is one (docs/how-it-works.md,
+// "Passphrase"). What must never happen: a key lost, a key left readable in
+// flash, a wrong passphrase let in, or damaged data taken as genuine. On the
+// Tab5 the settings live in NVS, the key-value store in flash (board.c); here
+// a small array stands in for it, and it can "lose power" after any number of
+// writes. Built with AddressSanitizer by test/vault.sh.
+//
+//   vault_test                run all the checks
+//   vault_test PASSPHRASE     print the Argon2id key for it (test/vault.sh compares it)
 #include <sodium.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,6 +24,7 @@ static void check(const char *what, bool ok) { printf("%s %s\n", ok ? "ok  " : "
 /* ---- Settings in memory, with a power cut after any number of writes ------------- */
 static struct { char name[40], value[1200]; } s_flash[16], s_saved[16];
 static int s_writes_left = -1; // -1: no power cut
+// The entry for ns/key: its index, or ~index of a free one (a negative number) if there is none.
 static int slot(const char *ns, const char *key)
 {
     char name[40];
@@ -54,6 +66,9 @@ static bool flash_has(const char *text)
 }
 
 /* ---- vault.c itself, so that a restart can be played ------------------------------- */
+// vault.c is included as source, not linked, so the tests can reach its
+// static variables (s_open, s_data_key) and play a restart by clearing them.
+// VAULT_NOW() replaces the board's clock with one the test moves by hand.
 static int64_t s_now; // seconds: the wait after a wrong guess runs on this clock
 #define VAULT_NOW() s_now
 #include "../main/vault.c"

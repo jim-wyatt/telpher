@@ -2,6 +2,22 @@
  * Can output from a hostile server harm the terminal?
  * Built by test/run.sh with memory checks on (AddressSanitizer, UBSan).
  *   fuzz SEED SECONDS FONT     first the sequences that once did, then random ones
+ *
+ * Fuzzing means feeding a program a flood of random and half-broken input and
+ * watching whether it crashes, hangs or touches memory it shouldn't. Everything
+ * an SSH server prints goes into main/term.c and libvterm, so a server we don't
+ * trust could try exactly that. This is a small fuzzer of its own: it builds
+ * plausible escape sequences rather than pure noise, which reaches the deep
+ * corners of the parser much sooner.
+ *
+ * The compiler options in test/run.sh do the watching. AddressSanitizer stops
+ * the program at the first read or write outside a block of memory, which on
+ * the board would go unnoticed or crash much later. UBSan does the same for
+ * undefined behaviour such as overflowing an int. A hang is caught by alarm().
+ *
+ * It uses the real main/term.c and main/render.c, the same files the app is
+ * built from; only the screen is a block of memory instead of the panel. A
+ * failure prints its seed: running again with that seed repeats it exactly.
  */
 #include <signal.h>
 #include <stdio.h>
@@ -14,6 +30,8 @@
 #include "render.h"
 #include "term.h"
 
+// A tiny random number generator (xorshift) instead of rand(): the same seed
+// gives the same run on every PC, so a failure can be repeated. 0..n-1.
 static unsigned long long s_x;
 static unsigned rnd(unsigned n)
 {
@@ -21,6 +39,8 @@ static unsigned rnd(unsigned n)
     return (s_x >> 11) % n;
 }
 
+// What is being tried now, for the failure message. alarm(5) before each step
+// sends SIGALRM if the step is still running five seconds later: a hang.
 static const char *s_now = "";
 static void on_alarm(int sig) { fprintf(stderr, "FAIL hangs: %s\n", s_now); _exit(1); }
 
@@ -121,6 +141,9 @@ static int control_string(char *b) // DCS, OSC, APC, PM and SOS: short or long, 
     return n;
 }
 
+// One piece of random server output: 1 to 12 parts, each a cursor move, a
+// colour, a mode switch, text, wide or combining characters, raw bytes, or a
+// control string. Returns its length in bytes.
 static int some_output(char *b)
 {
     static const char FINAL[] = "@ABCDEFGHIJKLMPSTXZ`abcdefghjklmnpqrs";
@@ -169,6 +192,9 @@ int main(int argc, char **argv)
     uint16_t *fb = malloc(720 * 1280 * 2);
     signal(SIGALRM, on_alarm);
     term_init(35, 128);
+    // The cases that once went wrong first, then random output until the time
+    // is up. Now and then the size, the scrolling, a reset or a key come in
+    // between, as they would on the Tab5, and the cells are drawn.
     known();
     s_now = "random output";
     long rounds = 0;

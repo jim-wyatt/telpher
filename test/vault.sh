@@ -2,6 +2,10 @@
 # Test main/vault.c on the PC: the passphrase that protects this board's keys.
 # Uses the same Argon2 source files as the app (so build that first), and
 # compares what they compute with the PC's own libsodium.
+# Argon2id turns a passphrase into a key, and is made slow and memory-hungry on
+# purpose, so that guessing passphrases is expensive. It comes from libsodium's
+# sources; components/argon2 builds only that part for the app.
+# The checks themselves are in test/vault_test.c.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; l="$here/.."; b="$(mktemp -d)"; trap 'rm -rf "$b"' EXIT
 na="$l/managed_components/esphome__libsodium"; s="$na/libsodium/src/libsodium"; p="$s/crypto_pwhash/argon2"; g="$s/crypto_generichash/blake2b/ref"

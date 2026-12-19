@@ -1,6 +1,10 @@
 /*
  * Where keys come from.
  *
+ * I2C is a two-wire bus (data SDA, clock SCL) on which a processor talks to
+ * small chips, each with its own address. A GPIO is one of the processor's
+ * pins, here used as an input that the keyboard pulls low when it has news.
+ *
  * 1. The Tab5 Keyboard: an STM32 behind its own I2C bus (SDA GPIO0, SCL
  *    GPIO1, address 0x6D) with an interrupt line (GPIO50, low = events
  *    waiting). Read in "normal" mode: one byte per press or release,
@@ -10,6 +14,12 @@
  * 2. USB serial: whatever you type in `idf.py monitor` goes to the same
  *    place, so Telpher can be used (and tested) without the keyboard.
  *    The byte Ctrl+T (in the monitor: Ctrl+T twice) prints the screen's text.
+ *
+ * Both end up in a FreeRTOS queue (a fixed number of slots that one task puts
+ * items into and another takes them out of, waiting if it is empty). shell.c
+ * and ssh.c take keys from it with keys_get(); while the Tab5 is locked, keys
+ * go to a second queue that only the lock screen reads. In
+ * docs/how-it-works.md this is `main/keyboard.c` and the section "Keyboard".
  */
 #include <stdio.h>
 #include <string.h>
@@ -39,18 +49,24 @@ static const char *TAG = "keyboard";
 #define REG_RGB        0x60   // left light B G R, unused, right light B G R
 #define REG_VERSION    0xFE
 
-static QueueHandle_t s_queue, s_lock_queue;
+static QueueHandle_t s_queue, s_lock_queue; // 64 and 32 keys
 static i2c_master_dev_handle_t s_dev;
+// volatile: written by one task and read by others, so the compiler must not
+// keep a copy in a register.
 static volatile bool s_present;
 static volatile bool s_locked;           // the lock screen has the keys
 static volatile bool s_usb_on = true;    // keys and screen dump over USB
 static volatile uint32_t s_last_key_ms;
 
+// Milliseconds since the start (esp_timer counts microseconds).
 static uint32_t now_ms(void) { return esp_timer_get_time() / 1000; }
 
+// Read or write one register of the keyboard, waiting at most 20 ms for an answer.
 static esp_err_t rd(uint8_t reg, uint8_t *v) { return i2c_master_transmit_receive(s_dev, &reg, 1, v, 1, 20); }
 static esp_err_t wr(uint8_t reg, uint8_t v) { return i2c_master_transmit(s_dev, (uint8_t[]){reg, v}, 2, 20); }
 
+// Hand on one key. The last argument of xQueueSend(), 0, means: don't wait
+// when the queue is full, drop the key. Better than stopping this task.
 static void push(const key_event_t *k)
 {
     s_last_key_ms = now_ms(); // any key counts as somebody being there, also scrolling
@@ -67,6 +83,8 @@ static void push(const key_event_t *k)
     }
 }
 
+// pdMS_TO_TICKS: FreeRTOS counts time in ticks, 1 ms each here
+// (CONFIG_FREERTOS_HZ in sdkconfig.defaults).
 bool keys_get(key_event_t *k, uint32_t timeout_ms)
 {
     return xQueueReceive(s_queue, k, pdMS_TO_TICKS(timeout_ms)) == pdTRUE;
@@ -125,6 +143,8 @@ static void show_shift(shift_state_t s)
     i2c_master_transmit(s_dev, (uint8_t[]){REG_RGB, blue, 0, red}, 4, 20);
 }
 
+// Look for the keyboard and set it up: raw key events, our own control of the
+// lights, nothing left over from before. False: no keyboard answers.
 static bool attach(void)
 {
     uint8_t version;
@@ -138,6 +158,10 @@ static bool attach(void)
     return true;
 }
 
+// The keyboard's task: every 5 ms while a keyboard is there, once a second
+// while not. Reading only when the interrupt line is low keeps the bus quiet.
+// The line is checked each round ("polled"), not used as an interrupt (a
+// signal that makes the processor drop what it does and run a handler at once).
 static void keyboard_task(void *arg)
 {
     int errors = 0;
@@ -188,6 +212,9 @@ static void wipe(uint8_t *p, int n) // a plain memset() at the end would be opti
     for (volatile uint8_t *v = p; n-- > 0;) *v++ = 0;
 }
 
+// Bytes from USB serial -> keys. A terminal program on the computer sends
+// cursor keys and the like as escape sequences (ESC [ A for Up); this undoes
+// that. An ESC on its own is the Esc key once 30 ms pass without more.
 static void serial_task(void *arg)
 {
     uint8_t b[64];
@@ -238,6 +265,8 @@ static void serial_task(void *arg)
     }
 }
 
+// Create the queues and start both tasks: the keyboard's (priority 7, so a key
+// is read even while the shell is busy) and the USB serial one (5).
 void keyboard_start(void)
 {
     s_queue = xQueueCreate(64, sizeof(key_event_t));

@@ -4,6 +4,18 @@
  * Everything prints through con_printf() into the same terminal that SSH
  * sessions use. One task runs the whole thing: while an SSH session is open,
  * ssh_run() simply hasn't returned yet.
+ *
+ * A FreeRTOS task is a thread: FreeRTOS, the small operating system inside
+ * ESP-IDF, switches between tasks, and each has a stack of a fixed size given
+ * when it is made. main.c makes this one (shell_task) with 80 KB, because the
+ * SSH key exchange runs in it. A second task here, lock_task, watches for a
+ * pause without a key press and runs the lock screen.
+ *
+ * Works with: keyboard.c (keys_get), term.c (where the text goes), ssh.c,
+ * vault.c (the passphrase), vpn.c, net.c and wifi_ui.c (Wi-Fi), update.c,
+ * ping.c, target.h (taking "user@host:port" apart) and board.c (settings).
+ * Each command is a cmd_... function, listed in COMMANDS near the end.
+ * In docs/how-it-works.md this is "line editor, history, commands".
  */
 #include <ctype.h>
 #include <stdarg.h>
@@ -26,11 +38,14 @@
 #include "vault.h"
 #include "vpn.h"
 
-#define MAX_LINE 256
-#define HISTORY  20
+#define MAX_LINE 256                // longest line you can type, with its '\0'
+#define HISTORY  20                 // lines that Up and Down bring back
 #define PASS_CAP (PASSPHRASE_MAX + 1)
 
 /* ---- Printing ----------------------------------------------------------- */
+// Like printf(), into the terminal. Longer text than the buffer is cut off.
+// Other tasks must not call it: the buffers are shared (see ping.c for how a
+// task of its own hands its text over).
 void con_printf(const char *fmt, ...)
 {
     static char text[2048], out[2300]; // only the shell task prints
@@ -54,8 +69,12 @@ static char s_history[HISTORY][MAX_LINE];
 static int s_history_count;
 static char s_typed[MAX_LINE], s_complete[MAX_LINE]; // Tab: what is there, and what all matches have in common
 static int s_matches;
+// volatile: other tasks read it (shell_running), so the compiler must not keep
+// it in a register.
 static volatile bool s_running;
 
+// For Tab: called for each command or saved host name. Counts the names that
+// start with what was typed, and keeps in s_complete what they all share.
 static void match(const char *name, const char *value)
 {
     if (strncmp(name, s_typed, strlen(s_typed))) return;
@@ -85,6 +104,11 @@ static void complete(char *line, int *len, int *pos)
     *len = *pos = *len + add < MAX_LINE ? *len + add : MAX_LINE - 1;
 }
 
+// Draws the prompt and the line again, with the cursor at pos. A long line
+// wraps onto more rows, so *drawn_row remembers on which row of it the cursor
+// was left, and the next redraw first goes up that far. The escape sequences:
+// ESC[nA up n rows, ESC[J clear to the end of the screen, ESC[nC right n
+// columns. mask: show the prompt only (a passphrase).
 static void redraw(const char *prompt, const char *line, int len, int pos, bool mask, int *drawn_row)
 {
     int rows, cols, plen = 0;
@@ -104,6 +128,7 @@ static void redraw(const char *prompt, const char *line, int len, int pos, bool 
 }
 
 /* ---- The network's time ------------------------------------------------- */
+// A time (seconds since 1970) as words, in the time zone set with `tz`.
 static void when(int64_t t, char *out, size_t cap)
 {
     const time_t tt = t;
@@ -113,6 +138,7 @@ static void when(int64_t t, char *out, size_t cap)
 }
 
 // Why the clock did not take the network's time, once, above the prompt.
+// net.c decides (with clock_rule.c); this only tells. true: it printed something.
 static bool time_news(int *drawn_row)
 {
     int64_t net, then; // what the network said, and the clock then
@@ -134,6 +160,10 @@ static bool time_news(int *drawn_row)
     return true;
 }
 
+// The line editor. Reads one line into `line` until Enter: false if it ended
+// with Ctrl+C (or Ctrl+D on an empty line). mask: don't show what is typed.
+// history: the command prompt, with Up/Down, Tab and news about the clock;
+// questions (con_ask) have none of that.
 static bool read_line(const char *prompt, char *line, size_t cap, bool mask, bool history)
 {
     int len = 0, pos = 0, hist = s_history_count, drawn = 0;
@@ -148,6 +178,7 @@ static bool read_line(const char *prompt, char *line, size_t cap, bool mask, boo
             if (history && time_news(&drawn)) redraw(prompt, line, len, pos, mask, &drawn);
             continue;
         }
+        // Ctrl+letter works with or without Shift: 32 makes 'A'..'Z' lower case.
         const bool ctrl = k.mods & MOD_CTRL;
         const uint32_t c = k.cp | (ctrl && k.cp >= 'A' && k.cp <= 'Z' ? 32 : 0);
         if (k.code == KEY_CHAR && ctrl) {
@@ -167,6 +198,7 @@ static bool read_line(const char *prompt, char *line, size_t cap, bool mask, boo
                 pos = p;
             }
         } else if (k.code == KEY_CHAR && !(k.mods & MOD_ALT)) {
+            // Printable ASCII only: one byte is one column, which redraw() counts on.
             if (k.cp >= 0x20 && k.cp < 0x7f && len < (int)cap - 1) {
                 memmove(line + pos + 1, line + pos, len - pos + 1);
                 line[pos++] = k.cp;
@@ -198,6 +230,8 @@ static bool read_line(const char *prompt, char *line, size_t cap, bool mask, boo
         redraw(prompt, line, len, pos, mask, &drawn);
     }
     con_printf(ok ? "\n" : "^C\n");
+    // Keep the line for Up, unless it is the same as the last one. When full,
+    // the oldest goes.
     if (ok && history && len && (!s_history_count || strcmp(s_history[s_history_count - 1], line))) {
         if (s_history_count == HISTORY) memmove(s_history[0], s_history[1], (HISTORY - 1) * MAX_LINE);
         else s_history_count++;
@@ -222,6 +256,8 @@ static void wipe(char *p, size_t n) // a plain memset() at the end of a function
 }
 
 // After wrong guesses the next one has to wait, also after a restart (vault.c).
+// vTaskDelay() lets other tasks run meanwhile; pdMS_TO_TICKS() turns
+// milliseconds into FreeRTOS ticks, its unit of time.
 static void wait_turn(void)
 {
     unsigned w = vault_wait_seconds();
@@ -231,6 +267,7 @@ static void wait_turn(void)
     con_printf("\r\x1b[K");
 }
 
+// true: the stored passphrase data can't be used, and that was said.
 static bool say_damaged(void)
 {
     if (!vault_damaged()) return false;
@@ -352,6 +389,9 @@ static void load_lock_after(void)
 static bool engage_lock(void)
 {
     if (vault_state() == VAULT_OFF || vault_damaged()) return false;
+    // Both tasks can get here (`lock` in the shell, the pause in lock_task). The
+    // atomic exchange sets the flag and returns what it was in one step, so only
+    // one of them goes on.
     if (__atomic_exchange_n(&s_screen_locked, true, __ATOMIC_ACQ_REL)) return true;
     keys_lock(true); // first: nothing typed from here on reaches the console
     screen_cover("Locked");
@@ -359,6 +399,9 @@ static bool engage_lock(void)
     return true;
 }
 
+// The lock screen, in lock_task: draws the passphrase as stars and returns
+// once vault_unlock() takes it. Keys come from keys_get_locked(), so nothing
+// typed here reaches the console or a session.
 static void lock_screen(void)
 {
     static char pass[PASS_CAP], last[240];
@@ -409,6 +452,8 @@ static void lock_screen(void)
     s_screen_locked = false;
 }
 
+// The task behind locking: five times a second, it checks for `lock` or for
+// a pause longer than `lock after`. It never ends.
 static void lock_task(void *arg)
 {
     int quiet = 0; // after the pause is over but there is nothing to lock: look only now and then, not five times a second
@@ -528,6 +573,7 @@ static bool parse_target(const char *arg, ssh_target_t *t)
     return true;
 }
 
+// Waits up to 20 s for Wi-Fi. false: there is none, and that was said.
 static bool need_wifi(void)
 {
     if (net_info().state == NET_UP) return true;
@@ -537,7 +583,7 @@ static bool need_wifi(void)
     return false;
 }
 
-// Wi-Fi, and the tunnel if the host is behind it.
+// Wi-Fi, and the tunnel if the host is behind it. false: not reachable, said why.
 static bool need_network(const ssh_target_t *t)
 {
     if (!need_wifi()) return false;
@@ -572,6 +618,7 @@ static bool key_within(uint32_t ms)
 // drops or the session there breaks off (its computer or service restarts).
 // Returns when you end the session, press a key while it is waiting, or
 // when trying again makes no sense.
+// esp_timer_get_time() is microseconds since the start, so 60000000 is a minute.
 static void auto_session(void)
 {
     char name[16], saved[110];
@@ -621,6 +668,8 @@ static void cmd_auto(int argc, char **argv)
     if (argc == 2 && strcmp(argv[1], "off") && unlock()) auto_session();
 }
 
+// setting_each() callbacks for `host`. A pin is stored as "type fingerprint
+// host:port" (see ssh.c).
 static void print_host(const char *name, const char *value) { con_printf("  " C_HI "%-16s" C_0 "%s\n", name, value); }
 static void print_pin(const char *slot, const char *value)
 {
@@ -760,6 +809,10 @@ static void cmd_ping(int argc, char **argv)
 }
 
 /* ---- Commands: this board --------------------------------------------------- */
+// Also the greeting at start. Internal RAM is the chip's own fast memory, a
+// few hundred KB; PSRAM is 32 MB of extra RAM, larger but slower, used for big
+// buffers such as the frame buffer. L is a small drawing of the Tab5, shown on
+// the left of the rows.
 static void cmd_info(int argc, char **argv)
 {
     esp_chip_info_t chip;
@@ -785,6 +838,7 @@ static void cmd_info(int argc, char **argv)
 #undef ROW
 }
 
+// argv NULL: called by `tz`, only to show the time in the new zone.
 static void cmd_date(int argc, char **argv)
 {
     char text[64], span[32], a[8];
@@ -844,6 +898,7 @@ static void cmd_clear(int argc, char **argv) { con_printf("\x1b[2J\x1b[3J\x1b[H"
 
 static void cmd_restart(int argc, char **argv)
 {
+    // The pause gives the drawing task (screen.c) time to show the text.
     con_printf("Restarting...\n");
     vTaskDelay(pdMS_TO_TICKS(200));
     esp_restart();
@@ -869,6 +924,9 @@ static void cmd_help(int argc, char **argv)
     }
 }
 
+// Every command: its name, its arguments and a few words for `help`, and the
+// function that runs it (with argc/argv as in a C main()). A new command is
+// one more line here. The list ends with an empty entry.
 static const command_t COMMANDS[] = {
     {"ssh", "[user@]host[:port] | name", "open a session on another computer", cmd_ssh},
     {"claude", "[user@host [folder]]", "Claude Code, running on another computer", cmd_claude},
@@ -897,6 +955,8 @@ static const command_t COMMANDS[] = {
 
 bool shell_running(void) { return s_running; }
 
+// The console's task (made in main.c). Greets, starts lock_task, connects by
+// itself if `auto` says so, then reads one command line after another for ever.
 void shell_task(void *arg)
 {
     static char line[MAX_LINE];
@@ -918,6 +978,7 @@ void shell_task(void *arg)
         status_left("");
         update_trial_check();
         if (!read_line("\x1b[1;38;2;255;112;67mtab5" C_0 " > ", line, sizeof(line), false, true)) continue;
+        // Words are split at spaces, with no quoting; more than 8 are dropped.
         char *argv[8], *save = NULL;
         int argc = 0;
         for (char *w = strtok_r(line, " ", &save); w && argc < 8; w = strtok_r(NULL, " ", &save)) argv[argc++] = w;

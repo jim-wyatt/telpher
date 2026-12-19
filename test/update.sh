@@ -2,6 +2,10 @@
 # Test main/manifest.c on the PC: a genuine update is accepted, and nothing else. Also
 # main/trial_rule.h: which failures send a new version back.
 # Uses a throw-away key and tools/publish.py's own signing code.
+# So the same manifest text that publishing makes is what the test checks: the
+# PC signs as publish.py would, and test/update_test.c reads it with main/manifest.c.
+# Needs libsodium's headers from a firmware build (managed_components/) and the
+# PC's libsodium library (Debian/Ubuntu: libsodium23).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; l="$here/.."; b="$(mktemp -d)"; trap 'rm -rf "$b"' EXIT
 na="$l/managed_components/esphome__libsodium"

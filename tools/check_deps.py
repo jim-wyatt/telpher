@@ -12,6 +12,12 @@
         new licence then stops CI until someone has looked at it.
 
 Plain Python, no packages needed: it runs in the ESP-IDF container and on a PC.
+
+Words: a component is a library in ESP-IDF's sense, a folder with its own
+CMakeLists.txt. main/idf_component.yml lists the ones we download from
+Espressif's component registry, and dependencies.lock pins their exact
+versions. An SBOM ("software bill of materials") lists every package that went
+into the firmware, with its version and licence; tools/sbom.sh prepares it.
 """
 
 import re
@@ -56,6 +62,7 @@ def lock_entry(text, name):
 
 
 def check_hosted(lock):
+    """The `hosted` check; 0 if esp_hosted is where it must be, 1 otherwise."""
     entry = lock_entry(Path(lock).read_text(encoding="utf-8"), HOSTED)
     version = entry.get("version", "")
     if not version:
@@ -91,6 +98,7 @@ def licence_ids(expression):
 
 
 def own_components():
+    """The SBOM names of this repository's own components, which may name no licence."""
     names = {"component-main"}
     for folder in ("components", "bootloader_components"):
         names |= {f"component-{p.name}" for p in (ROOT / folder).iterdir() if p.is_dir()}
@@ -98,6 +106,7 @@ def own_components():
 
 
 def check_licenses(sbom):
+    """The `licenses` check: prints every package that is not plainly fine; 0 if none has a problem."""
     packages = spdx_packages(sbom)
     if not packages:
         print(f"{sbom}: no packages")

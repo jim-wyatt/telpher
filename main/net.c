@@ -5,8 +5,27 @@
  * start-up task powers it, joins the saved network and fetches the time; the
  * shell's `wifi` command scans and joins through the functions below.
  *
+ * The ESP32-P4 has no radio of its own. The ESP32-C6 is a second chip that
+ * runs its own firmware and does the Wi-Fi; the two talk over SDIO, the bus
+ * that SD cards use. ESP-Hosted is Espressif's software for this: on our side
+ * it offers the usual esp_wifi_*() calls and forwards each to the C6.
+ * c6_sdio_fix.h works around a fault in the C6's factory firmware.
+ *
  * Up to 8 networks are remembered (NVS namespace "wifi", newest first). When
  * there is no connection, it scans and takes the strongest one it knows.
+ * (NVS is ESP-IDF's key-value store in a flash partition of its own; board.c
+ * has setting_get() and setting_set().)
+ *
+ * ESP-IDF reports what happens to the Wi-Fi as events: on_wifi() and on_ip()
+ * below are registered for them in net_start() and run in ESP-IDF's event
+ * task, not in ours. They only note what happened; the waiting is done with an
+ * event group (s_events), a set of flag bits that a task can sleep on until
+ * one is set.
+ *
+ * Works with: app.h (net_* functions), wifi_ui.c and shell.c (scan, join,
+ * forget), clock_rule.c (which network time to take), board.c (settings, and
+ * the clock chip that keeps the time), screen.c (shows net_info()).
+ * docs/how-it-works.md: the table, and "Time".
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -39,6 +58,7 @@ static const char *TAG = "net";
 #define BIT_FAILED BIT1
 #define BIT_READY  BIT2     // the radio is running
 static EventGroupHandle_t s_events;
+// A FreeRTOS mutex: a task that takes it while another holds it waits.
 static SemaphoreHandle_t s_radio;      // one scan or join at a time
 static volatile net_state_t s_state = NET_OFF;
 static volatile bool s_stay_off;       // a disconnect we asked for
@@ -51,6 +71,8 @@ static known_t s_known[NET_MAX_SAVED]; // protected by s_radio, like everything 
 static int s_nknown;
 static volatile int s_rssi;
 
+// The link is gone. While joining, try a few times; then give up. A link that
+// was up is left to net_task, which picks the best network again.
 static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     if (id != WIFI_EVENT_STA_DISCONNECTED) return;
@@ -68,6 +90,7 @@ static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data)
     else esp_wifi_connect();
 }
 
+// The router gave us an address (DHCP): only now is the network usable.
 static void on_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     const ip_event_got_ip_t *e = data;
@@ -77,6 +100,8 @@ static void on_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
     xEventGroupSetBits(s_events, BIT_UP);
 }
 
+// Joins one network and waits up to 25 s for an address. s_stay_off keeps
+// on_wifi() from reconnecting to the old network while we switch.
 static bool join(const char *ssid, const char *pass) // with s_radio held
 {
     s_stay_off = true;
@@ -107,6 +132,7 @@ static bool join(const char *ssid, const char *pass) // with s_radio held
 }
 
 /* ---- Remembered networks (call with s_radio held) ------------------------------ */
+// Settings "s0".."s7" hold the names, "p0".."p7" the passwords, newest first.
 static void known_save(void)
 {
     char key[14];
@@ -220,6 +246,8 @@ void net_forget(const char *ssid)
     xSemaphoreGive(s_radio);
 }
 
+// The networks in range, strongest first, each name once. Names come from
+// strangers' routers, so hidden ones and those with control codes are left out.
 static int scan(net_ap_t *out, int max) // with s_radio held
 {
     static wifi_ap_record_t aps[30];
@@ -281,6 +309,8 @@ bool net_wait_up(uint32_t ms)
     return xEventGroupWaitBits(s_events, BIT_UP, pdFALSE, pdTRUE, pdMS_TO_TICKS(ms)) & BIT_UP;
 }
 
+// Powers the C6, connects to it over SDIO and starts the Wi-Fi as a station
+// (a client that joins a network, as opposed to being an access point).
 static bool radio_start(void)
 {
     if (bsp_feature_enable(BSP_FEATURE_WIFI, true) != ESP_OK) return false;
@@ -302,6 +332,8 @@ static bool radio_start(void)
  * so that an app can replace it, and this one does: the SNTP client hands
  * each answer to it (in the TCP/IP task, about once an hour), and only here is
  * the clock set. A refused time never reaches the clock.
+ * (A "weak" function is a default that the linker drops when another file
+ * defines a function of the same name.)
  */
 // lwIP's SNTP client takes by default any answer that arrives at its port,
 // from anyone. main/CMakeLists.txt builds it so that it takes only one from
@@ -325,12 +357,15 @@ static int s_news;                       // CLOCK_JUMP or CLOCK_TOO_EARLY, for t
 static int64_t s_news_net, s_news_clock;
 static bool s_told[CLOCK_TOO_EARLY + 1]; // the console hears of each kind once
 
+// No network time may be earlier than the build of this app (clock_rule.h).
 static int64_t build_floor(void)
 {
     const esp_app_desc_t *app = esp_app_get_description();
     return clock_floor(app->version, app->date);
 }
 
+// Replaces ESP-IDF's: called by the SNTP client with each answer it accepts.
+// Asks clock_judge() and sets the clock only if it says CLOCK_TAKE.
 void sntp_sync_time(struct timeval *tv)
 {
     const int64_t up = esp_timer_get_time(), was = time(NULL), floor = build_floor();
@@ -438,6 +473,10 @@ static void save_moved(void)
     ESP_LOGI(TAG, "The network has moved the clock chip by %+lld s in all", (long long)moved);
 }
 
+// The start-up task, and then the watch task: brings the radio up once, then
+// every few seconds joins the best known network if there is no link, reads
+// the signal strength (RSSI), starts SNTP once, and copies a new time into the
+// clock chip.
 static void net_task(void *arg)
 {
     s_state = NET_STARTING;
@@ -481,6 +520,9 @@ static void net_task(void *arg)
     }
 }
 
+// Called once by main.c. ESP_ERROR_CHECK() stops the app with a message and
+// restarts the chip if a call fails: these only fail when something is badly
+// wrong, and nothing would work without them.
 void net_start(void)
 {
     s_events = xEventGroupCreate();

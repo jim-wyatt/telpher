@@ -14,6 +14,23 @@
  *
  * Datasheet / application manual:
  *   https://download.epsondevice.com/td/pdf/app/RX8130CE_en.pdf
+ *
+ * Where it fits: main/board.c sets the system clock from this chip at start
+ * (clock_init) and writes the time back once it came from the network
+ * (board_clock_from_network, called by main/net.c). See "Time" in
+ * docs/how-it-works.md for which network times are taken at all.
+ *
+ * Some words for newcomers:
+ *   - I2C is a slow two-wire bus (a clock line and a data line) that several
+ *     chips share; each answers to its own 7-bit address. ESP-IDF's
+ *     i2c_master driver does the signalling, we only send and receive bytes.
+ *   - A register is a numbered byte inside the chip. Reading or writing it is
+ *     how you talk to the chip: the datasheet says what each bit means.
+ *   - Every function returns an esp_err_t, ESP-IDF's error code: ESP_OK (0)
+ *     when it worked, otherwise a code that esp_err_to_name() turns into text.
+ *     Results come back through pointer arguments.
+ *   - A handle (rx8130_handle_t) is a pointer to the driver's own data. The
+ *     caller keeps it and passes it back, but never looks inside.
  */
 #pragma once
 
@@ -56,6 +73,7 @@ extern "C" {
 #define RX8130_CTRL1_INIEN (1 << 4) /* enable automatic VDD -> VBAT switch-over */
 #define RX8130_CTRL1_CHGEN (1 << 5) /* charge the backup cell from VDD */
 
+/* What the driver keeps per chip; defined in rx8130.c only. */
 typedef struct rx8130_dev_t *rx8130_handle_t;
 
 /**
@@ -80,7 +98,8 @@ esp_err_t rx8130_get_flags(rx8130_handle_t rtc, uint8_t *flags);
 /**
  * Is the stored time trustworthy? False when the voltage-low flag (VLF) is set
  * (the oscillator stopped at some point) or the registers hold impossible
- * values such as day 34 or month 13.
+ * values such as day 34 or month 13. The answer is in *valid; the result is
+ * only an error if the chip could not be read at all.
  */
 esp_err_t rx8130_time_is_valid(rx8130_handle_t rtc, bool *valid);
 
@@ -99,13 +118,23 @@ esp_err_t rx8130_set_time(rx8130_handle_t rtc, const struct tm *utc);
 /** Disable the alarm/timer/update interrupts and clear their flags. */
 esp_err_t rx8130_disable_interrupts(rx8130_handle_t rtc);
 
-/** RTC -> ESP-IDF system clock (settimeofday). */
+/**
+ * RTC -> ESP-IDF system clock (settimeofday). The system clock is the one
+ * time() and gettimeofday() read; it starts at 1970 after every reset and
+ * only knows the time once something sets it. Fails, and leaves the system
+ * clock alone, if the chip holds impossible values.
+ */
 esp_err_t rx8130_sync_system_from_rtc(rx8130_handle_t rtc);
 
 /** ESP-IDF system clock (time()) -> RTC, e.g. after an SNTP sync. */
 esp_err_t rx8130_sync_rtc_from_system(rx8130_handle_t rtc);
 
-/** Low-level register access, handy for experiments and register dumps. */
+/**
+ * Low-level register access, handy for experiments and register dumps.
+ * Reads or writes `len` registers from `reg` on (the chip moves on to the next
+ * register by itself). Writes take at most 16 bytes: ESP_ERR_INVALID_ARG
+ * otherwise.
+ */
 esp_err_t rx8130_read_regs(rx8130_handle_t rtc, uint8_t reg, uint8_t *buf, size_t len);
 esp_err_t rx8130_write_regs(rx8130_handle_t rtc, uint8_t reg, const uint8_t *buf, size_t len);
 

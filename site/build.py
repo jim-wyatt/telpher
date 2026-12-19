@@ -14,6 +14,14 @@ and the teasers. The demo player gets its recordings and the glyphs they need. M
   <!-- demo: vim -->                   the same, from site/demo/transcript.md
   <!-- if repo_url -->...<!-- end -->  only once repo_url is set
   <a href="repo:docs/x.md">..</a>      a link into the repository, or plain text
+
+    uv run site/build.py        uv reads the "/// script" block above and fetches markdown-it-py
+
+How it fits: site/check.py checks what this wrote, and CI's job "site" runs
+both. The recordings in site/casts/ come from site/demo/record.sh, which runs
+real programs through test/host_test.c; site/player.js draws them in the
+browser with the Tab5's own font files (main/fonts/), made smaller here.
+The page loads nothing from other servers.
 """
 
 import copy
@@ -106,6 +114,7 @@ def shift_headings(tokens, src_level, base, ids):
 
 
 def repo_link(path, frag, repo_url):
+    """The URL of a file in the repository on its host, or None while site.toml has no repo_url."""
     if not repo_url:
         return None
     url = f"{repo_url}/blob/HEAD/{quote(path)}"
@@ -113,6 +122,12 @@ def repo_link(path, frag, repo_url):
 
 
 def fix_inline(tokens, ids, repo_url, assets):
+    """Makes the README's links and pictures work on the page.
+
+    A link to a heading that is on the page stays; a link to a file becomes a
+    link into the repository (or plain text without repo_url); pictures are
+    copied next to the page. Links out of the repository stop the build.
+    """
     for t in tokens:
         if t.type != "inline" or not t.children:
             continue
@@ -213,6 +228,7 @@ def player_files():
 
 
 def main():
+    """Reads site.toml, the template and the README, and writes the whole site into _site/."""
     cfg = tomllib.loads((HERE / "site.toml").read_text())
     for key in ("name", "tagline", "repo_url"):
         if not isinstance(cfg.get(key), str):

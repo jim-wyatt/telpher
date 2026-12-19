@@ -8,11 +8,21 @@
  *   note fix the status bar
  *   sig <Ed25519 signature of everything above, in base64>
  *
+ * Ed25519 is a signature scheme: whoever has the private key can sign a text,
+ * and anyone with the public key can check that it was signed by that key and
+ * not changed since. The private key stays on the computer that builds
+ * updates (tools/publish.py); the public key is built into the app
+ * (main/update_key.h). A SHA-256 hash is a 32-byte fingerprint of data: change
+ * a single byte, and it comes out completely different.
+ *
  * The signature covers the hash and the hash covers the image, so one small
  * signature vouches for megabytes. The order of the lines is fixed: the less a
  * parser accepts, the less can go wrong. Nothing is read before the signature
  * has been checked. The first line keeps the project's first name: published
  * updates stay valid.
+ *
+ * update.c calls manifest_read(); test/update.sh feeds it good and bad ones on
+ * the PC. docs/how-it-works.md lists it under updates.
  */
 #include "manifest.h"
 
@@ -21,6 +31,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+// The version is the UTC build time, "YYYYMMDD.HHMMSS" (manifest.h).
 bool version_valid(const char *v)
 {
     if (strlen(v) != VERSION_LEN) return false;
@@ -47,6 +58,8 @@ static bool field(const char **p, const char *name, char *out, size_t cap)
     return true;
 }
 
+// The signature is the last line and covers everything before it. It is found
+// and checked first; only then are the other lines read, in their fixed order.
 bool manifest_read(const char *data, size_t len, const uint8_t public_key[32], manifest_t *out)
 {
     char text[MANIFEST_MAX + 1], value[100], *end;
@@ -68,6 +81,7 @@ bool manifest_read(const char *data, size_t len, const uint8_t public_key[32], m
     if (!field(&p, "tab5-cyberdeck-update", value, sizeof(value)) || strcmp(value, "1")) return false;
     if (!field(&p, "version", out->version, sizeof(out->version)) || !version_valid(out->version)) return false;
     if (!field(&p, "size", value, sizeof(value)) || value[0] < '1' || value[0] > '9') return false;
+    // Starts with 1-9 above: no sign, no leading zeros, no empty number.
     const unsigned long size = strtoul(value, &end, 10);
     if (*end || size > 16 * 1024 * 1024) return false;
     out->size = size;

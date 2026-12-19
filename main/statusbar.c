@@ -1,3 +1,8 @@
+/*
+ * The layout of the bottom row (see statusbar.h): label on the left, keyboard
+ * state in the middle, and on the right, from the edge inwards: time zone,
+ * clock, battery, Wi-Fi, signal, VPN, "trial" and "locked".
+ */
 #include "statusbar.h"
 
 #include <stdio.h>
@@ -12,6 +17,8 @@ typedef struct {
     char text[112];
 } item_t;
 
+// How many columns a UTF-8 string takes: one per character, as put_text() in
+// screen.c gives every character one cell (also a wide one, or a broken byte).
 static int width(const char *s)
 {
     int n = 0;
@@ -69,6 +76,7 @@ int status_layout(const status_in_t *in, int cols, status_piece_t *out)
     snprintf(left, sizeof(left), "%s", in->left);
     snprintf(mods, sizeof(mods), "%s", in->mods);
 
+    // Measure, and while it doesn't fit, give way one step at a time (below).
     for (int step = 0;; step++) {
         int right = 0, prev = -1;
         for (int i = 0; i < N; i++) {

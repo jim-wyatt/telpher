@@ -5,6 +5,8 @@
 # working tree stays clean. The firmware job leaves libsodium-src there for pc-tests. Needs podman
 # and the images espressif/idf:v6.1.1, ubuntu:24.04 and ubuntu:26.04; "lint" needs actionlint.
 # The commands are copied from ci.yml by hand: change both together.
+# Why: a failing CI job can be tried again here in minutes, without a push. podman runs
+# each job in a throwaway container (like Docker, without a background service).
 # shellcheck disable=SC2016 # the commands in single quotes run inside the container
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; top="$here/.."
@@ -17,6 +19,9 @@ fresh() { # a clean copy of the sources in $work/src/$1
 box() { # image, folder, script: runs the script in the folder of the copy, as root in the container
     podman run --rm --network=host -v "$work/src/$2:/w" -v "$work/artifact:/artifact" -w /w --entrypoint bash "$1" -ec "$3"
 }
+# The jobs: lint checks the workflow files; unit runs the PC tests and a short fuzz run;
+# firmware builds the app in Espressif's own image; pc-tests are the slower tests that need
+# libssh and the libsodium the firmware build downloaded; site builds and checks the web page.
 for j in "${jobs[@]}"; do
     start=$SECONDS; echo "=== $j"
     case "$j" in

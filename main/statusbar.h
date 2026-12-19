@@ -2,12 +2,17 @@
  * What goes where in the bottom row. Plain C, no ESP-IDF calls (test/ checks
  * it at all three font sizes): screen.c fills in what the board knows and
  * draws the pieces that come out.
+ *
+ * Kept apart from screen.c so that the hard part, deciding what fits, can be
+ * tested without a Tab5. In docs/how-it-works.md this is `main/statusbar.c`.
  */
 #pragma once
 #include <stdbool.h>
 
+// Roles, not colours: screen.c picks the actual colour for each.
 typedef enum { SC_LABEL, SC_MODS, SC_CLOCK, SC_TEXT, SC_DIM, SC_WIFI, SC_OK, SC_WARN, SC_BAD } status_color_t;
 
+// Everything the bottom row may show. screen.c fills it in about 60 times a second.
 typedef struct {
     const char *left;       // session label or "tab5"
     const char *mods;       // "" or the keyboard state / lines scrolled back, with a leading space
@@ -23,6 +28,7 @@ typedef struct {
     bool locked, trial;     // keys wait for the passphrase; a new version is on trial
 } status_in_t;
 
+// One piece of text to draw at a column of the bottom row.
 typedef struct {
     int col;
     status_color_t color;
@@ -30,7 +36,11 @@ typedef struct {
 } status_piece_t;
 
 #define STATUS_MAX_PIECES 14
-// Returns the number of pieces. Pieces never overlap and stay inside cols.
+// Lay out the bottom row for a screen cols characters wide: fills out[] (room
+// for STATUS_MAX_PIECES) and returns the number of pieces. Pieces never overlap
+// and stay inside cols. When the row is too full, less useful items are
+// shortened or dropped first (see the steps in statusbar.c).
 int status_layout(const status_in_t *in, int cols, status_piece_t *out);
-// The signal bar for an RSSI in dBm: 1..4.
+// The signal bar for an RSSI in dBm: 1..4. RSSI is the Wi-Fi signal strength
+// the radio reports: about -50 is strong, -80 weak.
 int status_bars(int rssi);

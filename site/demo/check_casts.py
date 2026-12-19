@@ -3,6 +3,12 @@
 
   python3 site/demo/check_casts.py [-v] [FILE...]    (-v prints some frames as text)
 Standard library only.
+
+The recordings are made on somebody's own computer (site/demo/record.sh), and
+anything that was on that screen for a moment ends up on the public web page.
+So every frame is rebuilt as text and searched for this computer's user and
+host name, home folder, e-mail-like text and IP addresses. A recording must
+also stay small and last 10 to 14.5 seconds. CI's job "site" runs this.
 """
 import getpass
 import gzip
@@ -16,6 +22,7 @@ from pathlib import Path
 root = Path(__file__).resolve().parent.parent
 files = [Path(a) for a in sys.argv[1:] if a != "-v"] or sorted((root / "casts").glob("*.json"))
 verbose = "-v" in sys.argv
+# What would give away the machine the recording was made on.
 words = {subprocess.run(["whoami"], capture_output=True, text=True).stdout.strip(),
          subprocess.run(["hostname"], capture_output=True, text=True).stdout.strip(),
          getpass.getuser(), socket.gethostname(), str(Path.home()), "/tmp", "/home", "wsl", "microsoft"}  # noqa: S108 words to look for, not a file
@@ -25,6 +32,7 @@ ip = re.compile(r"\b\d{1,3}(\.\d{1,3}){3}\b|[0-9a-f]{0,4}(:[0-9a-f]{0,4}){3,}")
 bad = 0
 
 def screens(d):
+    """Yields (ms, rows of text) for every frame: each frame only has the cells that changed."""
     rows, cols = d["rows"], d["cols"]
     g = [[" "] * cols for _ in range(rows)]
     for ms, _cur, cells in d["frames"]:

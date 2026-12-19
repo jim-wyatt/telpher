@@ -21,6 +21,17 @@ new key only takes effect once the app has been flashed over USB.
 
 Only a clean git tree is signed: what is on the Tab5 must be what a commit
 contains. The commit is printed, and added to ~/.config/tab5/published.log.
+
+How it fits: this runs on your computer, never on the Tab5. The Tab5's
+`update` command (main/update.c) fetches both files over SSH, main/manifest.c
+checks the manifest's signature against main/update_key.h, and only then is the
+image written to flash. docs/updates.md describes the whole way from the
+user's side, test/update.sh checks the Tab5's half on the PC.
+
+The signature is Ed25519: a 64-byte proof, made with the private key, that the
+manifest is exactly what was signed. Anybody with the public half can check
+it, nobody without the private key can make one. The manifest carries the
+image's SHA-256, so signing the manifest also covers the image.
 """
 import argparse
 import base64
@@ -40,6 +51,8 @@ CONFIG = pathlib.Path.home() / ".config/tab5"
 KEY = CONFIG / "cyberdeck-signing.pem"
 PUB = CONFIG / "cyberdeck-signing.pub"  # its public half: to check the header before a build, without the passphrase
 LOG = CONFIG / "published.log"
+# The size of one OTA slot ("over the air": one of the two flash areas that each
+# hold a whole version of the app, see partitions.csv). A larger image can't be installed.
 SLOT = 0x4F0000  # partitions.csv
 
 
@@ -62,10 +75,12 @@ def openssl(*args, passphrase=None, option="-passin"):
 
 
 def encrypted(key=None):
+    """True if the key file is protected by a passphrase (openssl writes ENCRYPTED in its first line)."""
     return b"ENCRYPTED" in (key or KEY).read_bytes().split(b"\n", 1)[0]
 
 
 def public_key(passphrase=None):
+    """The 32 bytes of the signing key's public half; needs the passphrase if the key is encrypted."""
     return openssl("pkey", "-in", KEY, "-pubout", "-outform", "DER", passphrase=passphrase)[-32:]  # the key is the end of it
 
 
@@ -77,6 +92,7 @@ def known_public_key():
 
 
 def write_header(key=None):
+    """Writes main/update_key.h, which compiles the public key into the app."""
     key = key or public_key()
     rows = [", ".join(f"0x{b:02x}" for b in key[i : i + 16]) for i in (0, 16)]
     HEADER.write_text(
@@ -90,6 +106,7 @@ def write_header(key=None):
 
 
 def make_key():
+    """Makes a new signing key (--key), its public half, and main/update_key.h. Never replaces one."""
     if KEY.exists():
         sys.exit(f"{KEY} exists already; not replacing it")
     CONFIG.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -115,10 +132,15 @@ ENCRYPT_HINT = (
 
 
 def header_key():
+    """The public key that main/update_key.h holds, read back from its C text."""
     return bytes(int(x, 16) for x in re.findall(r"0x([0-9a-f]{2})\b", HEADER.read_text()))
 
 
 def signed_manifest(image, version, note, key=None, passphrase=None):
+    """The manifest text for this image, with its signature as the last line.
+
+    main/manifest.c reads exactly this format: change both together.
+    """
     text = (
         f"tab5-cyberdeck-update 1\nversion {version}\nsize {len(image)}\n"
         f"sha256 {hashlib.sha256(image).hexdigest()}\nnote {note}\n"
@@ -133,6 +155,7 @@ def signed_manifest(image, version, note, key=None, passphrase=None):
 
 
 def git(*args):
+    """Runs git in the project; its output, or None if it failed."""
     r = subprocess.run(["git", "-C", PROJECT, *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     return r.stdout.strip() if r.returncode == 0 else None
 
@@ -170,6 +193,11 @@ def ask_and_sign(image, version, note, expected_key):
 
 
 def build(version):
+    """Builds the app with this version compiled in; the image's bytes, or exit.
+
+    `reconfigure` is needed because the version is read when CMake configures
+    (CMakeLists.txt), and a plain build would keep the old one.
+    """
     log = PROJECT / "build.log"
     env = dict(os.environ, TELPHER_VERSION=version)
     with log.open("w") as f:
@@ -192,6 +220,7 @@ SWITCH = "cd cyberdeck && mv image.new image && mv manifest.new manifest"
 
 
 def main():
+    """Checks everything that can be checked before the build, builds, signs, and stores both files."""
     p = argparse.ArgumentParser(description="Publish a wireless update of Telpher.")
     p.add_argument("--key", action="store_true", help="make the signing key")
     p.add_argument("--to", metavar="DIR", help="write into this folder instead of uploading")

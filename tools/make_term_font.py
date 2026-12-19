@@ -24,6 +24,13 @@ File format (little-endian):
 
 Glyphs are stored by COLUMN because the panel is mounted sideways: a column
 of landscape pixels is a run of neighbouring pixels in the frame buffer.
+
+How it fits: main/CMakeLists.txt builds the three .bin files into the app
+(EMBED_FILES), main/render.c reads this format and draws the glyphs, and
+main/screen.c picks one of the sizes. The outputs are committed, so a normal
+build doesn't run this script; run it again only after changing it. It needs
+the DejaVu fonts installed (Debian/Ubuntu package fonts-dejavu); `uv` fetches
+pillow and fonttools by itself (the "/// script" block above).
 """
 import struct
 import sys
@@ -97,6 +104,7 @@ def best_size(path: Path, w: int, h: int) -> tuple[ImageFont.FreeTypeFont, int]:
 
 
 def render(cp: int, w: int, h: int, mono, mono_base, mono_map, sans_path, sans_map) -> Image.Image | None:
+    """One character as a w x h grey picture, or None if no font has it (it is then left out)."""
     if (img := special(cp, w, h)) is not None:
         return img
     ch = chr(cp)
@@ -128,6 +136,7 @@ def render(cp: int, w: int, h: int, mono, mono_base, mono_map, sans_path, sans_m
 
 
 def pack(img: Image.Image) -> bytes:
+    """A glyph in the file's layout: by column, two pixels per byte, 0-255 grey turned into 0-15."""
     w, h = img.size
     px = img.load()
     out = bytearray()

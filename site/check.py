@@ -2,6 +2,17 @@
 """Checks the built site (_site/ or the folder given): exits 1 and says what is wrong.
 
 Standard library only. Run `uv run site/build.py` first.
+
+What it checks, and why:
+  - everything the page loads is a file of the site: no requests to other
+    servers, so a visitor is not tracked and nothing can change under us;
+  - a Content-Security-Policy, and no inline scripts, styles or event
+    handlers, which that policy would block anyway;
+  - every link and #anchor has a target, headings don't skip a level, every
+    picture has alt text (for screen readers);
+  - no IPv4 address or e-mail-like text (user@host) that the README doesn't
+    already show: a recording or a template must not give away a real one;
+  - the whole site stays under MAX_BYTES.
 """
 
 import re
@@ -32,6 +43,8 @@ def is_absolute(url):
 
 
 class Page(HTMLParser):
+    """One HTML file: collects its ids, links, loaded files and text, and reports what is wrong in its tags."""
+
     def __init__(self, name):
         super().__init__(convert_charrefs=True)
         self.name = name
@@ -103,6 +116,7 @@ class Page(HTMLParser):
 
 
 def css_refs(css):
+    """The URLs a style sheet loads (url(...) and @import), comments left out."""
     css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
     for m in re.finditer(r"url\(\s*(['\"]?)(.*?)\1\s*\)", css, flags=re.I | re.S):
         yield m.group(2)
@@ -125,6 +139,7 @@ def resolve(base_file, url, site):
 
 
 def allowed_from_readme():
+    """The IPv4 addresses and e-mail-like texts the README has: the page may show those."""
     try:
         text = (ROOT / "README.md").read_text()
     except OSError:
@@ -135,6 +150,7 @@ def allowed_from_readme():
 
 
 def privacy(name, text, ok_ips, ok_mails):
+    """Reports addresses and e-mail-like texts in the page's text that the README doesn't have."""
     for ip in re.findall(r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])", text):
         if ip in ok_ips:
             continue

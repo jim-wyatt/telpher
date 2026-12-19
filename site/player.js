@@ -7,6 +7,11 @@
  *
  * Until the first picture is drawn the page keeps its still, and it goes back
  * to it if anything fails to load. Files are data: they only become pixels.
+ *
+ * Plain JavaScript without libraries, loaded by site/index.html; build.py
+ * copies it into _site/ with the recordings (made by site/demo/record.sh).
+ * Every pixel is computed here into one ImageData and then copied to the
+ * canvas, much as the Tab5 writes its frame buffer.
  */
 'use strict';
 
@@ -61,6 +66,8 @@
     for (let j = y; j < y + h; j++) px.fill(p, j * W + x, j * W + x + w);
   }
 
+  // One character cell c ({ ch, fg, bg, attr }) at pixel x, y in font f, as
+  // render_cell() in main/render.c draws it. cursor: 0 or one of the shapes.
   function drawCell(f, x, y, c, cursor) {
     const [fg, bg] = cursor === BLOCK ? [c.bg, c.fg] : [c.fg, c.bg];
     // Double width needs no rule of its own: the left cell has the character,
@@ -108,6 +115,8 @@
     return loaded.get(url);
   }
 
+  // The glyph tables of one font: { w, h, regular, bold }, each a Map from
+  // character to its bytes. build.py deflated the file, so it is inflated first.
   async function readFont(response) { // format: tools/make_term_font.py, deflated
     const plain = response.body.pipeThrough(new DecompressionStream('deflate'));
     const d = new DataView(await new Response(plain).arrayBuffer());
@@ -122,7 +131,7 @@
   /* ---- Playing --------------------------------------------------------------- */
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const want = { scene: 'vim', size: 1 }; // what the buttons say
-  let show = null; // what is on the canvas: { cast, font, x0, colors, cells, cursor, next }
+  let show = null; // what is on the canvas: { scene, cast, font, x0, colors, cells, at, next }
   let paused = reduced.matches, inView = false, timer = 0;
 
   // Draws frame show.next: only the cells that changed, as the Tab5 does.

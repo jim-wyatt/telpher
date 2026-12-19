@@ -1,5 +1,11 @@
 /*
  * Which time from the network the clock may take (see clock_rule.h).
+ *
+ * Plain C with no ESP-IDF calls, so test/run.sh checks it on the PC. net.c
+ * calls clock_judge() and clock_moved() for each answer of the time server.
+ * Times are seconds since 1970 in int64_t, and the trap is overflow: the
+ * network's time, the clock's and what was saved may be wildly apart or
+ * damaged, so differences go through distance(), which can't overflow.
  */
 #include "clock_rule.h"
 
@@ -48,6 +54,7 @@ static int64_t day_number(int y, int m, int d)
     return era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
 }
 
+// n decimal digits at p as a number; -1 if one of them isn't a digit.
 static int digits(const char *p, int n)
 {
     int v = 0;

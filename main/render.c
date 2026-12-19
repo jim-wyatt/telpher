@@ -1,9 +1,22 @@
+/*
+ * Drawing character cells into the frame buffer (see render.h).
+ *
+ * A font file holds 16 levels of grey per pixel, not just on and off: edges
+ * of letters get a shade between the text and the background colour
+ * ("anti-aliasing"), which makes small letters much easier to read. Used by
+ * screen.c on the Tab5, and by test/host_test.c to draw PNG pictures on the PC.
+ */
 #include "render.h"
 
 #include <string.h>
 
+// Numbers in the font file are 16 bits, low byte first.
 static uint16_t rd16(const uint8_t *p) { return p[0] | p[1] << 8; }
 
+// The layout: "T5FN0001", width, height, number of regular and of bold glyphs,
+// then their code points (sorted, so they can be searched), then the glyphs.
+// Each glyph is stored column by column, two pixels to a byte (4 bits each),
+// which is the order the sideways drawing below needs.
 bool font_open(font_t *f, const uint8_t *d) // format: tools/make_term_font.py
 {
     if (memcmp(d, "T5FN0001", 8) != 0) return false;
@@ -30,6 +43,8 @@ static int find(const uint8_t *cps, int n, uint32_t cp) // binary search, -1 if 
     return -1;
 }
 
+// The picture of one character: the bold one if there is one, else the
+// regular one, else the "unknown character" sign. NULL: nothing to draw (blank).
 static const uint8_t *glyph(const font_t *f, uint32_t cp, bool bold)
 {
     if (cp == ' ' || cp == 0xa0) return NULL;
@@ -48,7 +63,7 @@ static const uint16_t *blend_table(uint16_t fg, uint16_t bg)
 {
     static struct { uint32_t key; uint16_t t[16]; } cache[16];
     const uint32_t key = ((uint32_t)fg << 16 | bg) ^ 1; // ^1: an all-zero entry isn't a hit for black on black
-    unsigned slot = (key * 2654435761u) >> 28;
+    unsigned slot = (key * 2654435761u) >> 28; // a quick hash: the top 4 bits pick one of 16 slots
     if (cache[slot].key != key) {
         for (int a = 0; a < 16; a++) {
             int r = ((fg >> 11) * a + (bg >> 11) * (15 - a) + 7) / 15;
@@ -76,6 +91,8 @@ void render_fill(uint16_t *fb, bool flip, int x, int y, int w, int h, uint16_t c
     }
 }
 
+// The inner loop writes neighbouring pixels of the frame buffer one after the
+// other: one glyph column is one run along a row of the portrait panel.
 void render_cell(uint16_t *fb, bool flip, const font_t *f, int x, int y, const cell_t *c, int cursor)
 {
     uint16_t fg = c->fg, bg = c->bg;
@@ -100,6 +117,9 @@ void render_cell(uint16_t *fb, bool flip, const font_t *f, int x, int y, const c
     if (cursor == 3) render_fill(fb, flip, x, y, 2, f->h, c->fg);
 }
 
+// UTF-8 uses 1 to 4 bytes per character: the first byte says how many follow,
+// and each that follows starts with the bits 10. See render.h for what counts
+// as broken.
 uint32_t render_utf8(const char **s)
 {
     const unsigned char *p = (const unsigned char *)*s;

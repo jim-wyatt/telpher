@@ -14,6 +14,12 @@
  *   vault.c      the private keys, behind a passphrase if you set one
  *   vpn.c        the WireGuard tunnel
  *   update.c     new versions of this app, over SSH
+ *
+ * The files that use ESP-IDF include this header, so it is the map of who
+ * calls whom. The plain C files that are also built on the PC for the tests
+ * (term.c, render.c, keymap.c, clock_rule.c, statusbar.c, manifest.c) don't:
+ * each has a small header of its own. So do vault.c, ping.c, vpn.c and update.c.
+ * docs/how-it-works.md has the same list with more words, and the reasons.
  */
 #pragma once
 
@@ -25,10 +31,10 @@
 #include "term.h"
 
 /* ---- keyboard.c --------------------------------------------------------- */
-void keyboard_start(void);
-bool keyboard_present(void);
-// Next key, waiting up to timeout_ms. Scrolling, font size and brightness
-// keys are handled inside and never returned.
+void keyboard_start(void);                // the tasks for the keyboard and for USB typing
+bool keyboard_present(void);              // the Tab5 Keyboard answers now
+// Next key, waiting up to timeout_ms; false: none came. Scrolling, font size and
+// brightness keys are handled inside and never returned.
 bool keys_get(key_event_t *k, uint32_t timeout_ms);
 uint32_t keys_idle_ms(void);              // since the last key, from the keyboard or over USB
 // The lock screen: while on, keys go only to keys_get_locked(), never to the
@@ -41,33 +47,35 @@ bool keys_usb_on(void);
 void keys_usb(bool on);                   // also remembered
 
 /* ---- screen.c ----------------------------------------------------------- */
-bool screen_start(void);
+bool screen_start(void);                  // false: the display could not be started
 bool screen_font_step(int step);          // -1 / +1; false at the end of the list
 void screen_flip(void);                   // turn the picture by 180 degrees
 int screen_brightness(int delta);         // returns the new value in percent
 void status_left(const char *text);       // left side of the status bar
-const char *screen_font_name(void);
+const char *screen_font_name(void);       // "small", "medium" or "large"
 // Hide the console behind these lines of text (separated by \n), centred. NULL:
 // show it again. A session goes on running underneath; the picture is not drawn.
 void screen_cover(const char *text);
 
 /* ---- net.c -------------------------------------------------------------- */
+// The Wi-Fi radio is a second chip, the ESP32-C6; net.c hides that. Names have
+// room for 32 bytes, the most Wi-Fi allows, and the address for "255.255.255.255".
 typedef enum { NET_OFF, NET_STARTING, NET_IDLE, NET_JOINING, NET_UP, NET_FAILED } net_state_t;
 typedef struct {
     net_state_t state;
     char ssid[33], ip[16];
-    int rssi;
+    int rssi;                             // signal strength in dBm: -50 strong, -80 weak
 } net_info_t;
 typedef struct { char ssid[33]; int rssi, channel; bool open, wifi6; } net_ap_t;
 
-void net_start(void);
-net_info_t net_info(void);
-bool net_wait_up(uint32_t timeout_ms);
-int net_scan(net_ap_t *out, int max);     // blocks about 3 s; -1 on error
+void net_start(void);                     // starts the radio; joining goes on in a task
+net_info_t net_info(void);                // a copy of the state now
+bool net_wait_up(uint32_t timeout_ms);    // false: no Wi-Fi in that time, or none to wait for
+int net_scan(net_ap_t *out, int max);     // how many found; blocks about 3 s; -1 on error
 bool net_join(const char *ssid, const char *pass); // blocks; remembers the network if it works. pass NULL: the remembered one
 const char *net_problem(void);            // why joining failed, in words
 #define NET_MAX_SAVED 8
-int net_saved(char out[][33]);            // names of remembered networks, newest first
+int net_saved(char out[][33]);            // names of remembered networks, newest first; how many
 bool net_is_saved(const char *ssid);
 void net_forget(const char *ssid);
 // A network time that was not used because it is too far from the clock,
@@ -82,15 +90,17 @@ clock_verdict_t net_time_news(int64_t *net, int64_t *then);
 void wifi_screen(void);                   // full-screen settings; returns when left
 
 /* ---- board.c ------------------------------------------------------------ */
-void board_init(void);
+void board_init(void);                    // first thing at start: settings, clock, charger
 bool board_settings_were_reset(void);     // NVS had to be erased at this start
 void board_log_stacks(const char *when);  // log each task's unused stack
 typedef struct { bool valid, charging, usb; float volts, amps; int percent; } battery_t;
-battery_t board_battery(void);
+battery_t board_battery(void);            // valid false: no battery, or it could not be read
 void board_clock_from_network(void);      // after SNTP: also set the RTC
-void board_set_tz(const char *tz);
+void board_set_tz(const char *tz);        // POSIX TZ string, e.g. "UTC0"; also saved
 
-// Settings in NVS. Strings; get returns false (and "") if not set.
+// Settings in NVS (ESP-IDF's key-value store in flash, kept over restarts and power
+// cuts). ns is the group ("namespace"), key the name: 15 characters at most each.
+// Values are strings; get returns false (and "") if not set.
 // Telpher's own settings. The group has the project's first name: a Tab5 that
 // is updated must find its settings where they were.
 #define MY_SETTINGS "cyberdeck"
@@ -99,17 +109,21 @@ bool setting_set(const char *ns, const char *key, const char *value); // NULL: e
 // Is there such a setting, even one that setting_get() can't read (too long,
 // another type, flash trouble)? False only when it is certainly not there.
 bool setting_exists(const char *ns, const char *key);
+// Numbers, in MY_SETTINGS only. get: fallback if not set.
 int setting_get_int(const char *key, int fallback);
 void setting_set_int(const char *key, int value);
 void setting_purge(const char *ns);        // overwrite what was erased there before: it stays readable otherwise
+// Calls fn for each string setting in ns (those up to 109 characters).
 void setting_each(const char *ns, void (*fn)(const char *key, const char *value));
 
 /* ---- shell.c ------------------------------------------------------------ */
-void shell_task(void *arg);
+void shell_task(void *arg);               // the console's task (made in main.c); never returns
 bool shell_running(void);                 // the console has started
 // Make sure the keys can be used, asking for the passphrase if there is one.
 // For what decides whom to trust (updates, host keys). false: not unlocked.
 bool shell_unlock(void);
+// printf() to the screen, from the shell's task only. The attribute lets the
+// compiler check the arguments against the format, as for printf().
 void con_printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 // Ask for a line. mask: show nothing while typing. false: Ctrl+C / Ctrl+D,
 // or questions are off.
@@ -137,17 +151,19 @@ ssh_result_t ssh_run(const ssh_target_t *t, const char *command);
 // piece. SSH_ENDED: all of it; SSH_FAILED: the command failed, take() said no
 // or Ctrl+C was pressed; SSH_LOST: the connection broke off or fell silent.
 ssh_result_t ssh_fetch(const ssh_target_t *t, const char *command, bool (*take)(void *ctx, const void *data, size_t n), void *ctx);
-void ssh_show_key(void);                  // this board's public key
-void ssh_new_key(void);
-void ssh_forget_host(const char *host, int port);
+void ssh_show_key(void);                  // this board's public key (made the first time)
+void ssh_new_key(void);                   // replace it with a new one, and show that
+void ssh_forget_host(const char *host, int port); // the next connection asks about its key again
 bool ssh_pin_host(const char *host, int port, const char *type, const char *key); // only this key from now on
 bool ssh_unpin_host(const char *host, int port);   // false: it wasn't pinned
-bool ssh_pinned(const char *host, int port);
+bool ssh_pinned(const char *host, int port); // true: a key is pinned, only that one is taken
 
 // "[user@]host[:port]" or a saved name, and its network is up. Explains if not.
 bool shell_target(const char *arg, ssh_target_t *t);
 bool shell_parse_target(const char *arg, ssh_target_t *t); // the same without the network
 
+// Colours for con_printf(): ANSI escape sequences that the terminal (term.c)
+// understands. C_0 goes back to normal.
 #define C_DIM "\x1b[2m"
 #define C_ERR "\x1b[91m"
 #define C_OK  "\x1b[92m"

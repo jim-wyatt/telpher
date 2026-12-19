@@ -12,6 +12,10 @@
  *   Ctrl, Alt   as on any keyboard
  *   Ctrl+Alt with + - (font size), up/down (brightness), Del (drop the SSH
  *   connection): handled by Telpher itself
+ *
+ * The keyboard only says which key went down or up, so all of this state lives
+ * here: which modifiers are held, Shift taps, which key repeats. keyboard.c
+ * feeds the events in (see keymap.h).
  */
 #include "keymap.h"
 
@@ -20,8 +24,9 @@
 #define DOUBLE_TAP_MS   400
 
 #define K(code) (0x8000 | (code))        // a key_code_t instead of a character
-enum { M_SYM = 0xf001, M_SHIFT, M_CTRL, M_ALT };
+enum { M_SYM = 0xf001, M_SHIFT, M_CTRL, M_ALT }; // modifier keys
 
+// What each key position gives, laid out as on the keyboard itself.
 static const uint16_t BASE[KB_ROWS][KB_COLS] = {
     {K(KEY_ESC), '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '+', K(KEY_DEL)},
     {'`', '!', '@', '#', '$', '%', '^', '&', '*', '(', ')', '[', ']', '\\'},
@@ -46,6 +51,10 @@ static int s_held = -1;                  // position of the repeating key
 static key_event_t s_held_event;
 static uint32_t s_repeat_at;
 
+// Shift (Aa) is more than a modifier: held, it works as usual; a short tap
+// makes the next letter a capital; two taps in a row turn caps lock on, and one
+// more tap turns it off. s_shift_used tells a hold (other keys were pressed
+// meanwhile) from a tap.
 static void shift_key(bool pressed, uint32_t now)
 {
     s_shift_down = pressed;
@@ -66,6 +75,7 @@ static void shift_key(bool pressed, uint32_t now)
     s_shift_tap_ms = now;
 }
 
+// The key at (row, col), with the modifiers and Shift state now in force.
 static key_event_t translate(int row, int col)
 {
     uint16_t v = s_sym && SYM[row][col] ? SYM[row][col] : BASE[row][col];
@@ -119,6 +129,8 @@ bool keymap_event(int row, int col, bool pressed, uint32_t now, key_event_t *out
 
 bool keymap_repeat(uint32_t now, key_event_t *out)
 {
+    // The cast to a signed difference keeps this right when the millisecond
+    // clock wraps around (after about 49 days).
     if (s_held < 0 || (int32_t)(now - s_repeat_at) < 0) return false;
     *out = s_held_event;
     s_repeat_at = now + REPEAT_RATE_MS;

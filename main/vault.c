@@ -4,11 +4,22 @@
  *
  *   passphrase --Argon2id--> key --opens--> data key --opens--> the two secrets
  *
+ * Argon2id turns a passphrase into a key. It is slow on purpose and needs a lot
+ * of memory, so each guess costs an attacker real time and money too. A random
+ * "salt" stored with it makes the same passphrase give another key on another
+ * Tab5, so nothing can be worked out in advance.
+ *
+ * ChaCha20-Poly1305 encrypts, and adds a 16-byte tag that proves nothing was
+ * changed: the wrong key, or a single flipped bit, and opening fails instead of
+ * giving garbage. Each sealing uses a new random "nonce" (number used once),
+ * stored in front of the encrypted text.
+ *
  * The data key is random and never changes while there is a passphrase. A new
  * passphrase therefore replaces one setting only, and there is no moment at
  * which a power cut could lose the keys.
  *
- * Settings, in NVS namespace "vault":
+ * Settings, in NVS namespace "vault" (NVS is ESP-IDF's key-value store in a
+ * flash partition of its own; board.c has setting_get() and setting_set()):
  *   lock       the data key, encrypted, and how to get from the passphrase to it.
  *              If it exists, there is a passphrase: also if it can't be read.
  *   fails      wrong guesses since the last right one, for the waiting time
@@ -16,6 +27,14 @@
  * Without a passphrase they are where they always were: ssh/key and vpn/priv.
  *
  * Both tasks that need a secret (shell, vpn) come through here: s_mutex.
+ * (A task is a FreeRTOS thread. A mutex lets only one task at a time past
+ * pthread_mutex_lock(); ESP-IDF offers the POSIX pthread calls on top of
+ * FreeRTOS, and they work on the PC too, for the test.)
+ *
+ * Works with: vault.h (the interface), board.c (the settings store), ssh.c and
+ * vpn.c (the two secrets), shell.c (the `passphrase` and `lock` commands).
+ * test/vault.sh builds this file on the PC. docs/how-it-works.md:
+ * "Passphrase".
  */
 #include "vault.h"
 
@@ -34,6 +53,8 @@
 // 32 MB of PSRAM in all, and the screen, Wi-Fi and SSH need theirs, so more
 // than 16 MB can't be had: the passes are what can still be raised. Three of
 // them take the Tab5 about 3.3 seconds (two took 2.2; 8 MB and 3 passes: 1.6).
+// (PSRAM is the large, slower RAM chip next to the processor; the chip's own
+// RAM is well under 1 MB. ESP-IDF puts big allocations like this one there.)
 // The lock keeps format number 1, and an older version of this app, which
 // accepts up to 10 passes, can still read it: going back after an update must
 // not leave the keys locked for good.
@@ -55,6 +76,7 @@ static int64_t now_seconds(void)
 }
 #endif
 
+// Sizes in bytes, from libsodium: nonce 12, tag 16, key 32.
 #define NONCE crypto_aead_chacha20poly1305_ietf_NPUBBYTES
 #define TAG   crypto_aead_chacha20poly1305_ietf_ABYTES
 #define KEY   crypto_aead_chacha20poly1305_ietf_KEYBYTES
@@ -63,6 +85,9 @@ static int64_t now_seconds(void)
 static const struct { const char *ns, *key; } SECRETS[] = {{"ssh", "key"}, {"vpn", "priv"}};
 #define N_SECRETS (sizeof(SECRETS) / sizeof(SECRETS[0]))
 
+// The stored "lock": how the passphrase was stretched (format, passes, memory,
+// salt), then the data key sealed with the result. The fields in front of
+// `sealed` are also sealed in as `about`, so changing them breaks the seal.
 typedef struct {
     uint8_t version, passes, mem_mb, zero;
     uint8_t salt[crypto_pwhash_argon2id_SALTBYTES];
@@ -71,8 +96,8 @@ typedef struct {
 #define LOCK_HEADER offsetof(lock_t, sealed)
 
 static pthread_mutex_t s_mutex = PTHREAD_MUTEX_INITIALIZER;
-static bool s_open;
-static uint8_t s_data_key[KEY];
+static bool s_open;             // the data key is in RAM: secrets can be read
+static uint8_t s_data_key[KEY]; // valid only while s_open
 
 /* ---- Encryption ---------------------------------------------------------------- */
 // `about` says what it is: a sealed text only opens as what it was made for.
@@ -82,12 +107,14 @@ static void seal(const uint8_t key[KEY], const void *about, size_t about_len, co
     crypto_aead_chacha20poly1305_ietf_encrypt(out + NONCE, NULL, in, n, about, about_len, NULL, out, key);
 }
 
+// False if the key is wrong or anything was changed; out is then not to be used.
 static bool unseal(const uint8_t key[KEY], const void *about, size_t about_len, const uint8_t *in, size_t n, void *out)
 {
     return n >= NONCE + TAG &&
            crypto_aead_chacha20poly1305_ietf_decrypt(out, NULL, NULL, in + NONCE, n - NONCE, about, about_len, in, key) == 0;
 }
 
+// Argon2id: passphrase and salt -> key. This is the slow part, seconds.
 static bool stretch(const char *passphrase, const lock_t *l, uint8_t key[KEY])
 {
     return crypto_pwhash_argon2id(key, KEY, passphrase, strlen(passphrase), l->salt, l->passes, (size_t)l->mem_mb << 20,
@@ -95,6 +122,8 @@ static bool stretch(const char *passphrase, const lock_t *l, uint8_t key[KEY])
 }
 
 /* ---- What is stored -------------------------------------------------------------- */
+// Settings hold text, so binary data is stored in base64. The limits on passes
+// and memory keep a damaged or planted lock from asking for the impossible.
 static bool read_lock(lock_t *l)
 {
     char b64[sodium_base64_ENCODED_LEN(sizeof(lock_t), sodium_base64_VARIANT_ORIGINAL)];
@@ -116,6 +145,8 @@ static bool lock_damaged(void) // there is one, and it can't be read
 
 static void name_of(const char *ns, const char *key, char out[16]) { snprintf(out, 16, "%s.%s", ns, key); }
 
+// Seals one secret with the data key under "vault/<ns>.<key>". Its own name is
+// sealed in, so the SSH key can't be swapped in for the WireGuard key.
 static bool store(const uint8_t data_key[KEY], const char *ns, const char *key, const char *value)
 {
     static uint8_t raw[NONCE + SECRET_MAX + TAG];
@@ -129,6 +160,7 @@ static bool store(const uint8_t data_key[KEY], const char *ns, const char *key, 
     return setting_set("vault", name, b64);
 }
 
+// The other way: reads and opens what store() wrote.
 static secret_t fetch(const uint8_t data_key[KEY], const char *ns, const char *key, char *out, size_t cap)
 {
     static uint8_t raw[NONCE + SECRET_MAX + TAG];
@@ -147,6 +179,9 @@ static secret_t fetch(const uint8_t data_key[KEY], const char *ns, const char *k
     return SECRET_OK;
 }
 
+// Makes a new lock for this passphrase: new salt, today's cost, the same
+// data key. sodium_memzero() wipes the key: a plain memset() before a variable
+// goes out of use may be left out by the compiler.
 static bool write_lock(const char *passphrase, const uint8_t data_key[KEY])
 {
     lock_t l = {.version = 1, .passes = LOCK_PASSES, .mem_mb = LOCK_MEM_MB};
@@ -181,6 +216,8 @@ static bool remove_readable(const uint8_t data_key[KEY])
 }
 
 /* ---- Secrets ----------------------------------------------------------------------- */
+// Without a passphrase these are plain settings; with one, they go through the
+// data key, and nothing can be read or written while it is locked.
 secret_t secret_get(const char *ns, const char *key, char *out, size_t cap)
 {
     pthread_mutex_lock(&s_mutex);
@@ -250,6 +287,7 @@ static void fails_store(unsigned n)
     setting_set("vault", "fails", n ? t : NULL);
 }
 
+// Doubles with each wrong guess, up to WAIT_MAX_S.
 static unsigned wait_after(unsigned fails) { return fails == 0 ? 0 : fails > 5 ? WAIT_MAX_S : 1U << fails; } // 2, 4, 8, 16, 32, 60
 
 unsigned vault_wait_seconds(void)
@@ -295,6 +333,9 @@ bool vault_unlock(const char *passphrase)
     return ok;
 }
 
+// No passphrase yet: make a data key, seal both secrets with it, then write the
+// lock, and only then delete the readable copies. Already one: write a new
+// lock for the same data key, the secrets stay as they are.
 bool vault_protect(const char *passphrase)
 {
     const size_t len = strlen(passphrase);
@@ -323,6 +364,7 @@ bool vault_protect(const char *passphrase)
     return ok;
 }
 
+// The passphrase goes, and with it everything sealed. The caller holds s_mutex.
 static bool drop_lock(void)
 {
     bool ok = setting_set("vault", "lock", NULL); // first: without it the rest is unreadable anyway
@@ -339,6 +381,7 @@ static bool drop_lock(void)
     return ok;
 }
 
+// Copies the secrets back to where they are readable, then drops the lock.
 bool vault_off(void)
 {
     static char value[SECRET_MAX + 1];

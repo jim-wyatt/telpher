@@ -5,6 +5,10 @@
 # "demo" holding only a copy of main/render.c, so nothing about this machine
 # can get into a recording. The six recordings run at the same time; they
 # share nothing (own folder, own tmux socket, own build folder).
+# How: test/run.sh cast runs the program in a pseudo terminal through
+# test/host_test.c, which records every change of the screen as JSON.
+# Needs vim and tmux. Afterwards run site/demo/check_casts.py, which looks for
+# anything private in the frames, and `uv run site/build.py` to see them.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; root="$here/../.."
 out="$root/site/casts"; mkdir -p "$out"
