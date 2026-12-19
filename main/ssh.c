@@ -115,8 +115,9 @@ static ssh_key load_key(bool create)
     char *out = NULL;
     // libssh 0.12 replaced ssh_pki_generate() (still there, but deprecated); the
     // PC tests link the system's libssh, which may be older.
-#if defined(LIBSSH_VERSION_INT) && LIBSSH_VERSION_INT >= 0x000c00 // 0.12.0, as SSH_VERSION_INT() makes it
-    if (ssh_pki_generate_key(SSH_KEYTYPE_ED25519, NULL, &key) != SSH_OK) return NULL; // NULL: the defaults
+    // 0x000c00 is 0.12.0, as SSH_VERSION_INT() makes it; NULL means the defaults.
+#if defined(LIBSSH_VERSION_INT) && LIBSSH_VERSION_INT >= 0x000c00
+    if (ssh_pki_generate_key(SSH_KEYTYPE_ED25519, NULL, &key) != SSH_OK) return NULL;
 #else
     if (ssh_pki_generate(SSH_KEYTYPE_ED25519, 0, &key) != SSH_OK) return NULL;
 #endif
