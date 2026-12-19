@@ -30,6 +30,7 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 
 ### Fixed
 
+- `auto` waited 32 s once between tries, after 16 s, before it settled at its longest wait of 30 s.
 - A lock screen text with more lines than the screen has rows would have been drawn starting above
   the first row, into memory in front of the screen's cells. The lock screen's own texts have five
   lines at most, so this could not happen yet; now the first lines are shown, from the top.
