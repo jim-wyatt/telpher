@@ -1633,6 +1633,9 @@ static void test_auto(void)
     shell("auto pc" ENTER);
     CHECK("auto NAME connects at once", saw("Connects to") && saw("Connecting to pc by itself") &&
                                             s_runs == 1 && !strcmp(s_ran.label, "u@pc"));
+    CHECK("auto: says the session ended, and how to start again",
+          saw("Stopped connecting by itself") && saw("the session ended without an error") &&
+              saw("starts it again"));
     shell("auto" ENTER); // the start connects, from now on
     CHECK("auto: shows the host, doesn't connect again", saw("Connects to") && s_runs == 2);
     s_flash_broken = true;
@@ -1688,12 +1691,13 @@ static void test_auto(void)
     autosave();
     s_results[0] = SSH_LOST;
     shell("x");
-    CHECK("auto: a key while it waits stops it", s_runs == 1);
+    CHECK("auto: a key while it waits stops it", s_runs == 1 && saw("a key was pressed"));
     reset();
     autosave();
     s_results[0] = SSH_REFUSED;
     shell("");
-    CHECK("auto: refused, no more tries", s_runs == 1 && s_nwaits == 1 && s_waits[0] == 1000);
+    CHECK("auto: refused, no more tries",
+          s_runs == 1 && s_nwaits == 1 && s_waits[0] == 1000 && saw("the server refused"));
     reset();
     autosave();
     s_results[0] = SSH_SIGNATURE_REFUSED;
@@ -1714,7 +1718,7 @@ static void test_auto(void)
     s_quiet_ms = 41000;
     shell("");
     CHECK("auto: no known network after 40 s: the Wi-Fi screen",
-          s_wifi_screens == 1 && s_runs == 0);
+          s_wifi_screens == 1 && s_runs == 0 && saw("no Wi-Fi it knows"));
     reset();
     autosave();
     s_net.state = NET_IDLE;
@@ -1727,7 +1731,7 @@ static void test_auto(void)
     s_net.state = NET_FAILED;
     s_quiet_ms = 200;
     shell("");
-    CHECK("auto: the Wi-Fi chip failed", s_runs == 0);
+    CHECK("auto: the Wi-Fi chip failed", s_runs == 0 && saw("the Wi-Fi chip did not start"));
     reset();
     autosave();
     s_net.state = NET_JOINING;

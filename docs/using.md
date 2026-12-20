@@ -198,6 +198,8 @@ are refused (`The user name can have 32 characters at most.`), not cut short.
 knows no network in range after 40 seconds, it opens the Wi-Fi screen. A refused login, or a server whose key
 doesn't match, ends it too: it would not help to try again. After a drop it tries again after 2 seconds, then less and
 less often, up to about every 30. **Any key stops it while it waits**, and you are at the console. `auto off` ends this.
+Whenever it stops, it says why and when (`Stopped connecting by itself at 02:54 UTC: a key was pressed.`), so a Tab5
+found at its console later tells what put it there.
 A session that ends without an error, such as `exit` after a command that worked, returns to the console. One that ends with
 an error counts as a drop: `exit` after a failed command, too, and so does a program like Claude
 Code that the server restarts. Then a key at the "Connecting" line takes you to the console.

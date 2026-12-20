@@ -682,6 +682,24 @@ static bool key_within(uint32_t ms)
     return keys_get(&k, ms);
 }
 
+static char *harmless(char *s); // below, with the host list
+
+// Says why `auto` stopped, and when: a Tab5 found at its console hours later
+// should tell whether a key, the server or the network put it there. No time
+// before the clock is set: it would say 1970.
+static void auto_stopped(const char *name, const char *why)
+{
+    char at[24] = "", n[16];
+    const time_t now = time(NULL);
+    struct tm tm;
+    if (now >= 1767225600 && localtime_r(&now, &tm)) // 2026-01-01: later than this firmware
+        strftime(at, sizeof(at), " at %H:%M %Z", &tm);
+    snprintf(n, sizeof(n), "%s", name);
+    con_printf(C_DIM "Stopped connecting by itself%s: %s." C_0 " " C_HI "auto %s" C_0
+                     " starts it again.\n",
+               at, why, harmless(n));
+}
+
 // Connect to the host chosen with `auto`, and again whenever the connection
 // drops or the session there breaks off (its computer or service restarts).
 // Returns when you end the session, press a key while it is waiting, or
@@ -698,11 +716,20 @@ static void auto_session(void)
         con_printf("\n" C_DIM "Connecting to %s by itself. Any key: stop and use the console." C_0 "\n", name);
         const int64_t t0 = esp_timer_get_time();
         while (net_info().state != NET_UP || (vpn_covers(t.host) && vpn_state() != VPN_UP)) {
-            if (key_within(200)) return;
-            if (net_info().state == NET_FAILED) return;
+            if (key_within(200)) {
+                auto_stopped(name, "a key was pressed");
+                return;
+            }
+            if (net_info().state == NET_FAILED) {
+                auto_stopped(name, "the Wi-Fi chip did not start");
+                return;
+            }
             if (net_info().state == NET_IDLE && esp_timer_get_time() - t0 > 40000000) { // no network we know
                 wifi_screen();
-                if (net_info().state != NET_UP) return;
+                if (net_info().state != NET_UP) {
+                    auto_stopped(name, "no Wi-Fi it knows");
+                    return;
+                }
             }
         }
         wait_while_locked(); // the key is needed
@@ -710,9 +737,19 @@ static void auto_session(void)
         const ssh_result_t r = ssh_run(&t, NULL);
         board_log_stacks("after ssh");
         // A refused signature won't change by trying again (see app.h): like a refusal
-        if (r == SSH_ENDED || r == SSH_REFUSED || r == SSH_SIGNATURE_REFUSED) return;
+        if (r == SSH_ENDED) {
+            auto_stopped(name, "the session ended without an error");
+            return;
+        }
+        if (r == SSH_REFUSED || r == SSH_SIGNATURE_REFUSED) {
+            auto_stopped(name, "the server refused");
+            return;
+        }
         if (esp_timer_get_time() - t0 > 60000000) wait = 2; // it had worked for a while: try again soon
-        if (key_within(wait * 1000)) return;
+        if (key_within(wait * 1000)) {
+            auto_stopped(name, "a key was pressed");
+            return;
+        }
     }
 }
 
