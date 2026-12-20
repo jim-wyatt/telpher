@@ -6,6 +6,12 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 
 ## [Unreleased]
 
+### Added
+
+- When `auto` stops, it says why and when, so a Tab5 found at its console later tells what put it there:
+  `Stopped connecting by itself at 02:54 UTC: a key was pressed. auto hub starts it again.` The reasons are a
+  key, a session that ended without an error, a refused login, no Wi-Fi it knows, and a Wi-Fi chip that didn't start.
+
 ## [0.3.0] - 2026-12-19
 
 ### Added
