@@ -251,7 +251,13 @@ static void keyboard_task(void *arg)
 }
 
 /* ---- USB serial ------------------------------------------------------------ */
-static void print_line(const char *line, void *arg) { printf("|%s\n", line); }
+// One row of the screen dump. The computer on the cable decides how fast it
+// goes, so the lock can come on in the middle of it: look again for each row.
+// The row was read before this look, so it is from before the lock.
+static void print_line(const char *line, void *arg)
+{
+    if (!s_locked) printf("|%s\n", line);
+}
 
 static void wipe(uint8_t *p, int n) // a plain memset() at the end would be optimised away
 {
@@ -286,7 +292,8 @@ static void serial_task(void *arg)
                     screen_status_text(bar, sizeof(bar));
                     printf("--- screen\n");
                     term_dump_text(print_line, NULL);
-                    printf("--- status %s\n--- end\n", bar);
+                    if (!s_locked) printf("--- status %s\n", bar);
+                    printf("--- end\n");
                     fflush(stdout);
                 }
                 continue;

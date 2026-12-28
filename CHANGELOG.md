@@ -19,6 +19,10 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   power goes after it, the next start finishes the job.
 - Wrong guesses of the passphrase that can't be counted, because the settings memory is full or failed, each wait
   60 seconds, also after a restart. Before, switching off and on gave the next guess at once.
+- While the keys are locked, saying yes to a new server's key counts for that connection only. It used to be saved
+  without the passphrase, so someone at the console could make the Tab5 trust a server of their own later.
+- A screen dump over USB (Ctrl+T) stops when the Tab5 locks itself in the middle of it. A computer that read it
+  slowly could still get the rest of the screen, also what a session printed after the lock.
 
 ## [0.3.0] - 2026-12-19
 
