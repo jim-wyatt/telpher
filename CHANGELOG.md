@@ -12,6 +12,14 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   `Stopped connecting by itself at 02:54 UTC: a key was pressed. auto hub starts it again.` The reasons are a
   key, a session that ended without an error, a refused login, no Wi-Fi it knows, and a Wi-Fi chip that didn't start.
 
+### Security
+
+- `passphrase off` can't leave readable keys next to a passphrase any more. A power cut in the middle used to: the
+  Tab5 started locked, with copies of the keys in flash that needed no passphrase. Now one write decides; if the
+  power goes after it, the next start finishes the job.
+- Wrong guesses of the passphrase that can't be counted, because the settings memory is full or failed, each wait
+  60 seconds, also after a restart. Before, switching off and on gave the next guess at once.
+
 ## [0.3.0] - 2026-12-19
 
 ### Added
