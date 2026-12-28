@@ -19,7 +19,8 @@
  *      the other key's
  *   4  vault_unlock() with either passphrase
  *   5  secret_get() into a buffer of any size, and the state calls
- *   6  time passes (the waiting time after wrong guesses)
+ *   6  time passes (the waiting time after wrong guesses), or a restart, also one
+ *      that finds the data key of a `passphrase off` a power cut stopped
  *   7  vault_lock(), vault_off(), vault_forget(), vault_protect(), secret_set()
  *   8  the flash is full from the next write on, or no longer
  * Argon2id is replaced by a quick hash of the same inputs: it is not what is
@@ -113,7 +114,7 @@ bool setting_set(const char *ns, const char *key, const char *value)
     if (s_full) return false;
     if (value && strlen(value) >= sizeof(s_set[0].value)) return false;
     put(ns, key, value);
-    if (value && !strcmp(ns, "vault") && strcmp(key, "fails")) {
+    if (value && !strcmp(ns, "vault") && strcmp(key, "fails") && strcmp(key, "off")) {
         char name[40];
         if (!strcmp(key, "lock") && s_pass_given < 0)
             __builtin_trap(); // a lock, but without a passphrase
@@ -185,8 +186,8 @@ static const char *text(size_t max)
 static const struct {
     const char *ns, *key;
 } SETTINGS[] = {
-    {"vault", "lock"},  {"vault", "ssh.key"}, {"vault", "vpn.priv"},
-    {"vault", "fails"}, {"ssh", "key"},       {"vpn", "priv"},
+    {"vault", "lock"}, {"vault", "ssh.key"}, {"vault", "vpn.priv"}, {"vault", "fails"},
+    {"ssh", "key"},    {"vpn", "priv"},      {"vault", "off"},
 };
 #define N_SETTINGS (sizeof(SETTINGS) / sizeof(SETTINGS[0]))
 static uint8_t s_true_key[KEY]; // the data key the vault was made with
@@ -239,6 +240,7 @@ static void start(void)
     s_open = false;
     memset(s_data_key, 0, sizeof(s_data_key));
     s_timed = false;
+    s_settled = false;
     s_not_before = 0;
     put("ssh", "key", PEM);
     put("vpn", "priv", WG);
@@ -340,7 +342,22 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             break;
         }
         case 5: get_one(byte() & 1, 1 + (byte() | (size_t)byte() << 8) % 800); break;
-        case 6: s_now += byte(); break;
+        case 6:
+            s_now += byte();
+            if (op & 0x20) {
+                char b64[sodium_base64_ENCODED_LEN(KEY, sodium_base64_VARIANT_ORIGINAL)];
+                sodium_bin2base64(b64, sizeof(b64), s_true_key, KEY,
+                                  sodium_base64_VARIANT_ORIGINAL);
+                put("vault", "off", b64);
+            }
+            if (op & 0x10) {
+                s_open = s_timed = s_settled = false;
+                memset(s_data_key, 0, sizeof(s_data_key));
+                vault_state(); // the first look after a start settles that
+                if (!s_full && value_of("vault", "off"))
+                    __builtin_trap(); // finished, undone or deleted
+            }
+            break;
         case 7: {
             const uint8_t what = byte();
             switch (what % 6) {

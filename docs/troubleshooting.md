@@ -110,7 +110,7 @@ for an Ed25519 host key, and open an issue with the server's SSH version.
 |---|---|
 | `Passphrase:` at start | You set one. Ctrl+C skips it (`locked` in the status bar). |
 | `That is not it.` | Wrong passphrase; asks again. |
-| `Wrong guesses make the next one wait: 8 s...` | After wrong guesses the next try has to wait 2, 4, 8 ... up to 60 seconds, also after a restart. Wait, then type it carefully (Caps Lock?). The right one resets it. |
+| `Wrong guesses make the next one wait: 8 s...` | After wrong guesses the next try has to wait 2, 4, 8 ... up to 60 seconds, also after a restart. Wait, then type it carefully (Caps Lock?). The right one resets it. If it is 60 seconds after every start, the count can't be saved: [Settings memory full](#settings-memory-full). |
 | The screen says only `Locked` and `Passphrase:` | `lock`, or 15 minutes (`lock after`) without a key press, locked the Tab5. Type the passphrase and Enter; a session that was open is still there. If you set no passphrase this can't happen. |
 | `There is no passphrase, so there is nothing to lock with.` | `lock` needs a passphrase: `passphrase set`. |
 | `usage: lock after MINUTES   (1 to 999) or   lock after off` | The pause has to be a whole number of minutes from 1 to 999, or `off`. |
