@@ -72,8 +72,10 @@ static esp_err_t wr(uint8_t reg, uint8_t v) { return i2c_master_transmit(s_dev, 
 
 // Hand on one key. The last argument of xQueueSend(), 0, means: don't wait
 // when the queue is full, drop the key. Better than stopping this task.
-static void push(const key_event_t *k)
+// usb: it came over the cable, so it is dropped once typing over USB is off.
+static void push(const key_event_t *k, bool usb)
 {
+    if (usb && !s_usb_on) return;
     s_last_key_ms = now_ms(); // any key counts as somebody being there, also scrolling
     switch (k->code) { // keys for the machine itself work everywhere, also during a session
     // Scrolling not while locked: in a program that reads the mouse it sends
@@ -97,8 +99,10 @@ static void push(const key_event_t *k)
         // the lock screen. The same at the unlock: it would stay in the lock
         // screen's queue, the first letter of the next passphrase. The send
         // never waits (0), so the mutex is held only for a moment.
+        // The same for USB switched off (keys_usb()): a key from the cable that
+        // got past the look above lands before the wipe there, not after it.
         xSemaphoreTake(s_route, portMAX_DELAY);
-        xQueueSend(s_locked ? s_lock_queue : s_queue, k, 0);
+        if (!usb || s_usb_on) xQueueSend(s_locked ? s_lock_queue : s_queue, k, 0);
         xSemaphoreGive(s_route);
     }
 }
@@ -168,9 +172,15 @@ bool keys_get_locked(key_event_t *k, uint32_t timeout_ms)
 
 bool keys_usb_on(void) { return s_usb_on; }
 
+// Off: keys from the cable that are still waiting go too. Otherwise a computer
+// on it could have typed `usb keys on` behind the `usb keys off` that you typed,
+// and the shell would run it next. Keys typed ahead on the keyboard go with them.
 bool keys_usb(bool on)
 {
+    xSemaphoreTake(s_route, portMAX_DELAY); // no key goes in between (push())
     s_usb_on = on;
+    if (!on) scrub(s_queue, 64);
+    xSemaphoreGive(s_route);
     return setting_set(MY_SETTINGS, "usb_keys", on ? NULL : "off");
 }
 
@@ -226,7 +236,7 @@ static void keyboard_task(void *arg)
             for (n = n > 32 ? 32 : n; ok && n > 0; n--) {
                 ok = rd(REG_KEY, &ev) == ESP_OK;
                 if (!ok || ev == 0xff) break;
-                if (keymap_event(ev >> 4 & 7, ev & 15, ev & 0x80, now_ms(), &k)) push(&k);
+                if (keymap_event(ev >> 4 & 7, ev & 15, ev & 0x80, now_ms(), &k)) push(&k, false);
             }
             ok = ok && wr(REG_INT_STATUS, 0) == ESP_OK;
             errors = ok ? 0 : errors + 1;
@@ -238,7 +248,7 @@ static void keyboard_task(void *arg)
                 continue;
             }
         }
-        if (!errors && keymap_repeat(now_ms(), &k)) push(&k);
+        if (!errors && keymap_repeat(now_ms(), &k)) push(&k, false);
         // The lights are written only when they change: term_attention()
         // changes at most once a second, however much a server sends.
         const bool wanted = term_attention(now_ms());
@@ -251,12 +261,19 @@ static void keyboard_task(void *arg)
 }
 
 /* ---- USB serial ------------------------------------------------------------ */
+// May the computer on the cable read the screen? Not while it is locked (that
+// would show what the lock hides), and not with typing over USB off.
+static bool may_dump(void)
+{
+    return !s_locked && s_usb_on;
+}
+
 // One row of the screen dump. The computer on the cable decides how fast it
-// goes, so the lock can come on in the middle of it: look again for each row.
-// The row was read before this look, so it is from before the lock.
+// goes, so the lock can come on, or USB go off, in the middle of it: look again
+// for each row. The row was read before this look, so it is from before.
 static void print_line(const char *line, void *arg)
 {
-    if (!s_locked) printf("|%s\n", line);
+    if (may_dump()) printf("|%s\n", line);
 }
 
 static void wipe(uint8_t *p, int n) // a plain memset() at the end would be optimised away
@@ -282,17 +299,19 @@ static void serial_task(void *arg)
             wipe(b, n);
             continue;
         }
-        if (n == 0 && usbkeys_quiet(&u, &k)) push(&k); // a lone ESC
-        for (int i = 0; i < n; i++) {
+        if (n == 0 && usbkeys_quiet(&u, &k)) push(&k, true); // a lone ESC
+        // s_usb_on is looked at again for each byte: switched off in the middle
+        // of what was read, the rest is no key and no screen dump either.
+        for (int i = 0; i < n && s_usb_on; i++) {
             const usbkeys_result_t r = usbkeys_byte(&u, b[i], &k);
-            // Ctrl+T: the screen as text. Not while it is locked: that would show what the lock hides.
+            // Ctrl+T: the screen as text
             if (r == USBKEYS_DUMP) {
-                if (!s_locked) {
+                if (may_dump()) {
                     static char bar[320];
                     screen_status_text(bar, sizeof(bar));
                     printf("--- screen\n");
                     term_dump_text(print_line, NULL);
-                    if (!s_locked) printf("--- status %s\n", bar);
+                    if (may_dump()) printf("--- status %s\n", bar);
                     printf("--- end\n");
                     fflush(stdout);
                 }
@@ -300,7 +319,7 @@ static void serial_task(void *arg)
             }
             if (r != USBKEYS_KEY) continue;
             if (uxQueueSpacesAvailable(s_queue) == 0) vTaskDelay(pdMS_TO_TICKS(50)); // pasted text: let it drain
-            push(&k);
+            push(&k, true);
         }
         wipe(b, n); // it may have been a passphrase
     }

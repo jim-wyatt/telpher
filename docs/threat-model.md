@@ -203,11 +203,14 @@ router sends your SSH connection elsewhere.
   as well as it is kept, on the hub and in the vault on the Tab5. Network time
   (NTP), name lookups (DNS), ping, and which servers you connect to, when and
   how much, can be seen. Open Wi-Fi networks are allowed
+  (`join()` in `net.c`); anyone who knows a WPA2 password can pretend to be
+  that access point. That gives them A2's position, nothing more. A network
+  remembered with a password is not joined open: `join()` asks for WPA2 at
+  least, and the Wi-Fi screen asks before it joins one that now shows as open
+  (`connect_to()` in `wifi_ui.c`, tested in `test/wifi_unit.c`).
   The ciphers and MACs are a fixed list (`CIPHERS`, `MACS`: ChaCha20-Poly1305,
   AES-GCM, AES-CTR, HMAC with SHA-2), so a newer libssh can't bring back CBC or
   SHA-1; a server that offers none of them is refused (`test/ssh.sh`).
-  (`join()` in `net.c`); anyone who knows a WPA2 password can pretend to be
-  that access point. That gives them A2's position, nothing more.
 
 **Pushing the clock** (T, D). NTP is not authenticated. A clock in the future
 would make the hub refuse the Tab5's handshakes until its tunnel is reset.
@@ -350,8 +353,11 @@ See 5.5.
 **Typing and reading the screen** (S, I). This is how `test/deck.py` works,
 and it is on by default.
 - Stops it: `usb keys off` makes `serial_task()` in `keyboard.c` throw away
-  everything (and wipe it), and stops the screen dump (Ctrl+T). Switching it on
-  again has to be typed on the Tab5's keyboard, with the passphrase. While
+  everything (and wipe it), and stops the screen dump (Ctrl+T). Keys from the
+  cable that still wait in the queue go too (`keys_usb()`), so it can't have
+  typed `usb keys on` behind it; a dump under way stops at the next row.
+  Switching it on again has to be typed on the Tab5's keyboard, with the
+  passphrase. While
   locked, typed keys go to the lock screen, and the dump is silent; one that is
   under way stops at the next row (`print_line()`). Tested in
   `test/run.sh` (`test/keyboard_unit.c`).

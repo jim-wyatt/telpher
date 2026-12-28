@@ -101,6 +101,9 @@ signal bars in the status bar. If it fails the screen says why: "not found (too 
 "wrong password?", or "its security type isn't supported (WPA2 or WPA3 with a password, or open)".
 The Tab5 has a 2.4 GHz radio only: a network that is 5 GHz only never shows up.
 
+If a remembered network that had a password now shows as open, the screen says so and asks before it connects
+without one: anyone nearby can put up an open network with the same name. Say no unless you know it was changed.
+
 `info` shows the state of everything: the Wi-Fi name, address and signal, battery, version. The power row gives volts, amps and watts
 the way a USB power meter does (`0.52 A in`: into the battery, `out`: out of it), so you can compare the two.
 

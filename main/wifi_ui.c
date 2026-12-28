@@ -93,6 +93,20 @@ static void connect_to(const char *ssid, bool open, bool saved, bool hidden)
         draw(msg);
         ok = net_join(ssid, NULL, &remembered);
     }
+    // It had a password and now shows as open. Anyone nearby can put up an open
+    // network with its name, so that one must not be joined without asking:
+    // the password that didn't work would also be replaced with none.
+    if (!ok && open && saved && net_saved_with_password(ssid)) {
+        char answer[8];
+        con_printf("\x1b[%d;1H\x1b[J  " C_ERR "That didn't work, and %s now shows as open." C_0
+                   " It had a password: this may be someone else's network with its name.\n",
+                   rows - 2, ssid);
+        if (!con_ask("  Connect without a password? (yes/no) ", answer, sizeof(answer), false) ||
+            (answer[0] | 32) != 'y') {
+            draw("Cancelled.");
+            return;
+        }
+    }
     if (!ok && !open) {
         con_printf("\x1b[%d;1H\x1b[J", rows - 1);
         snprintf(prompt, sizeof(prompt), "  %sPassword for %s%s: ", saved ? "That didn't work. " : "", ssid, hidden ? " (empty: none)" : "");

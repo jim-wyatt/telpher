@@ -226,6 +226,15 @@ bool net_is_saved(const char *ssid)
     return yes;
 }
 
+bool net_saved_with_password(const char *ssid)
+{
+    xSemaphoreTake(s_radio, portMAX_DELAY);
+    const int k = known_find(ssid);
+    const bool yes = k >= 0 && s_known[k].pass[0];
+    xSemaphoreGive(s_radio);
+    return yes;
+}
+
 int net_saved(char out[][33])
 {
     xSemaphoreTake(s_radio, portMAX_DELAY);
