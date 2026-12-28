@@ -168,6 +168,15 @@ for m in hmac-sha1 hmac-sha1-etm@openssh.com umac-128-etm@openssh.com hmac-md5; 
     server "$b/host1" $'Ciphers aes128-ctr\nMACs '"$m"; o=$(run "" "" "echo mac-ok")
     check "server with only $m: refused" "no match for method mac" "$o"; never "|mac-ok" "$o"
 done
+# Key exchanges: each one we offer works (ML-KEM only where the PC's libssh has it), P-256 is not offered.
+for k in curve25519-sha256 curve25519-sha256@libssh.org ecdh-sha2-nistp384; do
+    server "$b/host1" "KexAlgorithms $k"; o=$(run "" "" "echo kex-ok"); check "key exchange $k: connects" "|kex-ok" "$o"
+done
+for k in ecdh-sha2-nistp256 diffie-hellman-group18-sha512; do
+    server "$b/host1" "KexAlgorithms $k"; o=$(run "" "" "echo kex-ok")
+    check "server with only $k: refused" "no match for method kex" "$o"; never "|kex-ok" "$o"
+done
+server "$b/host1"
 # host known: one line per known key and pin. What is in flash could have been changed by
 # whoever had the Tab5: escape codes, a name too long, no space at all are shown harmlessly.
 mkdir "$b/none"; o=$(SETTINGS="$b/none" "$b/ta" known 2>&1); check "host known: nothing saved yet" "|  none yet" "$o"

@@ -150,7 +150,7 @@ shells and vim ring it while you type, and that is no request.
 - **Stack.** The key exchange includes a post-quantum part (ML-KEM) that needs
   about 40 KB of stack, so the shell task has 80 KB.
 - **What is offered.** Key exchanges with elliptic curves only (ML-KEM with
-  Curve25519, Curve25519, NIST P-256): no Diffie-Hellman over large primes,
+  Curve25519, Curve25519, NIST P-384): no Diffie-Hellman over large primes,
   which a server could choose to keep the Tab5 busy for seconds. Server keys
   Ed25519, ECDSA or RSA with SHA-2: no certificates, no RSA with SHA-1.
   Ciphers ChaCha20-Poly1305, AES-GCM or AES-CTR, MACs HMAC with SHA-2: written
