@@ -610,9 +610,11 @@ static int refuse(ssh_session s, ssh_message m, void *data) { return 1; }
 // What libssh would offer by default and we don't want. A key exchange with
 // 8192-bit Diffie-Hellman (group18), which a server may choose, keeps the Tab5
 // busy for many seconds; only elliptic curves, and ML-KEM against future
-// quantum computers. Libssh leaves out what this build doesn't have (on the
-// PC: ML-KEM).
-#define KEY_EXCHANGES "mlkem768x25519-sha256,curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256"
+// quantum computers. P-384, not the weaker P-256, is for servers that allow
+// only NIST curves: those nearly always have both. Libssh leaves out what this
+// build doesn't have (on the PC: ML-KEM).
+#define KEY_EXCHANGES \
+    "mlkem768x25519-sha256,curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp384"
 // Server keys: no certificates (we don't check them against an authority, so
 // they would only add parsing) and no RSA with SHA-1. In libssh's own order,
 // so that a server already trusted shows the same key as before.

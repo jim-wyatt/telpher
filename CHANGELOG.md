@@ -12,6 +12,11 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   `Stopped connecting by itself at 02:54 UTC: a key was pressed. auto hub starts it again.` The reasons are a
   key, a session that ended without an error, a refused login, no Wi-Fi it knows, and a Wi-Fi chip that didn't start.
 
+### Changed
+
+- The SSH key exchange offers NIST P-384 instead of P-256, for servers that have neither ML-KEM nor Curve25519.
+  A server that has only P-256 can't be reached any more.
+
 ### Security
 
 - `passphrase off` can't leave readable keys next to a passphrase any more. A power cut in the middle used to: the
