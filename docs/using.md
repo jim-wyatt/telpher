@@ -376,7 +376,8 @@ so somebody who finds it with the console open (Ctrl+C at the passphrase questio
 If you press Ctrl+C there, you see `Nothing has changed.`, except for `host pin`, `host unpin`, `key`, `key new`
 and `vpn`: they say `The keys stay locked.` and that `passphrase` asks again. `passphrase set`, `passphrase off` and
 `usb keys on` ask for the passphrase you have now, also when unlocked.
-`host` and `host known` only show what is saved, and don't ask.
+`host` and `host known` only show what is saved, and don't ask. `ssh` to a new server works while locked, but its key
+is not saved: you are asked again the next time.
 
 `passphrase` says `What is stored about the passphrase is damaged` if the saved lock can't be read. The keys can't be
 opened then, and nothing is stored without a lock in the meantime; `passphrase forget` starts over with new keys.

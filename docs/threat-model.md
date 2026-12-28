@@ -322,12 +322,10 @@ skipped with Ctrl+C).
   `lock after`, and `update from/back`; `unlock()` for `host pin/unpin`, `key`
   and `vpn`; `know_passphrase()` for `usb keys on`, `passphrase set` and
   `passphrase off`. A damaged lock counts as locked for good (`lock_damaged()`
-  in `vault.c`).
+  in `vault.c`). A new server's key can be accepted for one connection, but is
+  not saved (`check_host()`). Tested in `test/ssh.sh`.
 - Remains (known gaps):
   - Joining and forgetting Wi-Fi networks needs no passphrase.
-  - Accepting a server's key on the first connection needs no passphrase
-    (`check_host()`). Someone could save a wrong key for a server this Tab5 has
-    never connected to, if they also control the network path to it.
   - Saying yes to a refused network time in `date`, and `tz`, need no
     passphrase. A wrong time can lock the Tab5 out of the hub.
   - `passphrase forget` deletes the keys without the passphrase. That is what
@@ -354,7 +352,8 @@ and it is on by default.
 - Stops it: `usb keys off` makes `serial_task()` in `keyboard.c` throw away
   everything (and wipe it), and stops the screen dump (Ctrl+T). Switching it on
   again has to be typed on the Tab5's keyboard, with the passphrase. While
-  locked, typed keys go to the lock screen, and the dump is silent. Tested in
+  locked, typed keys go to the lock screen, and the dump is silent; one that is
+  under way stops at the next row (`print_line()`). Tested in
   `test/run.sh` (`test/keyboard_unit.c`).
 - Remains: with `usb keys on` (the default), a computer on the cable is someone
   at the keyboard: at an unlocked console it can log in to your servers.

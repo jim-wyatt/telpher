@@ -12,6 +12,13 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   `Stopped connecting by itself at 02:54 UTC: a key was pressed. auto hub starts it again.` The reasons are a
   key, a session that ended without an error, a refused login, no Wi-Fi it knows, and a Wi-Fi chip that didn't start.
 
+### Security
+
+- While the keys are locked, saying yes to a new server's key counts for that connection only. It used to be saved
+  without the passphrase, so someone at the console could make the Tab5 trust a server of their own later.
+- A screen dump over USB (Ctrl+T) stops when the Tab5 locks itself in the middle of it. A computer that read it
+  slowly could still get the rest of the screen, also what a session printed after the lock.
+
 ## [0.3.0] - 2026-12-19
 
 ### Added

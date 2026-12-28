@@ -122,6 +122,8 @@ and sends every key to it until the passphrase is typed. Also:
 comes from: `host add`, `host rm`, `host pin`, `host unpin`, `forget-host`,
 `auto`, `update from`, `update back`, `lock after`. Without that, somebody who
 Ctrl+C'd past the start-up question could point the Tab5 at their own server.
+A new server's key can still be accepted then, but only for that connection: it
+is not saved.
 `passphrase forget` stays open: it deletes the keys, which is what forgetting
 the passphrase means.
 

@@ -349,7 +349,8 @@ static bool save_known(const char *slot, const char *fp, const ssh_target_t *t)
 }
 
 // Is the server the one we know? Pinned: its key must be the pinned one.
-// Known: it must be the saved one. New: ask, and save it if you say yes.
+// Known: it must be the saved one. New: ask, and save it if you say yes and
+// the keys aren't locked.
 // False: don't go on (no password or key has been offered yet).
 static bool check_host(ssh_session s, const ssh_target_t *t)
 {
@@ -371,6 +372,10 @@ static bool check_host(ssh_session s, const ssh_target_t *t)
     char pin_type[32], pin_fp[64];
     host_slot(t->host, t->port, slot);
     const bool have_known = setting_get("sshhosts", slot, known, sizeof(known));
+    // With the keys locked, anyone may be at the console: a key they say yes to
+    // counts for this connection only. Saved, it would be trusted without a
+    // question when the owner connects.
+    const bool may_save = vault_state() != VAULT_LOCKED;
     if (have_known) other = other_host(known_name(known), t->host, t->port);
     if (!fp[0]) {
         con_printf(C_ERR "could not read the server's key" C_0 "\n");
@@ -385,7 +390,8 @@ static bool check_host(ssh_session s, const ssh_target_t *t)
         char *name = strchr(known, ' ');
         if (name) *name = '\0'; // only the key is compared and shown
         ok = strcmp(known, fp) == 0;
-        if (ok && !name) save_known(slot, fp, t); // saved before names were kept: add it
+        if (ok && !name && may_save)
+            save_known(slot, fp, t); // saved before names were kept: add it
         if (!ok) {
             con_printf("\n" C_ERR "THE SERVER'S KEY HAS CHANGED" C_0 " - not connecting.\n"
                        "Either the server was reinstalled, or something is pretending to be it.\n"
@@ -398,7 +404,10 @@ static bool check_host(ssh_session s, const ssh_target_t *t)
         char answer[8];
         con_printf("First connection to %s. Its %s key is\n  " C_HI "%s" C_0 "\n", t->host, type, fp);
         if (con_ask("Trust it and continue? (yes/no) ", answer, sizeof(answer), false) && (answer[0] | 32) == 'y') {
-            if (other)
+            if (!may_save)
+                con_printf("Not saved, because the keys are locked (see: passphrase). You will be "
+                           "asked again.\n");
+            else if (other)
                 con_printf("It can't be saved: %s has its place. You will be asked again.\n", other);
             else if (!save_known(slot, fp, t)) {
                 con_not_saved();
