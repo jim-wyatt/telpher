@@ -246,6 +246,11 @@ bool net_is_saved(const char *ssid)
 {
     return saved_index(ssid) >= 0;
 }
+bool net_saved_with_password(const char *ssid)
+{
+    const int i = saved_index(ssid);
+    return i >= 0 && s_saved_pass[i][0];
+}
 // The settings memory is full: what changes is not saved, only kept until the
 // next start. The real reasons are board.c's.
 static bool s_settings_full;
@@ -291,6 +296,8 @@ bool net_join(const char *ssid, const char *pass, bool *remembered)
         return false;
     }
     if (k < 0) remember(ssid, use);
+    else if (pass)
+        snprintf(s_saved_pass[k], 65, "%s", pass); // as net.c: the one that worked
     if (remembered) *remembered = !s_settings_full;
     s_info = (net_info_t){.state = NET_UP, .ip = "192.0.2.10", .rssi = -55};
     snprintf(s_info.ssid, sizeof(s_info.ssid), "%s", ssid);
@@ -424,6 +431,57 @@ static void t_saved_password_changed(void)
     CHECK(s_masks[0] && strstr(s_prompts, "That didn't work. Password for Home: |"));
     CHECK(strstr(s_last, "Connected to Home.") && s_wipe_checks == 1);
     CHECK(!printed("horse"));
+}
+
+// A remembered network that had a password and now shows as open: anyone
+// nearby can put up an open one with its name. After the remembered password
+// fails, it asks before joining that, and no keeps the password.
+static void t_saved_turned_open(void)
+{
+    air("Home", -48, ""); // someone else's, with our network's name
+    remember("Home", "correct horse");
+    ANSWERS({"no", true});
+    s_idle = keep_screen;
+    KEYS(K(KEY_ENTER), WAIT, K(KEY_ESC));
+    open_screen();
+    CHECK(!strcmp(s_joins, "Home=(saved)|") && !s_masks[0]);
+    CHECK(strstr(s_prompts, "Connect without a password? (yes/no) |"));
+    CHECK(strstr(s_printed, "now shows as open") && strstr(s_last, "Cancelled."));
+    CHECK(!strcmp(s_saved_pass[0], "correct horse"));
+}
+static void t_saved_turned_open_cancelled(void) // Ctrl+C: the same as no
+{
+    air("Home", -48, "");
+    remember("Home", "correct horse");
+    ANSWERS({"y", false});
+    s_idle = keep_screen;
+    KEYS(K(KEY_ENTER), WAIT, K(KEY_ESC));
+    open_screen();
+    CHECK(!strcmp(s_joins, "Home=(saved)|") && strstr(s_last, "Cancelled."));
+    CHECK(!strcmp(s_saved_pass[0], "correct horse"));
+}
+// Yes: you know it is open now. It is joined, and remembered as open.
+static void t_saved_turned_open_yes(void)
+{
+    air("Home", -48, "");
+    remember("Home", "correct horse");
+    ANSWERS({"yes", true});
+    s_idle = keep_screen;
+    KEYS(K(KEY_ENTER), WAIT, K(KEY_ESC));
+    open_screen();
+    CHECK(!strcmp(s_joins, "Home=(saved)|Home=|") && strstr(s_last, "Connected to Home."));
+    CHECK(!strcmp(s_saved_pass[0], ""));
+}
+// Remembered as open, and open: nothing to ask.
+static void t_saved_open(void)
+{
+    air("Cafe", -67, "");
+    remember("Cafe", "");
+    s_idle = keep_screen;
+    KEYS(K(KEY_ENTER), WAIT, K(KEY_ESC));
+    open_screen();
+    CHECK(!strcmp(s_joins, "Cafe=(saved)|") && s_asked == 0 &&
+          strstr(s_last, "Connected to Cafe."));
 }
 
 // A remembered password that works: nothing asked.
@@ -701,6 +759,10 @@ int main(void)
     RUN(t_join_not_saved);
     RUN(t_saved_password_changed);
     RUN(t_saved_password);
+    RUN(t_saved_turned_open);
+    RUN(t_saved_turned_open_cancelled);
+    RUN(t_saved_turned_open_yes);
+    RUN(t_saved_open);
     RUN(t_wrong_password);
     RUN(t_password_cancelled);
     RUN(t_forget);

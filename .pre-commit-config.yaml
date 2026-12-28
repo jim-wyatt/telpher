@@ -84,6 +84,8 @@ repos:
         entry: tools/hooks/format_changed.sh
         language: python
         additional_dependencies: ["clang-format==18.1.8"]
+        # One run at a time: git clang-format writes the same temporary index each time
+        require_serial: true
         files: \.[ch]$
         exclude: ^(components/libvterm|managed_components)/
       - id: unit-tests

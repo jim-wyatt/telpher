@@ -90,6 +90,7 @@ const char *net_problem(void);            // why joining failed, in words
 #define NET_MAX_SAVED 8
 int net_saved(char out[][33]);            // names of remembered networks, newest first; how many
 bool net_is_saved(const char *ssid);
+bool net_saved_with_password(const char *ssid); // remembered, and not as an open network
 bool net_forget(const char *ssid); // false: could not be saved
 // A network time that was not used because it is too far from the clock,
 // moved on to now (seconds since 1970). False: there is none.

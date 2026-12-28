@@ -57,6 +57,7 @@ static int s_scrolled, s_font_steps, s_brightness, s_scroll_calls;
 static bool s_attention;
 static int s_dumps;
 static bool s_lock_in_dump; // the lock comes on after the first row
+static bool s_usb_off_in_dump; // typing over USB goes off after the first row
 void term_scroll(int lines)
 {
     s_scrolled += lines;
@@ -86,6 +87,7 @@ void term_dump_text(void (*put)(const char *line, void *arg), void *arg)
     s_dumps++;
     put("$ ls", arg);
     if (s_lock_in_dump) keys_lock(true);
+    if (s_usb_off_in_dump) keys_usb(false);
     put("notes.txt", arg);
 }
 
@@ -874,7 +876,8 @@ static void t_usb_off(void)
     CHECK(!strcmp(keys(), "ok"));
 }
 
-// Switched off while an Esc waits for its 30 ms: it doesn't come out afterwards.
+// Switched off while an Esc waits for its 30 ms: it doesn't come out afterwards
+// (and the x before it, still waiting in the queue, goes with the switch).
 static void usb_off(void)
 {
     keys_usb(false);
@@ -883,7 +886,52 @@ static void t_usb_off_during_esc(void)
 {
     keyboard_start();
     RUN_USB(TEXT("x\x1b"), {"", 0, usb_off});
-    CHECK(!strcmp(keys(), "x"));
+    CHECK(!strcmp(keys(), "") && blank(keyq()));
+}
+
+// Off while keys from the cable still wait for the shell: they go, and are
+// written over. They could be `usb keys on`, typed by the computer on the cable
+// behind the `usb keys off` that you typed.
+static void t_usb_off_queued(void)
+{
+    keyboard_start();
+    RUN_USB(TEXT("usb keys on\r"));
+    keys_usb(false);
+    CHECK(!strcmp(keys(), "") && blank(keyq()));
+}
+
+// Off in the middle of what one read brought: the rest of it is no key and no
+// screen dump. Here the shell switches it off while the USB task waits for
+// room in the full queue; on the Tab5 it can also be at any other moment, as
+// the shell runs on the other core.
+static void usb_off_once(TickType_t ticks)
+{
+    s_on_delay = NULL;
+    keys_usb(false);
+}
+static void t_usb_off_mid_read(void)
+{
+    keyboard_start();
+    char full[63];
+    memset(full, 'k', sizeof(full));
+    const piece_t first[] = {{full, sizeof(full), NULL}};
+    run_usb(first, 1); // one slot is left: "a" fits, "b" has to wait
+    s_on_delay = usb_off_once;
+    RUN_USB(TEXT("ab\x14"
+                 "c"));
+    CHECK(s_on_delay == NULL); // it did wait
+    CHECK(!strcmp(keys(), "") && blank(keyq()) && s_dumps == 0 && !strcmp(printed(), ""));
+}
+
+// Off in the middle of a dump (the computer reads it slowly): the rest stays hidden.
+static void t_usb_off_during_dump(void)
+{
+    keyboard_start();
+    s_usb_off_in_dump = true;
+    RUN_USB(TEXT("\x14"));
+    s_usb_off_in_dump = false;
+    CHECK(s_dumps == 1);
+    CHECK(!strcmp(printed(), "--- screen\n|$ ls\n--- end\n"));
 }
 
 // Pasted text: the queue holds 64 keys. When it is full the USB task waits for
@@ -978,6 +1026,9 @@ int main(void)
     RUN(t_usb_locked_during_dump);
     RUN(t_usb_off);
     RUN(t_usb_off_during_esc);
+    RUN(t_usb_off_queued);
+    RUN(t_usb_off_mid_read);
+    RUN(t_usb_off_during_dump);
     RUN(t_usb_paste);
     RUN(t_usb_paste_nobody_reads);
     printf(failed ? "%d test(s) of keyboard.c failed\n" : "keyboard.c: all tests passed\n", failed);

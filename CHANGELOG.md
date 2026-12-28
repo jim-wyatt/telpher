@@ -28,6 +28,11 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   without the passphrase, so someone at the console could make the Tab5 trust a server of their own later.
 - A screen dump over USB (Ctrl+T) stops when the Tab5 locks itself in the middle of it. A computer that read it
   slowly could still get the rest of the screen, also what a session printed after the lock.
+- `usb keys off` also drops what the cable typed that is still waiting, and stops a screen dump that is under way.
+  Before, a computer on the cable could type `usb keys on` right behind it, and the shell ran that next.
+- A remembered Wi-Fi network that had a password and now shows as open is not joined without asking. Anyone nearby
+  can put up an open network with its name; the Wi-Fi screen joined it when the password failed, and remembered it
+  as open.
 
 ## [0.3.0] - 2026-12-19
 
