@@ -217,6 +217,13 @@ the flash. Settings are therefore opened with `NVS_READWRITE_PURGE`, which
 overwrites old values, and `passphrase set` also overwrites what was left behind
 before.
 
+`passphrase off` can't write all the keys back and delete the lock in one step.
+So it first writes the data key, readable, as `vault/off`: with that one write
+the passphrase is gone. Then come the keys, and the lock is deleted. If the power
+goes in between, the next start finds `vault/off` and finishes (`settle()` in
+`vault.c`); if the flash is full, it undoes everything instead, and the
+passphrase stays.
+
 This is not the ESP32's own flash encryption, which can't be undone and would
 make installing over USB difficult. So it doesn't stop somebody from installing
 other software on the Tab5.

@@ -330,7 +330,8 @@ the next time you unlock it, which takes a few seconds longer once.)
 After a wrong passphrase the next guess has to wait: 2 seconds, then 4, 8, 16, 32 and at most 60. The Tab5 says
 `Wrong guesses make the next one wait: 8 s...`. The count is kept in flash, so restarting the Tab5 does not
 start it again, and it applies to every question for the passphrase, also to somebody typing over the USB cable. The
-right passphrase resets it.
+right passphrase resets it. If the settings memory is [full](troubleshooting.md#settings-memory-full), the count can't
+be saved, and the first guess after a start waits 60 seconds too.
 
 ### Lock again
 

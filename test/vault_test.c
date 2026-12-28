@@ -24,6 +24,8 @@ static void check(const char *what, bool ok) { printf("%s %s\n", ok ? "ok  " : "
 /* ---- Settings in memory, with a power cut after any number of writes ------------- */
 static struct { char name[40], value[1200]; } s_flash[16], s_saved[16];
 static int s_writes_left = -1; // -1: no power cut
+// New values that still fit; then the flash is full, and only erasing works. -1: no limit
+static int s_room = -1;
 // The entry for ns/key: its index, or ~index of a free one (a negative number) if there is none.
 static int slot(const char *ns, const char *key)
 {
@@ -52,6 +54,9 @@ bool setting_set(const char *ns, const char *key, const char *value)
     if (s_writes_left > 0) s_writes_left--;
     int i = slot(ns, key);
     if (!value) { if (i >= 0) memset(&s_flash[i], 0, sizeof(s_flash[i])); return true; }
+    if (i >= 0 && !strcmp(s_flash[i].value, value)) return true; // NVS writes nothing then
+    if (s_room == 0) return false;
+    if (s_room > 0) s_room--;
     if (i < 0) i = ~i;
     snprintf(s_flash[i].name, sizeof(s_flash[i].name), "%s/%s", ns, key);
     if (strlen(value) >= sizeof(s_flash[i].value)) abort();
@@ -78,7 +83,9 @@ static void restart(void)
     s_open = false;
     memset(s_data_key, 0, sizeof(s_data_key));
     s_writes_left = -1;
+    s_room = -1;
     s_timed = false;
+    s_settled = false;
     s_now += 86400;
 }
 // Most tests are not about the waiting time: each try comes long after the last
@@ -136,6 +143,12 @@ static bool power_cuts(bool (*step)(void), bool starts_protected)
         s_writes_left = n;
         const bool done = step();
         restart();
+        // Taking it off: a passphrase that is still asked for must still protect
+        if (step == vault_off && vault_state() == VAULT_LOCKED &&
+            (flash_has(PEM) || flash_has(WG) || flash_has(PSK))) {
+            printf("     locked, but readable after %d writes\n", n);
+            return false;
+        }
         if (vault_state() == VAULT_LOCKED && !vault_unlock(PASS) && !vault_unlock("another passphrase")) return false;
         if (!both()) { printf("     lost after %d writes\n", n); return false; }
         if (vault_state() == VAULT_OPEN && (flash_has(PEM) || flash_has(WG) || flash_has(PSK))) {
@@ -451,6 +464,88 @@ int main(int argc, char **argv)
         strcpy(s_flash[v].value, keep);
         check("  and it opens as before", vault_unlock(PASS) && both());
     }
+
+    {
+        // The flash is full after 0, 1, 2 ... new values: `off` goes through or is undone
+        ok = true;
+        int undone = 0;
+        for (int n = 0; ok && n < 10; n++) {
+            fresh();
+            vault_protect(PASS);
+            s_room = n;
+            const bool off = vault_off();
+            undone += !off;
+            ok = off ? vault_state() == VAULT_OFF
+                     : vault_state() == VAULT_OPEN && !flash_has(PEM) && !flash_has(WG) &&
+                           !flash_has(PSK);
+            ok = ok && both() && slot("vault", "off") < 0;
+            restart();
+            ok = ok && vault_state() == (off ? VAULT_OFF : VAULT_LOCKED) &&
+                 (off || vault_unlock(PASS)) && both();
+        }
+        check("off with the flash nearly full: done, or undone with no key readable",
+              ok && undone == 4);
+
+        // Power cut right after the write that decides
+        fresh();
+        vault_protect(PASS);
+        s_writes_left = 1;
+        ok = !vault_off() && slot("vault", "off") >= 0 && slot("vault", "lock") >= 0 &&
+             !flash_has(PEM);
+        memcpy(s_saved, s_flash, sizeof(s_flash));
+        restart();
+        check("power cut in off: the next start finishes it",
+              ok && vault_state() == VAULT_OFF && both() && flash_has(PEM) &&
+                  slot("vault", "lock") < 0 && slot("vault", "off") < 0);
+        memcpy(s_flash, s_saved, sizeof(s_flash));
+        restart();
+        s_room = 1; // that start has no room for all of them
+        ok = vault_state() == VAULT_LOCKED && !flash_has(PEM) && slot("vault", "off") < 0;
+        s_room = -1;
+        check("  or undoes it, if it can't", ok && vault_unlock(PASS) && both());
+
+        // A data key that isn't the right one must not cost the keys, or the passphrase
+        const char *wrong[] = {"", "not base64!",
+                               "AQAAAA==", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="};
+        ok = true;
+        for (int i = 0; i < 4; i++) {
+            restart();
+            setting_set("vault", "off", wrong[i]);
+            ok = ok && vault_state() == VAULT_LOCKED && slot("vault", "off") < 0 &&
+                 vault_unlock(PASS) && both();
+        }
+        check("a wrong data key left there: deleted, nothing else changes", ok);
+        fresh();
+        setting_set("vault", "off", wrong[3]);
+        ok = vault_protect(PASS) && slot("vault", "off") < 0;
+        restart();
+        check("one left there before a passphrase is set: gone",
+              ok && vault_state() == VAULT_LOCKED && vault_unlock(PASS) && both());
+    }
+
+    // Guesses that can't be counted, because the flash is full: the longest
+    // wait, also after each start, but the owner still gets in
+    fresh();
+    vault_protect(PASS);
+    restart();
+    s_room = 0;
+    ok = vault_wait_seconds() == WAIT_MAX_S && !raw_unlock(PASS) && vault_state() == VAULT_LOCKED;
+    s_now += WAIT_MAX_S;
+    ok = ok && !raw_unlock("wrong one") && vault_wait_seconds() == WAIT_MAX_S;
+    s_timed = false; // restarting (no time passes)
+    ok = ok && vault_wait_seconds() == WAIT_MAX_S && !raw_unlock(PASS);
+    s_now += WAIT_MAX_S;
+    check("flash full: each guess waits a minute, also after a restart", ok);
+    check("  and the right one still opens",
+          raw_unlock(PASS) && both() && vault_wait_seconds() == 0);
+    restart();
+    ok = !raw_unlock("wrong one") && vault_wait_seconds() == 2; // counted: 1
+    s_room = 0;
+    s_timed = false;
+    check("  the same with a count already there", ok && vault_wait_seconds() == WAIT_MAX_S);
+    restart();
+    check("with room, a start leaves the count as it was",
+          vault_wait_seconds() == 2 && !strcmp(s_flash[slot("vault", "fails")].value, "1"));
 
     // An older version made its own key while there was none in the vault. If
     // sealing it fails, the readable one must stay: it is the only copy.

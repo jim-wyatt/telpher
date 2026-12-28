@@ -23,6 +23,9 @@
  *   lock       the data key, encrypted, and how to get from the passphrase to it.
  *              If it exists, there is a passphrase: also if it can't be read.
  *   fails      wrong guesses since the last right one, for the waiting time
+ *   off        only while `passphrase off` runs: the data key, readable. From
+ *              that one write on there is no passphrase, and a start that finds
+ *              it finishes the job (settle()).
  *   ssh.key, vpn.priv, vpn.psk   the secrets, encrypted
  * Without a passphrase they are where they always were: ssh/key, vpn/priv and
  * vpn/psk (the WireGuard preshared key, if there is one).
@@ -101,6 +104,7 @@ typedef struct {
 static pthread_mutex_t s_mutex = PTHREAD_MUTEX_INITIALIZER;
 static bool s_open;             // the data key is in RAM: secrets can be read
 static uint8_t s_data_key[KEY]; // valid only while s_open
+static bool s_settled;          // looked for a `passphrase off` that a power cut stopped
 
 /* ---- Encryption ---------------------------------------------------------------- */
 // `about` says what it is: a sealed text only opens as what it was made for.
@@ -206,9 +210,33 @@ static bool write_lock(const char *passphrase, const uint8_t data_key[KEY])
     return setting_set("vault", "lock", b64);
 }
 
+static bool s_timed;         // s_not_before was set from what is in flash
+static int64_t s_not_before; // no guess before this time (seconds since start)
+
+static unsigned fails_stored(void)
+{
+    char t[12];
+    return setting_get("vault", "fails", t, sizeof(t)) ? (unsigned)atoi(t) : 0;
+}
+
+static bool fails_store(unsigned n)
+{
+    char t[12];
+    snprintf(t, sizeof(t), "%u", n);
+    return setting_set("vault", "fails", n ? t : NULL);
+}
+
+// Deletes the readable data key of a `passphrase off`, if there is one.
+static bool forget_off(void)
+{
+    return !setting_exists("vault", "off") || setting_set("vault", "off", NULL);
+}
+
 // Readable copies have no place next to a passphrase. They are there when it
 // has just been set, after a power cut in that moment, or when an older version
 // of this app, which knows nothing of all this, has run and made itself new keys.
+// The data key itself, from a `passphrase off` that failed, goes last: until
+// then a restart can still finish what was begun.
 static bool remove_readable(const uint8_t data_key[KEY])
 {
     static char value[SECRET_MAX + 1], there[SECRET_MAX + 1];
@@ -223,7 +251,85 @@ static bool remove_readable(const uint8_t data_key[KEY])
     for (size_t i = 0; i < N_SECRETS; i++) setting_purge(SECRETS[i].ns);
     sodium_memzero(value, sizeof(value));
     sodium_memzero(there, sizeof(there));
+    return ok && forget_off();
+}
+
+/* ---- Taking the passphrase away ---------------------------------------------------- */
+// The passphrase goes, and with it everything sealed. The caller holds s_mutex.
+static bool drop_lock(void)
+{
+    bool ok = setting_set("vault", "lock", NULL); // first: without it the rest is unreadable anyway
+    if (!ok) return false;
+    for (size_t i = 0; i < N_SECRETS; i++) {
+        char name[16];
+        name_of(SECRETS[i].ns, SECRETS[i].key, name);
+        ok = setting_set("vault", name, NULL) && ok;
+    }
+    ok = forget_off() && ok;
+    s_open = false;
+    sodium_memzero(s_data_key, sizeof(s_data_key));
+    fails_store(0); // there is nothing left to guess
+    s_not_before = 0;
     return ok;
+}
+
+// Does this data key open every secret there is?
+static bool opens_all(const uint8_t data_key[KEY])
+{
+    static char value[SECRET_MAX + 1];
+    bool ok = true;
+    for (size_t i = 0; ok && i < N_SECRETS; i++)
+        ok = fetch(data_key, SECRETS[i].ns, SECRETS[i].key, value, sizeof(value)) != SECRET_BAD;
+    sodium_memzero(value, sizeof(value));
+    return ok;
+}
+
+// Copies the secrets back to where they are readable, then drops the lock.
+// "vault/off" is written already, so a power cut in here leaves no passphrase
+// that seems to protect readable keys: the next start goes on from it. If it
+// fails with the lock still there, the readable copies must go again.
+static bool take_off(const uint8_t data_key[KEY])
+{
+    static char value[SECRET_MAX + 1];
+    bool ok = true;
+    for (size_t i = 0; ok && i < N_SECRETS; i++) {
+        const secret_t r = fetch(data_key, SECRETS[i].ns, SECRETS[i].key, value, sizeof(value));
+        ok = r == SECRET_NONE ||
+             (r == SECRET_OK && setting_set(SECRETS[i].ns, SECRETS[i].key, value));
+    }
+    sodium_memzero(value, sizeof(value));
+    ok = ok && drop_lock();
+    if (!ok && locked_away()) remove_readable(data_key);
+    return ok;
+}
+
+// Once after a start: finishes a `passphrase off` that a power cut stopped.
+// Only with a data key that opens what is sealed: with any other one the
+// secrets would be lost, so then it is just deleted, and the lock stays.
+static void settle(void)
+{
+    char b64[sodium_base64_ENCODED_LEN(KEY, sodium_base64_VARIANT_ORIGINAL)];
+    uint8_t data_key[KEY];
+    size_t n = 0;
+    if (!setting_exists("vault", "off")) return;
+    if (locked_away() && setting_get("vault", "off", b64, sizeof(b64)) &&
+        sodium_base642bin(data_key, KEY, b64, strlen(b64), NULL, &n, NULL,
+                          sodium_base64_VARIANT_ORIGINAL) == 0 &&
+        n == KEY && opens_all(data_key))
+        take_off(data_key);
+    else
+        forget_off();
+    sodium_memzero(data_key, sizeof(data_key));
+    sodium_memzero(b64, sizeof(b64));
+}
+
+// Takes s_mutex. Every way in uses this, except vault_looks_locked(), which must never wait.
+static void enter(void)
+{
+    pthread_mutex_lock(&s_mutex);
+    if (s_settled) return;
+    s_settled = true;
+    settle();
 }
 
 /* ---- Secrets ----------------------------------------------------------------------- */
@@ -231,7 +337,7 @@ static bool remove_readable(const uint8_t data_key[KEY])
 // data key, and nothing can be read or written while it is locked.
 secret_t secret_get(const char *ns, const char *key, char *out, size_t cap)
 {
-    pthread_mutex_lock(&s_mutex);
+    enter();
     out[0] = '\0';
     secret_t r;
     if (!locked_away())
@@ -248,7 +354,7 @@ bool secret_set(const char *ns, const char *key, const char *value)
 {
     char name[16];
     name_of(ns, key, name);
-    pthread_mutex_lock(&s_mutex);
+    enter();
     const bool ok = !locked_away() ? setting_set(ns, key, value)
                     : !s_open      ? false
                     : value        ? store(s_data_key, ns, key, value)
@@ -260,7 +366,7 @@ bool secret_set(const char *ns, const char *key, const char *value)
 /* ---- The passphrase ------------------------------------------------------------------- */
 vault_state_t vault_state(void)
 {
-    pthread_mutex_lock(&s_mutex);
+    enter();
     const vault_state_t r = !locked_away() ? VAULT_OFF : s_open ? VAULT_OPEN : VAULT_LOCKED;
     pthread_mutex_unlock(&s_mutex);
     return r;
@@ -268,7 +374,7 @@ vault_state_t vault_state(void)
 
 bool vault_damaged(void)
 {
-    pthread_mutex_lock(&s_mutex);
+    enter();
     const bool r = lock_damaged();
     pthread_mutex_unlock(&s_mutex);
     return r;
@@ -285,7 +391,7 @@ bool vault_looks_locked(void)
 
 bool vault_lock(void)
 {
-    pthread_mutex_lock(&s_mutex);
+    enter();
     const bool has = locked_away();
     s_open = false;
     sodium_memzero(s_data_key, sizeof(s_data_key)); // the only copy of it in RAM
@@ -294,32 +400,31 @@ bool vault_lock(void)
 }
 
 /* ---- Wrong guesses ------------------------------------------------------------- */
-static bool s_timed;        // s_not_before was set from what is in flash
-static int64_t s_not_before; // no guess before this time (seconds since start)
-
-static unsigned fails_stored(void)
-{
-    char t[12];
-    return setting_get("vault", "fails", t, sizeof(t)) ? (unsigned)atoi(t) : 0;
-}
-
-static void fails_store(unsigned n)
-{
-    char t[12];
-    snprintf(t, sizeof(t), "%u", n);
-    setting_set("vault", "fails", n ? t : NULL);
-}
-
 // Doubles with each wrong guess, up to WAIT_MAX_S.
-static unsigned wait_after(unsigned fails) { return fails == 0 ? 0 : fails > 5 ? WAIT_MAX_S : 1U << fails; } // 2, 4, 8, 16, 32, 60
+static unsigned wait_after(unsigned fails)
+{
+    return fails == 0 ? 0 : fails > 5 ? WAIT_MAX_S : 1U << fails; // 2, 4, 8, 16, 32, 60
+}
+
+// Can a guess be counted? With the settings memory full it can't, and then a
+// restart would forget it. NVS doesn't write a value that is there already, so
+// this has to be another one; the right one comes back at once.
+static bool can_count(unsigned fails)
+{
+    return fails_store(fails + 1) && fails_store(fails);
+}
 
 unsigned vault_wait_seconds(void)
 {
-    pthread_mutex_lock(&s_mutex);
+    enter();
     if (!s_timed) { // after a restart the wait starts again: switching it off and on gains nothing
         s_timed = true;
         const unsigned f = fails_stored();
-        s_not_before = f ? VAULT_NOW() + wait_after(f) : 0;
+        // Guesses that can't be counted: the longest wait after every start
+        // instead. Refusing them would lock out the owner, who may need the
+        // passphrase to make room.
+        const unsigned w = !locked_away() || can_count(f) ? wait_after(f) : WAIT_MAX_S;
+        s_not_before = w ? VAULT_NOW() + w : 0;
     }
     const int64_t left = s_not_before - VAULT_NOW();
     pthread_mutex_unlock(&s_mutex);
@@ -335,7 +440,8 @@ bool vault_unlock(const char *passphrase)
     // doesn't make a guess free.
     unsigned fails = fails_stored();
     if (fails < FAILS_MAX) fails++;
-    fails_store(fails);
+    if (!fails_store(fails))
+        fails = FAILS_MAX; // not counted in flash: the longest wait, see vault_wait_seconds()
     // Not under the mutex: it takes a while, and the vpn task needn't wait.
     const bool ok = stretch(passphrase, &l, key) && unseal(key, &l, LOCK_HEADER, l.sealed, sizeof(l.sealed), data_key);
     pthread_mutex_lock(&s_mutex);
@@ -365,10 +471,13 @@ bool vault_protect(const char *passphrase)
     if (len < PASSPHRASE_MIN || len > PASSPHRASE_MAX) return false;
     static char value[SECRET_MAX + 1];
     bool ok = true;
-    pthread_mutex_lock(&s_mutex);
+    enter();
     if (locked_away()) {
         ok = s_open && write_lock(passphrase, s_data_key);
     } else {
+        // A data key left by a `passphrase off` is not this one: next to the
+        // new lock it would only be in the way at the next start.
+        ok = forget_off();
         crypto_aead_chacha20poly1305_ietf_keygen(s_data_key);
         for (size_t i = 0; ok && i < N_SECRETS; i++) {
             char name[16];
@@ -387,45 +496,28 @@ bool vault_protect(const char *passphrase)
     return ok;
 }
 
-// The passphrase goes, and with it everything sealed. The caller holds s_mutex.
-static bool drop_lock(void)
-{
-    bool ok = setting_set("vault", "lock", NULL); // first: without it the rest is unreadable anyway
-    if (!ok) return false;
-    for (size_t i = 0; i < N_SECRETS; i++) {
-        char name[16];
-        name_of(SECRETS[i].ns, SECRETS[i].key, name);
-        ok = setting_set("vault", name, NULL) && ok;
-    }
-    s_open = false;
-    sodium_memzero(s_data_key, sizeof(s_data_key));
-    fails_store(0); // there is nothing left to guess
-    s_not_before = 0;
-    return ok;
-}
-
-// Copies the secrets back to where they are readable, then drops the lock.
+// One write decides: before it nothing has changed, after it there is no
+// passphrase any more, even if the power goes before take_off() is through.
 bool vault_off(void)
 {
-    static char value[SECRET_MAX + 1];
-    pthread_mutex_lock(&s_mutex);
-    bool ok = locked_away() && s_open;
-    for (size_t i = 0; ok && i < N_SECRETS; i++) {
-        const secret_t r = fetch(s_data_key, SECRETS[i].ns, SECRETS[i].key, value, sizeof(value));
-        ok = r == SECRET_NONE || (r == SECRET_OK && setting_set(SECRETS[i].ns, SECRETS[i].key, value));
+    char b64[sodium_base64_ENCODED_LEN(KEY, sodium_base64_VARIANT_ORIGINAL)];
+    enter();
+    bool ok = locked_away() && s_open && opens_all(s_data_key);
+    if (ok) {
+        uint8_t data_key[KEY]; // drop_lock() wipes s_data_key
+        memcpy(data_key, s_data_key, KEY);
+        sodium_bin2base64(b64, sizeof(b64), data_key, KEY, sodium_base64_VARIANT_ORIGINAL);
+        ok = setting_set("vault", "off", b64) && take_off(data_key);
+        sodium_memzero(data_key, sizeof(data_key));
+        sodium_memzero(b64, sizeof(b64));
     }
-    sodium_memzero(value, sizeof(value));
-    ok = ok && drop_lock();
-    // Failed with the lock still there: the secrets already written back
-    // readable must go again, or they would wait in flash until the next unlock.
-    if (!ok && s_open && locked_away()) remove_readable(s_data_key);
     pthread_mutex_unlock(&s_mutex);
     return ok;
 }
 
 bool vault_forget(void)
 {
-    pthread_mutex_lock(&s_mutex);
+    enter();
     bool ok = drop_lock();
     for (size_t i = 0; ok && i < N_SECRETS; i++) ok = setting_set(SECRETS[i].ns, SECRETS[i].key, NULL);
     pthread_mutex_unlock(&s_mutex);
