@@ -1,6 +1,6 @@
 # Design: talking to Claude Code on the hub
 
-Status: proposal, for review; the three open questions are decided (see the end).
+Status: decided (see the end), and checked on the board where it could be.
 Nothing here is built yet.
 
 ## What it does
@@ -13,9 +13,12 @@ The hub side was shown to work on 2026-12-21: Claude Code `/voice` running as
 user `tab5`, with no real microphone, took its sound from a PulseAudio null sink
 (`telpher_mic`) through a mono source made from it (`telpher_src`, the default
 source). Speech played into the sink while space was held came out as the right
-sentence. So all the Tab5 has to do is:
+sentence. On the hub, Claude Code stays in hold mode, with **meta+k** bound to
+`voice:pushToTalk`: listening starts at the first one, with no warm-up and no
+stray characters, and Enter stays yours to press. So all the Tab5 has to do is:
 
-1. send held-space key events to the session, as a held space bar does, and
+1. send meta+k (the bytes ESC k) to the session, again and again at an even
+   pace while the key is held, and
 2. at the same time, send what its microphone hears to the hub, into that sink.
 
 ## On the Tab5
@@ -30,8 +33,16 @@ chip over the I2C bus we already use and an I2S channel for the sound, and
 
 - Format: **16 kHz, mono, signed 16-bit little-endian** (s16le), 32 KB a second.
   That is what speech recognition expects, and it needs no conversion on the hub.
-  `bsp_audio_init()` is called with our own I2S config at 16 kHz; the board
-  package's default is 48 kHz.
+  `bsp_audio_init()` is called with our own I2S config, 16 kHz and stereo, before
+  `bsp_audio_codec_microphone_init()`; the board package's default is one
+  channel at 48 kHz.
+- The two microphones are the I2S left and right channels (the ES7210's MIC1
+  and MIC2). Mono is their average: for a voice they carry nearly the same
+  signal, and the room noise in them is less alike, so the average is a little
+  clearer than either one.
+- Gain: 37.5 dB, the chip's highest. If the hub's transcription comes out wrong
+  in the first end-to-end test, about +6 dB more in software, keeping the peaks
+  below clipping.
 - Raw PCM, no compression. 32 KB a second is small for Wi-Fi and the tunnel.
   Opus would cut it to about 3 KB a second, but it needs an encoder on the Tab5
   and a decoder on the hub, which is not worth it at this size.
@@ -43,18 +54,35 @@ chip over the I2C bus we already use and an I2S channel for the sound, and
 ### Push-to-talk
 
 The Tab5 Keyboard reports presses and releases, so the Tab5 knows exactly when
-a key is held. While the push-to-talk key is down:
+a key is held. The key is **Ctrl+Space**. When it goes down:
 
-- the session gets held-space events: a space, and then repeats as for any held
-  key (the first after 400 ms, then every 33 ms, as `keymap.c` does today);
-- the capture task runs, and the sound goes to the hub;
-- the status bar shows `[MIC]`.
+1. the microphone is opened, and the first 300 ms are dropped: the chip starts
+   with a loud burst of about 150 ms;
+2. then the session gets meta+k, and the sound goes to the hub, both at once.
+   Listening starts on the hub at that first meta+k, so it doesn't begin with
+   silence, and no word is cut off: you start talking a moment after pressing
+   anyway;
+3. meta+k follows again after 400 ms and then every 33 ms, from a timer on the
+   Tab5, written to the session as soon as it is due;
+4. the status bar shows `[MIC]`.
 
-Letting go stops all three at once.
+Letting go stops all of it at once; the hub ends the recording when meta+k
+stops coming.
 
-The key is **Ctrl+Space** (decided). The space bar alone would be simpler, as
-it already sends held-space events, but then the microphone would be live
-whenever space is held, for example while typing in an editor.
+The pace matters. Measured on the hub: a gap of 150 ms in the repeats is fine,
+one of 300 ms counts as letting go, and in hold mode the words after it are
+lost. So the repeats are never sent in bursts, and nothing on the Tab5 may hold
+up `pump()` for that long while the key is down. Gaps on the network (Wi-Fi,
+the tunnel) can't be helped; `[MIC]` stays up, and you see in Claude Code when
+listening has stopped.
+
+The space bar alone would have been simpler, but then the microphone would be
+live whenever space is held, for example while typing in an editor. Held spaces
+also leave stray spaces in the prompt after a short press, which meta+k doesn't.
+
+In a session to the voice host, **Alt+K typed by hand is held back**: it sends
+the same ESC k, so it would start listening. Only push-to-talk sends it there.
+In other sessions and on the console, Alt+K works as before.
 
 Today Ctrl+Space sends a NUL byte to the session (`term_key()` in `term.c`),
 which Emacs uses to set the mark. In a session to the voice host it becomes
@@ -110,14 +138,24 @@ Measured numbers come later, from the board; these are estimates.
 The terminal (libvterm) and WireGuard are not touched. The bootloader isn't
 either, so its 24 KB limit doesn't come into it.
 
-### To find out on the board first
+### Checked on the board (2026-12-28)
 
-- How the ES7210's channels are laid out on the Tab5 (it can take 4
-  microphones), which one to use, and what gain gives a clear voice.
-- Whether running the I2S at 16 kHz bothers anything else on that bus, such as
-  the speaker's codec, which we don't use.
-- Whether Claude Code reacts to our held-space events within the first 400 ms,
-  or needs the first repeat sooner.
+With a temporary test command (not in main):
+
+- The I2S runs at 16 kHz: 16,016 samples a second over 5 s.
+- Left and right are the two microphones. Quiet room: about -48 dBFS, 0.31
+  alike. A voice: 0.97 alike.
+- Speech at typing distance at 37.5 dB gain: about -28 dBFS RMS, peaks about
+  -8 dBFS. At 30 dB it was about -55 dBFS, too quiet.
+- The first 150 ms after opening is a loud burst (about -27 dBFS); hence the
+  300 ms that are dropped.
+- Wi-Fi and the tunnel stayed up while it recorded. Nothing else uses the I2S
+  (the speaker's codec is never started).
+
+Measured on the hub (by the hub's session, with a test microphone fed the same
+way): hold mode with meta+k starts listening at the first one; held spaces work
+too but need about 0.8 s and leave stray spaces after a short press; tap mode
+sends every dictation of 3 or more words at once, which is why it isn't used.
 
 ## On the hub (for the hub admin; not telpher)
 
@@ -127,12 +165,15 @@ either, so its 24 KB limit doesn't come into it.
   (or `pacat --raw`), which reads what the Tab5 sends from stdin.
 - The `telpher_mic` sink and `telpher_src` source must exist whenever user tab5
   runs Claude Code, for example from a user service, not only in a test.
+- Claude Code for user tab5: `voice` in hold mode, and meta+k bound to
+  `voice:pushToTalk` in the Chat context of `~/.claude/keybindings.json`.
 - The owner of the Tab5 has to approve the change to the key's forced command.
 
 ## Tests
 
 - PC: `test/voice_unit.c` for `voice.c` (the stream buffer, dropping the oldest
-  sound, the 30 s limit, stopping at the lock, and no start from USB keys),
+  sound, the 300 ms at the start, the pace of meta+k, the 30 s limit, stopping at
+  the lock, no start from USB keys, and Alt+K held back in a voice session),
   with stand-ins for `esp_codec_dev` as for the other drivers.
 - `test/ssh.sh`: `test/ssh_server.c` takes a second `exec voice` channel on the
   same session and checks the bytes that arrive.
@@ -154,3 +195,7 @@ room's sound; who can switch the microphone on and how that is limited),
 3. ~~How does the Tab5 say the hub refused `voice`?~~ Decided: in the status
    bar only. `[MIC]` turns into a short mark such as `[MIC refused]` for a few
    seconds; nothing is written over the session's screen.
+4. ~~Held spaces, or a key the hub binds?~~ Decided: hold mode on the hub with a
+   bound key (option B of the hub's tests). Enter stays manual.
+5. ~~Which key sequence?~~ Decided: meta+k (ESC k), with Alt+K typed by hand
+   held back in sessions to the voice host.
