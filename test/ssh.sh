@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Test main/ssh.c on the PC: key, password and keyboard-interactive login (also with hostile
 # prompts, from test/ssh_server.c), host key checks, ciphers and MACs, resizing, commands, a refused signature,
-# a flood of channels nobody asked for, the end of a long output, error output sent apart.
+# a flood of channels nobody asked for, the end of a long output, error output sent apart,
+# push-to-talk (a second channel for the sound, meta+k on the terminal's).
 # Needs libsodium (after a build), sshd and libssh's headers. Without installing them system-wide:
 #   apt-get download openssh-server libssh-dev; for d in *.deb; do dpkg -x $d DIR; done
 #   DEBROOT=DIR test/ssh.sh
@@ -19,11 +20,11 @@ na="$l/managed_components/esphome__libsodium"
 trap 'kill $(cat "$b/pid" "$b/spid" 2>/dev/null) 2>/dev/null || true; rm -rf "$b"' EXIT
 gcc -O1 -g -w -DLOGIN_S=3 -I"$l/main" -I"$l/components/libvterm/include" -I"$l/components/libvterm/src" -I"$root/usr/include" \
     -DQUIET_S=3 -I"$na/port_include" -I"$na/port_include/sodium" -I"$na/libsodium/src/libsodium/include" -I"$na/libsodium/src/libsodium/include/sodium" \
-    "$here/ssh_test.c" "$l"/main/{ssh,term,vault}.c "$l"/components/libvterm/src/*.c -l:libssh.so.4 -l:libsodium.so.23 -lpthread -Wl,--wrap=close -o "$b/t"
+    "$here/ssh_test.c" "$l"/main/{ssh,term,vault,talk}.c "$l"/components/libvterm/src/*.c -l:libssh.so.4 -l:libsodium.so.23 -lpthread -Wl,--wrap=close -o "$b/t"
 # The same client and our own server again, with the sanitizers: for what servers send us
 gcc -O1 -g -w -DLOGIN_S=3 -fsanitize=address,undefined -fno-sanitize-recover=undefined -I"$l/main" -I"$l/components/libvterm/include" -I"$l/components/libvterm/src" -I"$root/usr/include" \
     -DQUIET_S=3 -I"$na/port_include" -I"$na/port_include/sodium" -I"$na/libsodium/src/libsodium/include" -I"$na/libsodium/src/libsodium/include/sodium" \
-    "$here/ssh_test.c" "$l"/main/{ssh,term,vault}.c "$l"/components/libvterm/src/*.c -l:libssh.so.4 -l:libsodium.so.23 -lpthread -Wl,--wrap=close -o "$b/ta" &
+    "$here/ssh_test.c" "$l"/main/{ssh,term,vault,talk}.c "$l"/components/libvterm/src/*.c -l:libssh.so.4 -l:libsodium.so.23 -lpthread -Wl,--wrap=close -o "$b/ta" &
 gcc -O1 -g -Wall -Wno-deprecated-declarations -fsanitize=address,undefined -I"$root/usr/include" "$here/ssh_server.c" -l:libssh.so.4 -o "$b/srv" &
 wait %1 %2
 mkdir -m700 "$b/set"; export SETTINGS="$b/set"
@@ -322,5 +323,38 @@ check "  and it ends normally" "result 0," "$o"; never "Connection lost" "$o"; c
 # (unread, it kept the session open until runs() gave up)
 srv stderr; o=$(runs "yes|$pw" "" "echo hi" || true)
 check "error output sent apart: shown" "|error output" "$o"; check "  and the session ends" "result 0," "$o"; clean "$o"
+# Push-to-talk (main/talk.c, and the voice channel in ssh.c): in a session to the voice host,
+# Ctrl+Space held on the Tab5's keyboard opens a second channel running `voice` and sends the
+# microphone's sound there; meta+k (ESC k) goes to the terminal at an even pace while held, and
+# nothing else. Here `voice` is a script that keeps what comes, as the hub's pipes it on.
+mkdir -p "$b/bin"; printf '#!/bin/sh\ncat > %s/voice.out\n' "$b" > "$b/bin/voice"; chmod +x "$b/bin/voice"
+PORT=2298 server "$b/host1" "SetEnv PATH=$b/bin:/usr/bin:/bin"
+o=$(VOICE=1 PORT=2298 run "yes" "~@~#~" "stty raw -echo; timeout --foreground 7 cat > $b/keys.out; true")
+check "push-to-talk: the microphone opens" "\[voice start\]" "$o"; check "  and closes when let go" "\[voice stop\]" "$o"
+check "  the session ends normally" "result 0," "$o"; never "[voice refused]" "$o"
+n=$(grep -ao $'\x1bk' "$b/keys.out" | wc -l); rest=$(tr -d '\033k' < "$b/keys.out" | wc -c)
+if [ "$n" -ge 30 ] && [ "$n" -le 70 ] && [ "$rest" -eq 0 ]; then echo "ok   push-to-talk: $n meta+k for a 2 s hold, nothing else typed"
+else echo "FAIL push-to-talk: $n meta+k, $rest other bytes"; od -c "$b/keys.out" | head; exit 1; fi
+size=$(wc -c < "$b/voice.out"); odd=$(LC_ALL=C tr -d '[:upper:]' < "$b/voice.out" | wc -c)
+if [ "$size" -ge 30000 ] && [ "$size" -le 80000 ] && [ "$odd" -eq 0 ]; then echo "ok   push-to-talk: $size bytes of sound arrived on the voice channel, as sent"
+else echo "FAIL push-to-talk: $size bytes of sound, $odd not as sent"; exit 1; fi
+# Not held on the keyboard (typed over USB): Ctrl+Space is what it always was (NUL), and no
+# microphone. Alt+K typed by hand is held back in a voice session, and goes out elsewhere.
+o=$(VOICE=1 PORT=2298 run "" "~^ &x~" "stty raw -echo; timeout --foreground 3 cat > $b/keys2.out; true")
+never "[voice start]" "$o"
+if [ "$(od -An -tx1 "$b/keys2.out" | tr -d ' \n')" = "0078" ]; then echo "ok   push-to-talk: Ctrl+Space not held is NUL; Alt+K held back in a voice session"
+else echo "FAIL voice session keys:"; od -c "$b/keys2.out"; exit 1; fi
+o=$(PORT=2298 run "" "~&~" "stty raw -echo; timeout --foreground 3 cat > $b/keys3.out; true")
+if [ "$(od -An -tx1 "$b/keys3.out" | tr -d ' \n')" = "1b6b" ]; then echo "ok   push-to-talk: Alt+K goes out in other sessions"
+else echo "FAIL Alt+K elsewhere:"; od -c "$b/keys3.out"; exit 1; fi
+# The hub has no `voice` (or refuses it): said, not asked again in that session, no meta+k sent,
+# and the session goes on
+rm "$b/bin/voice"
+o=$(VOICE=1 PORT=2298 run "" "~@~#@#~" "stty raw -echo; timeout --foreground 6 cat > $b/keys4.out; true")
+r=$(grep -c "^\[voice refused\]" <<<"$o" || true)
+if [ "$r" -eq 2 ] && [ ! -s "$b/keys4.out" ]; then echo "ok   push-to-talk: no voice on the server: refused, twice, nothing typed"
+else echo "FAIL refused voice: $r refusals"; od -c "$b/keys4.out" | head -3; exit 1; fi
+check "  and the session ends normally" "result 0," "$o"
+kill "$(cat "$b/pid")"
 kill "$(cat "$b/spid")"
 echo "all passed"

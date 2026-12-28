@@ -51,6 +51,8 @@
 #include <unistd.h>
 
 #include "app.h"
+#include "keymap.h"
+#include "talk.h"
 #include "vault.h"
 
 // Declared in libssh/server.h, and work for clients too
@@ -644,10 +646,90 @@ static int how_it_ended(ssh_channel ch)
     return killed ? KILLED : (int)(status & 0xff);
 }
 
+/* ---- Push-to-talk -------------------------------------------------------- */
+// In a session to the voice host (voice_host_is()), Ctrl+Space held on the
+// Tab5's keyboard sends the microphone to the hub. The sound goes on a second
+// channel of this session, running `voice` there (the hub's forced command
+// pipes it into Claude Code's microphone); meta+k on the terminal's channel
+// tells Claude Code to listen. talk.c says when, voice.c records.
+typedef struct {
+    ssh_channel ch; // the `voice` channel, opened at the first press, open until the end
+    bool refused;   // the hub refused it (or its command ended): not asked again in this session
+    talk_t talk;
+} voice_t;
+
+static void voice_close(voice_t *v)
+{
+    voice_stop();
+    if (v->ch) {
+        ssh_channel_close(v->ch);
+        ssh_channel_free(v->ch);
+    }
+    *v = (voice_t){0};
+}
+
+// The hub said no, or its end of the channel went away.
+static void voice_refuse(voice_t *v)
+{
+    voice_refused();
+    if (v->ch) {
+        ssh_channel_close(v->ch);
+        ssh_channel_free(v->ch);
+    }
+    v->ch = NULL;
+    v->refused = true;
+    v->talk = (talk_t){0};
+}
+
+// Ctrl+Space came while held. The microphone opens at once: its first 300 ms
+// are dropped, while the channel is opened (one round trip).
+static void talk_press(ssh_session s, voice_t *v)
+{
+    if (v->refused) {
+        voice_refused(); // the status bar says so again
+        return;
+    }
+    voice_start();
+    talk_begin(&v->talk, (uint32_t)now_ms());
+    if (v->ch) return;
+    v->ch = ssh_channel_new(s);
+    if (!v->ch || ssh_channel_open_session(v->ch) != SSH_OK ||
+        ssh_channel_request_exec(v->ch, "voice") != SSH_OK)
+        voice_refuse(v);
+}
+
+// Each round while the session runs: meta+k when it is due, the end of talking,
+// and the sound that has come. Writes only as much as the hub can take now
+// (its window): a blocking write would hold up the meta+k that keep it
+// listening. What doesn't go stays in voice.c's ring, which drops the oldest.
+// What the hub's side prints on the channel is read and thrown away.
+static bool talk_round(voice_t *v, ssh_channel term)
+{
+    static char sound[4096];
+    bool busy = false;
+    const int due = talk_step(&v->talk, (uint32_t)now_ms(), keymap_talk_held(), voice_live());
+    if (due < 0) voice_stop();
+    if (due > 0) ssh_channel_write(term, TALK_KEY, 2);
+    busy = due != 0;
+    if (!v->ch) return busy;
+    while (ssh_channel_read_nonblocking(v->ch, sound, sizeof(sound), 0) > 0 ||
+           ssh_channel_read_nonblocking(v->ch, sound, sizeof(sound), 1) > 0) {
+    }
+    if (ssh_channel_is_closed(v->ch) || ssh_channel_is_eof(v->ch)) {
+        voice_refuse(v);
+        return true;
+    }
+    const uint32_t room = ssh_channel_window_size(v->ch);
+    const size_t n = voice_take(sound, room < sizeof(sound) ? room : sizeof(sound));
+    if (n && ssh_channel_write(v->ch, sound, n) == SSH_ERROR) voice_refuse(v);
+    return busy || n;
+}
+
 // The session itself: server text to the terminal, keys to the server, and a
 // keepalive when it is quiet. Returns how it ended (see the enum above).
 // buf is static: 8 KB would be a large share of the shell task's stack.
-static int pump(ssh_session s, ssh_channel ch)
+// voice_here: the session goes to the voice host (see Push-to-talk above).
+static int pump_rounds(ssh_session s, ssh_channel ch, bool voice_here, voice_t *v)
 {
     static char buf[8192];
     int rows, cols, r, c;
@@ -675,9 +757,18 @@ static int pump(ssh_session s, ssh_channel ch)
         key_event_t k;
         while (keys_get(&k, busy ? 0 : 10)) {
             if (k.code == KEY_DISCONNECT) return LEFT;
-            term_key(&k);
             busy = true;
+            if (voice_here) {
+                if (talk_holds_back(&k)) continue;         // only push-to-talk sends ESC k here
+                if (talk_swallows(&v->talk, &k)) continue; // its repeats while talking
+                if (talk_starts(&k, keymap_talk_held())) {
+                    talk_press(s, v);
+                    continue;
+                }
+            }
+            term_key(&k);
         }
+        if (voice_here && talk_round(v, ch)) busy = true;
         // A failed write alone is no reason to end. Servers send the last text
         // and the end of the session at once, and libssh, once it has the end,
         // refuses to send while there is still text to show: a key typed then,
@@ -704,6 +795,14 @@ static int pump(ssh_session s, ssh_channel ch)
             heard = now_ms();
         }
     }
+}
+
+static int pump(ssh_session s, ssh_channel ch, bool voice_here)
+{
+    voice_t v = {0};
+    const int ended = pump_rounds(s, ch, voice_here, &v);
+    voice_close(&v); // also when the session broke off while you talked
+    return ended;
 }
 
 // Connected, the right server, logged in. Otherwise NULL, and *why says whether
@@ -802,7 +901,7 @@ ssh_result_t ssh_run(const ssh_target_t *t, const char *command)
         else snprintf(label, sizeof(label), "ssh %s@%s", t->user, t->host);
         status_left(label);
         term_discard_output();
-        const int status = pump(s, ch);
+        const int status = pump(s, ch, voice_host_is(t));
         term_reset();
         status_left("");
         if (status == LOST) {

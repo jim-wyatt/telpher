@@ -20,7 +20,14 @@
  *
  * KEYS, one character at a time, 40 ms apart: '~' waits 2 s, '^' and a letter
  * is Ctrl+letter, '%' is a font change (a new terminal size), '!' is the
- * disconnect key, a newline is Enter. Everything else is typed as it is.
+ * disconnect key, a newline is Enter, '&' is Alt+k. '@' presses Ctrl+Space on
+ * the Tab5's keyboard and holds it (keymap_talk_held()) until '#' lets go.
+ * Everything else is typed as it is.
+ *
+ * Push-to-talk: with VOICE set, every session goes to the voice host. The
+ * microphone is a stand-in that, 300 ms after voice_start(), gives 32 bytes a
+ * millisecond, the letters A to Z over and over; "[voice start]",
+ * "[voice stop]" and "[voice refused]" say what ssh.c asked of it.
  *
  * What test/ssh.sh looks for in the output: "[result N" is the ssh_result_t
  * that ssh_run() returned (0 ended, 1 lost, 2 refused, 3 failed,
@@ -171,6 +178,61 @@ bool con_ask(const char *prompt, char *out, size_t cap, bool mask)
     return true;
 }
 void status_left(const char *t) { printf("[status: %s]\n", t); }
+
+/* ---- Stand-ins for voice.c and keymap.c (push-to-talk, see above) -------- */
+static bool s_talk_held, s_voice_on;
+static int64_t s_voice_since;
+static size_t s_voice_given;
+static int64_t ms_now(void)
+{
+    struct timespec n;
+    clock_gettime(CLOCK_MONOTONIC, &n);
+    return n.tv_sec * 1000LL + n.tv_nsec / 1000000;
+}
+bool keymap_talk_held(void)
+{
+    return s_talk_held;
+}
+bool voice_host_is(const ssh_target_t *t)
+{
+    return getenv("VOICE") != NULL;
+}
+void voice_start(void)
+{
+    if (s_voice_on) return;
+    s_voice_on = true;
+    s_voice_since = ms_now();
+    s_voice_given = 0;
+    printf("[voice start]\n");
+}
+void voice_stop(void)
+{
+    if (s_voice_on) printf("[voice stop]\n");
+    s_voice_on = false;
+}
+bool voice_live(void)
+{
+    return s_voice_on && ms_now() - s_voice_since >= 300;
+}
+size_t voice_take(void *buf, size_t cap)
+{
+    if (!voice_live()) return 0;
+    const size_t due = (size_t)(ms_now() - s_voice_since - 300) * 32;
+    size_t n = due - s_voice_given < cap ? due - s_voice_given : cap;
+    for (size_t i = 0; i < n; i++)
+        ((char *)buf)[i] = (char)('A' + (s_voice_given + i) % 26);
+    s_voice_given += n;
+    return n;
+}
+void voice_refused(void)
+{
+    s_voice_on = false;
+    printf("[voice refused]\n");
+}
+voice_mark_t voice_mark(void)
+{
+    return s_voice_on ? VOICE_ON : VOICE_OFF;
+}
 // Stand-in for keyboard.c: the next key from KEYS when it is due (see above).
 bool keys_get(key_event_t *k, uint32_t ms)
 {
@@ -186,6 +248,19 @@ bool keys_get(key_event_t *k, uint32_t ms)
         if (c == '^') { *k = (key_event_t){.code = KEY_CHAR, .cp = *s_keys++, .mods = MOD_CTRL}; return true; }
         if (c == '%') { term_resize(22, 80); return false; }            // the user changes the font size
         if (c == '!') { *k = (key_event_t){.code = KEY_DISCONNECT}; return true; }
+        if (c == '&') {
+            *k = (key_event_t){.code = KEY_CHAR, .cp = 'k', .mods = MOD_ALT};
+            return true;
+        }
+        if (c == '@') {
+            s_talk_held = true;
+            *k = (key_event_t){.code = KEY_CHAR, .cp = ' ', .mods = MOD_CTRL};
+            return true;
+        }
+        if (c == '#') {
+            s_talk_held = false;
+            return false;
+        }
         *k = c == '\n' ? (key_event_t){.code = KEY_ENTER} : (key_event_t){.code = KEY_CHAR, .cp = c};
         return true;
     }

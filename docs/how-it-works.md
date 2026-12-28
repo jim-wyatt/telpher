@@ -13,7 +13,7 @@ Wi-Fi link to the ESP32-C6.
 | `main/term.c` | the terminal: libvterm, 1000 lines of history, key encoding, the "needs you" mark (OSC 9 / 777, the bell), mouse-wheel turns |
 | `main/main.c`, `main/app.h` | where the app starts (`app_main()`, which starts the tasks), and the map of what each file offers the others |
 | `main/render.c` | one character cell → frame-buffer pixels |
-| `main/keymap.c` | key positions → characters and special keys |
+| `main/keymap.c` | key positions → characters and special keys; whether Ctrl+Space is held (push-to-talk) |
 | `main/screen.c` | panel, 60 Hz drawing task, status bar, lock screen (tested on the PC, with stand-ins for ESP-IDF and a frame buffer in memory) |
 | `main/statusbar.c` | what goes where in the bottom row, and what is dropped or shortened when it is full (tested on the PC) |
 | `main/keyboard.c`, `main/usbkeys.c` | the I2C keyboard (can be plugged in at any time) and typing over USB; what the bytes typed over USB mean (both tested on the PC; `keyboard.c` with stand-ins for ESP-IDF, a fake keyboard and a fake USB cable) |
@@ -21,7 +21,8 @@ Wi-Fi link to the ESP32-C6.
 | `main/shell.c`, `main/ping.c` | line editor, history, commands (both tested on the PC, with stand-ins for ESP-IDF from `test/stubs`) |
 | `main/target.h` | `user@host:port` taken apart (tested on the PC and fuzzed: `test/libfuzzer/target.c`) |
 | `main/Kconfig.projbuild` | the app's build options for `idf.py menuconfig` (only the time zone shown until `tz` saves one) |
-| `main/ssh.c` | the SSH client |
+| `main/ssh.c` | the SSH client; in sessions to the `voice` host also the second channel for push-to-talk |
+| `main/voice.c`, `main/talk.c` | push-to-talk: the microphones (ES7210 chip, read over I2S into a ring of half a second); when meta+k goes out and when talking ends (`talk.c`, tested on the PC) |
 | `main/vpn.c` | the WireGuard tunnel |
 | `main/vault.c` | the SSH and WireGuard private keys and the WireGuard preshared key, behind a passphrase if there is one |
 | `main/update.c`, `main/manifest.c`, `main/trial_rule.h` | updates: download and trial (a new version is kept only once it has worked); signature check; which failures count against a new version (all tested on the PC; `update.c` with stand-ins for ESP-IDF and a fake flash) |

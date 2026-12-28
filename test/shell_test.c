@@ -150,6 +150,12 @@ void keys_lock(bool on)
 {
     s_keys_locked = on;
 }
+// voice.c: the lock stops the microphone (engage_lock())
+static int s_voice_stops;
+void voice_stop(void)
+{
+    s_voice_stops++;
+}
 void keys_scrub(void)
 {
     s_scrubs++;
@@ -648,6 +654,7 @@ static void reset(void)
     s_forget_gives = SSH_REMOVED;
     s_usb_on = s_keyboard = true;
     s_keys_locked = false;
+    s_voice_stops = 0;
     s_scrubs = 0;
     s_idle_ms = 0;
     s_covers[0] = '\0';
@@ -996,9 +1003,9 @@ static void test_line_editor(void)
 static void test_every_command(void)
 {
     static const char *const NAMES[] = {
-        "ssh",         "claude", "host", "key",  "passphrase", "lock",  "usb",
-        "forget-host", "wifi",   "vpn",  "auto", "update",     "ping",  "info",
-        "date",        "tz",     "font", "flip", "keys",       "clear", "help"};
+        "ssh",  "claude", "host", "key",   "passphrase", "lock", "usb",  "forget-host",
+        "wifi", "vpn",    "auto", "voice", "update",     "ping", "info", "date",
+        "tz",   "font",   "flip", "keys",  "clear",      "help"};
     char longest[120], too_long_user[60], too_long_host[80];
     snprintf(longest, sizeof(longest), "%s@%s:65535", rep('u', 32), rep('h', 64));
     snprintf(too_long_user, sizeof(too_long_user), "%s@%s", rep('u', 33), rep('h', 10));
@@ -1037,9 +1044,9 @@ static void test_every_command(void)
 static void test_help(void)
 {
     static const char *const NAMES[] = {
-        "ssh",  "claude", "host", "key",    "passphrase", "lock", "usb",  "forget-host",
-        "wifi", "vpn",    "auto", "update", "ping",       "info", "date", "tz",
-        "font", "flip",   "keys", "clear",  "restart",    "help"};
+        "ssh",  "claude", "host", "key",   "passphrase", "lock",    "usb",  "forget-host",
+        "wifi", "vpn",    "auto", "voice", "update",     "ping",    "info", "date",
+        "tz",   "font",   "flip", "keys",  "clear",      "restart", "help"};
     reset();
     shell("help" ENTER);
     bool all = true;
@@ -1263,6 +1270,19 @@ static bool auto_off(void)
 {
     return get(MY_SETTINGS, "auto") == NULL;
 }
+static bool voice_on(void)
+{
+    return get(MY_SETTINGS, "voice") != NULL;
+}
+static bool voice_off(void)
+{
+    return get(MY_SETTINGS, "voice") == NULL;
+}
+static void voicesave(void)
+{
+    save_pc();
+    setting_set(MY_SETTINGS, "voice", "pc");
+}
 static bool lock_set(void)
 {
     return get(MY_SETTINGS, "lock_after") != NULL;
@@ -1407,6 +1427,8 @@ static void test_gates(void)
     gate("forget-host", "forget-host pc.local", forgot, NULL);
     gate("auto NAME", "auto pc", auto_on, save_pc);
     gate("auto off", "auto off", auto_off, autosave);
+    gate("voice NAME", "voice pc", voice_on, save_pc);
+    gate("voice off", "voice off", voice_off, voicesave);
     gate("lock after", "lock after 5", lock_set, NULL);
     gate("lock after off", "lock after off", lock_set, NULL);
     gate("key", "key", key_shown, NULL);
@@ -1615,6 +1637,36 @@ static void test_claude(void)
           saw("too long") && s_runs == 4 && !strstr(get(MY_SETTINGS, "claude"), "hhhh"));
 }
 
+// Who hears the microphone: a saved host with a user, behind the passphrase
+// (the gates above); never connects by itself.
+static void test_voice(void)
+{
+    reset();
+    shell("voice" ENTER);
+    CHECK("voice: nobody", saw("No host hears you.") && saw("voice NAME"));
+    shell("voice nothere" ENTER);
+    CHECK("voice: an unknown name",
+          saw("First save it, with its user name: host add nothere") && !voice_on());
+    setting_set("hosts", "nouser", "pc.local");
+    shell("voice nouser" ENTER);
+    CHECK("voice: a saved host without a user", saw("First save it") && !voice_on());
+    shell(line("voice %s" ENTER, rep('n', 40)));
+    CHECK("voice: a long name", saw(line("host add %s user@address", rep('n', 15))) && !voice_on());
+    shell("voice a b" ENTER);
+    CHECK("voice: usage", saw("usage: voice") && !voice_on());
+    save_pc();
+    shell("voice pc" ENTER);
+    CHECK("voice NAME: set, and says how",
+          voice_on() && !strcmp(get(MY_SETTINGS, "voice"), "pc") &&
+              saw("In sessions to " C_HI "pc" C_0 ", hold Ctrl+Space") && s_runs == 0);
+    s_flash_broken = true;
+    shell("voice off" ENTER);
+    CHECK("voice off: flash trouble", saw(NOT_SAVED) && voice_on());
+    s_flash_broken = false;
+    shell("voice off" ENTER);
+    CHECK("voice off", saw("No host hears you.") && !voice_on());
+}
+
 static void test_auto(void)
 {
     reset();
@@ -1819,6 +1871,7 @@ static void test_passphrase(void)
     setting_set("sshhosts", "0011223344556677", "ssh-ed25519 SHA256:x hub:22");
     setting_set("sshpins", "0011223344556677", "ssh-ed25519 SHA256:x hub:22");
     setting_set(MY_SETTINGS, "auto", "hub");
+    setting_set(MY_SETTINGS, "voice", "hub");
     setting_set(MY_SETTINGS, "claude", "me@hub");
     setting_set(MY_SETTINGS, "claude_dir", "src");
     setting_set(MY_SETTINGS, "update", "hub");
@@ -1831,7 +1884,9 @@ static void test_passphrase(void)
     CHECK("passphrase forget: hosts, known and pinned keys, auto deleted; the rest stays",
           !get("hosts", "hub") && !get("sshhosts", "0011223344556677") &&
               !get("sshpins", "0011223344556677") && !get(MY_SETTINGS, "auto") &&
-              get(MY_SETTINGS, "font") && saw("auto" C_0 ", the "));
+              get(MY_SETTINGS, "font") && saw("auto" C_0 ", "));
+    CHECK("passphrase forget: who hears the microphone goes too",
+          !get(MY_SETTINGS, "voice") && saw("voice" C_0 ", the "));
     CHECK("passphrase forget: claude host and folder, update host deleted; the VPN stays",
           !get(MY_SETTINGS, "claude") && !get(MY_SETTINGS, "claude_dir") &&
               !get(MY_SETTINGS, "update") && get("vpn", "endpoint") &&
@@ -1863,6 +1918,7 @@ static void test_lock(void)
     CHECK("lock: hides the console and locks the keys",
           s_keys_locked && s_covered && strstr(s_covers, "Locked|") && s_vault == VAULT_LOCKED);
     CHECK("lock twice: once", s_locks == 1);
+    CHECK("lock: the microphone stops", s_voice_stops == 1);
     lock_task("wrong" ENTER "x" BS CTRL_U "ab" CTRL_C ALT "x" E_ACUTE ESC NOKEY PASS ENTER, 1);
     CHECK("lock screen: a wrong passphrase, then the right one",
           strstr(s_covers, "That is not it.") && strstr(s_covers, "Passphrase: *____") &&
@@ -2081,6 +2137,7 @@ int main(void)
     test_host();
     test_claude();
     test_auto();
+    test_voice();
     test_passphrase();
     test_lock();
     test_other_commands();

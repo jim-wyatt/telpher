@@ -1,7 +1,9 @@
 # Design: talking to Claude Code on the hub
 
-Status: decided (see the end), and checked on the board where it could be.
-Nothing here is built yet.
+Status: decided (see the end), checked on the board where it could be, and
+built: `main/voice.c` (the microphone), `main/talk.c` (when meta+k goes out),
+the second channel in `main/ssh.c`, and the `voice` setting in `main/shell.c`.
+Not yet tried end to end with the hub.
 
 ## What it does
 
@@ -171,12 +173,17 @@ sends every dictation of 3 or more words at once, which is why it isn't used.
 
 ## Tests
 
-- PC: `test/voice_unit.c` for `voice.c` (the stream buffer, dropping the oldest
-  sound, the 300 ms at the start, the pace of meta+k, the 30 s limit, stopping at
-  the lock, no start from USB keys, and Alt+K held back in a voice session),
-  with stand-ins for `esp_codec_dev` as for the other drivers.
-- `test/ssh.sh`: `test/ssh_server.c` takes a second `exec voice` channel on the
-  same session and checks the bytes that arrive.
+- PC: `talk_unit()` in `test/host_test.c` for `talk.c` and the key (the pace of
+  meta+k, waiting for the microphone, the 30 s limit and no restart while still
+  held, stopping when the microphone stops, Alt+K held back, Ctrl+Space only
+  from the Tab5's keyboard) and the `MIC` marks in the status bar;
+  `test/shell_test.c` for the `voice` setting, the passphrase, `forget` and the
+  lock. `voice.c` itself (the chip and its ring) is checked on the board only.
+- `test/ssh.sh`: a real sshd with a `voice` command that keeps what arrives: the
+  sound comes on the second channel as sent, meta+k and nothing else on the
+  terminal's; Ctrl+Space not held is still NUL; Alt+K held back only in a voice
+  session; no `voice` on the server: refused once each press, nothing typed,
+  the session goes on.
 - On the board: hold the key and say a sentence; it must come out in Claude
   Code's prompt. Also record on the hub with `parec` to listen to what arrives.
 

@@ -73,6 +73,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         .locked = b & 64,
         .trial = b & 128,
         .wanted = c & 128,
+        .mic = c >> 5 & 3, // off, open, refused, failed
     };
     columns(wifi);
     columns(left);

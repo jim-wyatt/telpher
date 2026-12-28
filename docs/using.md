@@ -72,6 +72,8 @@ full, ⇪ ⇧ ⌃ ⌥ stand for the first four), or how far you have scrolled ba
 - ` ✻ ` on orange: a program in the session asks for you, for instance Claude Code when it has finished or waits
   for an answer (see [Claude Code](#6-claude-code)). It goes at your next key press in the session, or when the
   session ends. The keyboard's right light is orange as long as it is there.
+- `MIC` on red: the microphone is open, while you hold Ctrl+Space in a session to the voice host (see
+  [Talk instead of typing](#talk-instead-of-typing)). `MIC refused` or `MIC failed` for 3 seconds: it didn't work.
 - `locked`: the keys wait for your [passphrase](#5-the-passphrase) (also while the lock screen is up).
 - `trial`: a new version has not yet proved itself; see [updates.md](updates.md#what-keeps-it-safe).
 - `VPN`: green when the WireGuard tunnel is up, red when it doesn't answer, grey otherwise.
@@ -83,8 +85,9 @@ full, ⇪ ⇧ ⌃ ⌥ stand for the first four), or how far you have scrolled ba
 - the time and its zone: `--:--` while the clock is before 2026, that is, neither the clock chip nor the network has given a time, and `UTC` until you set a zone with `tz`.
 
 When the row is full, this gives way, one step at a time: names are shortened with `…`, the modifier keys
-turn into symbols, the Wi-Fi name goes (the bars stay), then the zone, then `locked` and `trial`, and last
-the middle. ` ✻ `, `VPN`, the battery and the time always stay.
+turn into symbols, the Wi-Fi name goes (the bars stay), then the zone (and `MIC refused` becomes `MIC!`), then
+`locked` and `trial`, and last the middle. ` ✻ `, `MIC`, `VPN`, the battery and the time always stay (on a very
+narrow screen with `MIC`, the bars and `VPN` go too).
 
 ## 1. Wi-Fi
 
@@ -323,7 +326,7 @@ Choose a good one (8 to 128 characters, and 12 or more is better: shorter ones a
 five random words are good): somebody who has the Tab5 can
 copy the encrypted keys and try passphrases on a fast computer. Nobody can recover it. If you forget it,
 `passphrase forget` deletes the keys, the saved hosts with their known and pinned keys, `auto`, the
-`claude` host and folder, and the update host (`update from`): you add the new keys to your servers and
+`claude` host and folder, `voice`, and the update host (`update from`): you add the new keys to your servers and
 the hub, and set those again. The VPN settings stay. Checking it takes the Tab5
 about three seconds, on purpose. (A passphrase set with an earlier version of this firmware is made as strong as a new one
 the next time you unlock it, which takes a few seconds longer once.)
@@ -374,7 +377,7 @@ What goes on while it is locked:
 ### What needs the passphrase
 
 With a passphrase, these ask for it first (once the Tab5 is unlocked they don't ask again): `host add`, `host rm`,
-`host pin`, `host unpin`, `forget-host`, `auto NAME`, `auto off`, `claude user@host`, `update from`, `update back`,
+`host pin`, `host unpin`, `forget-host`, `auto NAME`, `auto off`, `claude user@host`, `voice NAME`, `voice off`, `update from`, `update back`,
 `lock after`, `key`, `key new` and `vpn`. They decide whom the Tab5 trusts or where code comes from, or use its keys,
 so somebody who finds it with the console open (Ctrl+C at the passphrase question) can't change or use them.
 If you press Ctrl+C there, you see `Nothing has changed.`, except for `host pin`, `host unpin`, `key`, `key new`
@@ -424,6 +427,32 @@ Claude Code can ring the bell when it is done or waits for you: in its `/config`
 notifications. tmux passes bells on, so this works inside tmux too. Claude Code can also send OSC 9 from a
 [hook](https://docs.claude.com/en/docs/claude-code/hooks) when it stops or needs input. tmux doesn't pass that
 sequence on, so the hook must write it to the terminal of the SSH session itself, not to the one tmux gives Claude Code.
+
+### Talk instead of typing
+
+Claude Code's `/voice` can hear you instead of reading what you type. The Tab5's two microphones then go to the
+computer that runs Claude Code, but only to the one you name, and only while you hold a key:
+
+```text
+tab5 > voice pc
+In sessions to pc, hold Ctrl+Space and speak: it hears you while you hold it.
+```
+
+`pc` must be a saved host with a user name (`host add pc me@pc.local`). With a passphrase, `voice NAME` and
+`voice off` ask for it. `voice` alone shows the setting.
+
+In a session to that host, hold **Ctrl+Space** on the Tab5's keyboard and speak; let go when you are done. While you
+hold it, `MIC` is on red in the status bar, and the Tab5 sends meta+k (Esc k) to the session at an even pace and
+what the microphones hear on a second channel of the same session, to the command `voice` on that computer. Claude
+Code puts what you said in its prompt; Enter is still yours to press. The microphone is closed again when you let
+go, after 30 seconds, and when the Tab5 locks. It is never open in other sessions, at the console, or while locked,
+and keys typed over USB can't open it (the Tab5 can't tell when they are let go). In other sessions Ctrl+Space is
+what it always was. In sessions to the voice host, Alt+K typed by hand is held back, so it doesn't start listening.
+
+The computer needs two things, set up by whoever runs it ([design-voice.md](design-voice.md#on-the-hub-for-the-hub-admin-not-telpher)):
+a command `voice` that plays what comes on its input into a microphone Claude Code listens to, and in Claude Code,
+`/voice` in hold mode with meta+k bound to `voice:pushToTalk`. If it has no `voice`, the status bar says `MIC refused`
+for 3 seconds and the session goes on; the Tab5 doesn't ask again in that session.
 
 If that computer is Windows with WSL in "mirrored" network mode, its firewall
 blocks connections to WSL until you allow the port, in PowerShell as administrator:

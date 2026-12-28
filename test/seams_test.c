@@ -357,6 +357,34 @@ static bool s_covered; // the lock screen hides the console
 static int s_lock_screens;
 static char s_cover[256];
 
+// voice.c: no microphone here, and no session goes to a voice host
+// (push-to-talk is tested in test/ssh.sh and test/host_test.c)
+void voice_start(void)
+{
+}
+void voice_stop(void)
+{
+}
+bool voice_live(void)
+{
+    return false;
+}
+size_t voice_take(void *buf, size_t cap)
+{
+    return 0;
+}
+void voice_refused(void)
+{
+}
+voice_mark_t voice_mark(void)
+{
+    return VOICE_OFF;
+}
+bool voice_host_is(const ssh_target_t *t)
+{
+    return false;
+}
+
 void screen_cover(const char *text)
 {
     if (text && !s_covered) s_lock_screens++;
@@ -825,6 +853,10 @@ int ssh_channel_read_timeout(ssh_channel ch, void *dest, uint32_t count, int is_
                              int timeout_ms)
 {
     return 0;
+}
+uint32_t ssh_channel_window_size(ssh_channel ch)
+{
+    return 1 << 20; // only the voice channel asks, and there is none here
 }
 int ssh_channel_write(ssh_channel ch, const void *data, uint32_t len)
 {

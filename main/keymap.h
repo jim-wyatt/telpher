@@ -28,3 +28,7 @@ void keymap_release_all(void);           // the keyboard was unplugged
 shift_state_t keymap_shift(void);
 uint8_t keymap_mods(void);               // MOD_CTRL / MOD_ALT currently held
 bool keymap_sym(void);                   // Sym is held
+// Ctrl and the space bar are both down now, and nothing else of Alt or Sym:
+// push-to-talk (ssh.c, docs/design-voice.md). Only this keyboard can make it
+// true, never keys typed over USB, which have no releases.
+bool keymap_talk_held(void);
