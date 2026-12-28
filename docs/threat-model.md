@@ -322,12 +322,10 @@ skipped with Ctrl+C).
   `lock after`, and `update from/back`; `unlock()` for `host pin/unpin`, `key`
   and `vpn`; `know_passphrase()` for `usb keys on`, `passphrase set` and
   `passphrase off`. A damaged lock counts as locked for good (`lock_damaged()`
-  in `vault.c`).
+  in `vault.c`). A new server's key can be accepted for one connection, but is
+  not saved (`check_host()`). Tested in `test/ssh.sh`.
 - Remains (known gaps):
   - Joining and forgetting Wi-Fi networks needs no passphrase.
-  - Accepting a server's key on the first connection needs no passphrase
-    (`check_host()`). Someone could save a wrong key for a server this Tab5 has
-    never connected to, if they also control the network path to it.
   - Saying yes to a refused network time in `date`, and `tz`, need no
     passphrase. A wrong time can lock the Tab5 out of the hub.
   - `passphrase forget` deletes the keys without the passphrase. That is what
@@ -354,7 +352,8 @@ and it is on by default.
 - Stops it: `usb keys off` makes `serial_task()` in `keyboard.c` throw away
   everything (and wipe it), and stops the screen dump (Ctrl+T). Switching it on
   again has to be typed on the Tab5's keyboard, with the passphrase. While
-  locked, typed keys go to the lock screen, and the dump is silent. Tested in
+  locked, typed keys go to the lock screen, and the dump is silent; one that is
+  under way stops at the next row (`print_line()`). Tested in
   `test/run.sh` (`test/keyboard_unit.c`).
 - Remains: with `usb keys on` (the default), a computer on the cable is someone
   at the keyboard: at an unlocked console it can log in to your servers.
@@ -505,10 +504,10 @@ for C firmware that talks to a network.
 | Home-made or weak cryptography (CWE-327, 326) | none of our own: libsodium (Argon2id, ChaCha20-Poly1305, Ed25519, SHA-256), libssh on Mbed TLS (ML-KEM with Curve25519, Curve25519, P-384), the WireGuard library | `test/vault.sh`, `test/update.sh`, `test/ssh.sh` against OpenSSH |
 | Weak random numbers, nonce reuse (CWE-330, 323) | the hardware random number generator is libsodium's source (`app_main()` sets it before `sodium_init()`); on the ESP32-P4, which has no radio, ESP-IDF keeps its noise source on. Each sealing takes a new random 12-byte nonce (`seal()`); a data key seals only a handful of secrets in its life, and each lock has a new salt, so a fresh key | `test/vault.sh` |
 | Weak password hashing (CWE-916) | Argon2id, 16 MB, three passes, about 3 s on the Tab5; a weaker lock from an older version is made new at unlock | `test/vault.sh` |
-| Unlimited guessing (CWE-307) | 2 ... 60 s wait, counted before the check, kept in flash | `test/vault.sh` ("a restart doesn't start over", "counted before it is checked") |
+| Unlimited guessing (CWE-307) | 2 ... 60 s wait, counted before the check, kept in flash; if it can't be saved, 60 s for each guess and after each start (`vault_wait_seconds()`) | `test/vault.sh` ("a restart doesn't start over", "counted before it is checked", "flash full") |
 | Keys in the source or in clear (CWE-798, 312, 256) | no key in the repository (git ignore, hook, gitleaks); SSH passwords never stored or logged; the keys encrypted with a passphrase. **Not** countered: Wi-Fi passwords and settings are stored in clear | gitleaks in pre-commit and CI |
 | Secrets left in memory (CWE-226, 244) | `wipe()` loops the compiler can't drop, `sodium_memzero()`; an SSH password also when the login is given up with Ctrl+C; the passphrase and the WireGuard preshared key in the console's buffers, the key queues (`keys_scrub()`) and the USB buffer are overwritten, and a preshared key typed after `vpn psk` is wiped from the line, dropped from the history and cleared from the screen; `vpn.c` wipes its copies of the WireGuard keys each time before it reads them again, and when the tunnel can't start; libssh burns a freed Ed25519 key; the data key is wiped at `lock`. **Not** countered: the WireGuard keys stay in RAM while the tunnel is configured, and the WireGuard library (`esp_wireguard.c`, downloaded, not ours) keeps the last preshared key it decoded in a static buffer of its own, also after `vpn psk off`, until the next one or a restart; text cleared from the screen's history (`clear`) stays in RAM until new lines take its place; the USB driver's own buffer | `test/run.sh` (the key queues' slots and the USB buffer: `test/keyboard_unit.c`; no copy of a preshared key in the console's memory: `test/shell_test.c`); `test/update.sh` (`vpn.c`'s copies wiped: `test/vpn_unit.c`); `test/ssh.sh` (a half-typed password after Ctrl+C); review |
-| Time of check to time of use (CWE-367) | the image is fetched in a second connection, but bound by the signed hash and checked before it is made bootable; a guess is counted before it is checked; `engage_lock()` sets the lock in one atomic step; a key chooses its queue and goes in under the same mutex the lock takes to switch and wipe (`push()`, `keys_lock()`); secrets are read and written under one mutex; `passphrase set` writes in an order a power cut can't break; a socket that libssh already closed is not closed again (`log_in_to()`, `hang_up()`) | `test/vault.sh`; review |
+| Time of check to time of use (CWE-367) | the image is fetched in a second connection, but bound by the signed hash and checked before it is made bootable; a guess is counted before it is checked; `engage_lock()` sets the lock in one atomic step; a key chooses its queue and goes in under the same mutex the lock takes to switch and wipe (`push()`, `keys_lock()`); secrets are read and written under one mutex; `passphrase set` writes in an order a power cut can't break, and one write decides `passphrase off`, which the next start finishes (`settle()`); a socket that libssh already closed is not closed again (`log_in_to()`, `hang_up()`) | `test/vault.sh`; review |
 | Unchecked input (CWE-20) | `vpn_set()` and `vpn_set_psk()` check everything before they save anything; `ssh_pin_host()` checks the fingerprint's form; `target_split()` refuses names that are too long instead of cutting them | `test/run.sh`, `test/update.sh` (`vpn_set()`, `vpn_set_psk()`), target, vpn and sshhosts fuzzers, `test/ssh.sh` |
 | Code downloaded without a check (CWE-494) | signed updates; release attestation and reproducible builds | `test/update.sh`; CI job `same` |
 | Secrets in the log (CWE-532) | none of our log lines shows a key or a password | review of every `ESP_LOG` call |

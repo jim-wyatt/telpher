@@ -330,7 +330,8 @@ the next time you unlock it, which takes a few seconds longer once.)
 After a wrong passphrase the next guess has to wait: 2 seconds, then 4, 8, 16, 32 and at most 60. The Tab5 says
 `Wrong guesses make the next one wait: 8 s...`. The count is kept in flash, so restarting the Tab5 does not
 start it again, and it applies to every question for the passphrase, also to somebody typing over the USB cable. The
-right passphrase resets it.
+right passphrase resets it. If the settings memory is [full](troubleshooting.md#settings-memory-full), the count can't
+be saved, and the first guess after a start waits 60 seconds too.
 
 ### Lock again
 
@@ -376,7 +377,8 @@ so somebody who finds it with the console open (Ctrl+C at the passphrase questio
 If you press Ctrl+C there, you see `Nothing has changed.`, except for `host pin`, `host unpin`, `key`, `key new`
 and `vpn`: they say `The keys stay locked.` and that `passphrase` asks again. `passphrase set`, `passphrase off` and
 `usb keys on` ask for the passphrase you have now, also when unlocked.
-`host` and `host known` only show what is saved, and don't ask.
+`host` and `host known` only show what is saved, and don't ask. `ssh` to a new server works while locked, but its key
+is not saved: you are asked again the next time.
 
 `passphrase` says `What is stored about the passphrase is damaged` if the saved lock can't be read. The keys can't be
 opened then, and nothing is stored without a lock in the meantime; `passphrase forget` starts over with new keys.

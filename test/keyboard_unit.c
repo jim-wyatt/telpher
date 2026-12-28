@@ -56,6 +56,7 @@ static void check(const char *what, bool ok, int line)
 static int s_scrolled, s_font_steps, s_brightness, s_scroll_calls;
 static bool s_attention;
 static int s_dumps;
+static bool s_lock_in_dump; // the lock comes on after the first row
 void term_scroll(int lines)
 {
     s_scrolled += lines;
@@ -84,6 +85,7 @@ void term_dump_text(void (*put)(const char *line, void *arg), void *arg)
 {
     s_dumps++;
     put("$ ls", arg);
+    if (s_lock_in_dump) keys_lock(true);
     put("notes.txt", arg);
 }
 
@@ -848,6 +850,17 @@ static void t_usb_locked(void)
     CHECK(!strcmp(locked_keys(), want));
 }
 
+// Locked in the middle of a dump (the computer reads it slowly): the rest stays hidden.
+static void t_usb_locked_during_dump(void)
+{
+    keyboard_start();
+    s_lock_in_dump = true;
+    RUN_USB(TEXT("\x14"));
+    s_lock_in_dump = false;
+    CHECK(s_dumps == 1);
+    CHECK(!strcmp(printed(), "--- screen\n|$ ls\n--- end\n"));
+}
+
 // Off: bytes are read (the driver's buffer must not fill up) and wiped, and
 // nothing comes of them: no key, no screen dump, also no Esc.
 static void t_usb_off(void)
@@ -962,6 +975,7 @@ int main(void)
     RUN(t_usb_keys);
     RUN(t_usb_dump);
     RUN(t_usb_locked);
+    RUN(t_usb_locked_during_dump);
     RUN(t_usb_off);
     RUN(t_usb_off_during_esc);
     RUN(t_usb_paste);

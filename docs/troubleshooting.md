@@ -69,6 +69,7 @@ if that goes wrong there is no way back.
 | `NOT THE PINNED KEY - not connecting.` | The server shows another key than the one pinned with `host pin`. `forget-host` doesn't help here: only if you know the server got a new key, `host unpin <name>` and pin the new one ([using.md](using.md#pin-a-servers-key)). |
 | `Not changed: the pin of <host:port> is saved in the same place.` | `host pin` or `host unpin` for a server whose place (a short hash of its name and port) holds the pin of another server. That pin stays, and this server can't be pinned. Very unlikely by chance: a name may have been made to look like the other one's. |
 | `Not changed: the known key of <host:port> is saved in the same place.` | `forget-host` for a server whose place holds the saved key of another server. That key stays, and this server's key is asked about at each connection. Very unlikely by chance, as above. |
+| `Not saved, because the keys are locked (see: passphrase). You will be asked again.` | You said yes to a new server's key without having given the passphrase: it counts for this connection only. `passphrase` unlocks, then connect again. |
 | `Could not save that: ...` and `So you will be asked again.` | The server's key could not be saved: [Settings memory full](#settings-memory-full). |
 | `<user>@<host>'s password:` again and `Permission denied.` | Wrong password. After three tries it gives up with `Not logged in.` |
 | `This server only accepts keys. Type key to see this Tab5's key.` | Put the Tab5's key into `~/.ssh/authorized_keys` there ([using.md](using.md#log-in-with-a-key-no-password)). |
@@ -109,7 +110,7 @@ for an Ed25519 host key, and open an issue with the server's SSH version.
 |---|---|
 | `Passphrase:` at start | You set one. Ctrl+C skips it (`locked` in the status bar). |
 | `That is not it.` | Wrong passphrase; asks again. |
-| `Wrong guesses make the next one wait: 8 s...` | After wrong guesses the next try has to wait 2, 4, 8 ... up to 60 seconds, also after a restart. Wait, then type it carefully (Caps Lock?). The right one resets it. |
+| `Wrong guesses make the next one wait: 8 s...` | After wrong guesses the next try has to wait 2, 4, 8 ... up to 60 seconds, also after a restart. Wait, then type it carefully (Caps Lock?). The right one resets it. If it is 60 seconds after every start, the count can't be saved: [Settings memory full](#settings-memory-full). |
 | The screen says only `Locked` and `Passphrase:` | `lock`, or 15 minutes (`lock after`) without a key press, locked the Tab5. Type the passphrase and Enter; a session that was open is still there. If you set no passphrase this can't happen. |
 | `There is no passphrase, so there is nothing to lock with.` | `lock` needs a passphrase: `passphrase set`. |
 | `usage: lock after MINUTES   (1 to 999) or   lock after off` | The pause has to be a whole number of minutes from 1 to 999, or `off`. |

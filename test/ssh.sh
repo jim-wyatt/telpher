@@ -68,6 +68,14 @@ o=$(run "no" "" "echo hi");                       check "another server's entry 
 o=$(run "yes" "" "echo hi");                      check "  nor replaced" "other.example:22 has its place" "$o"; check "  but this time connects" "|hi" "$o"
 same "  the entry is unchanged" "$(cat "${kh[0]}")" "${saved%% *} other.example:22"
 printf '%s' "$saved" > "${kh[0]}"
+# Keys locked (Ctrl+C at the passphrase question; a lock that can't be read counts as locked too):
+# a yes counts this once, but nothing is saved for the owner to trust later.
+rm "${kh[0]}"; printf 'locked' > "$b/set/vault.lock"
+o=$(run "yes" "" "echo hi");                      check "keys locked, new server: asks" "Trust it" "$o"; check "  says it isn't saved" "Not saved, because the keys are locked" "$o"
+same "  and saves nothing" "$(ls "$b"/set/sshhosts.* 2>/dev/null)" ""
+printf '%s' "${saved%% *}" > "${kh[0]}"
+o=$(run "" "" "echo hi");                         never "Trust it" "$o"; same "keys locked, known key without a name: left as it is" "$(cat "${kh[0]}")" "${saved%% *}"
+rm "$b/set/vault.lock"; printf '%s' "$saved" > "${kh[0]}"
 o=$(run "" $'~%~stty size\n~exit\n' "");          check "login shell; new size after a font change" "|22 80" "$o"
 o=$(run "" $'~sleep 60\n~^c~echo back$((1+1))\n~exit\n' ""); check "Ctrl+C reaches the other side" "|back2" "$o"
 o=$(run "" $'~vi -u NONE\n~~!' "");               check "disconnect key, leaves the full-screen program" "result 0" "$o"

@@ -17,6 +17,18 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 - The SSH key exchange offers NIST P-384 instead of P-256, for servers that have neither ML-KEM nor Curve25519.
   A server that has only P-256 can't be reached any more.
 
+### Security
+
+- `passphrase off` can't leave readable keys next to a passphrase any more. A power cut in the middle used to: the
+  Tab5 started locked, with copies of the keys in flash that needed no passphrase. Now one write decides; if the
+  power goes after it, the next start finishes the job.
+- Wrong guesses of the passphrase that can't be counted, because the settings memory is full or failed, each wait
+  60 seconds, also after a restart. Before, switching off and on gave the next guess at once.
+- While the keys are locked, saying yes to a new server's key counts for that connection only. It used to be saved
+  without the passphrase, so someone at the console could make the Tab5 trust a server of their own later.
+- A screen dump over USB (Ctrl+T) stops when the Tab5 locks itself in the middle of it. A computer that read it
+  slowly could still get the rest of the screen, also what a session printed after the lock.
+
 ## [0.3.0] - 2026-12-19
 
 ### Added
