@@ -5,10 +5,10 @@ name: Supply chain
 #          and the esp_hosted guard; on a weekly schedule and when the components change
 #   same   the firmware built twice from nothing, in two folders, gives the same
 #          bytes (docs/releasing.md); weekly and when what goes into the image changes
-#   fuzz   the libFuzzer targets of test/libfuzzer/ (test/fuzz.sh), each in a job
-#          of its own: 60 s on a push or pull request, 10 minutes once a week,
-#          when test/fuzz.c (test/run.sh fuzz, which ci.yml runs on every pull
-#          request for 20 s) also has its 10 minutes
+#   fuzz   the libFuzzer targets of test/libfuzzer/ (test/fuzz.sh): 60 s each on a
+#          push or pull request, four at a time in a job; 10 minutes once a week,
+#          each in a job of its own, when test/fuzz.c (test/run.sh fuzz, which
+#          ci.yml runs on every pull request for 20 s) also has its 10 minutes
 on:
   push:
     branches: [main]
@@ -232,7 +232,7 @@ jobs:
           exit "$rc"
 
   fuzz:
-    name: fuzz ${{ matrix.target }}
+    name: fuzz ${{ matrix.a }} ${{ matrix.b }} ${{ matrix.c }} ${{ matrix.d }}
     # 26.04 as the PC tests (ci.yml): sshhosts builds ssh.c, which needs libssh 0.11
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -241,14 +241,20 @@ jobs:
     strategy:
       fail-fast: false # a crash in one target says nothing about the others
       matrix:
-        # random is test/fuzz.c; the others are the files of test/libfuzzer/.
-        target: [random, term, manifest, clock, statusbar, target, ssid, usbkeys, rtc, vault, vpn, sshhosts, mldsa]
-        event: ['${{ github.event_name }}']
-        exclude: # ci.yml runs test/fuzz.c on these already
-          - target: random
-            event: push
-          - target: random
-            event: pull_request
+        # The targets of a job, up to four (a to d): it has four processors, and GitHub
+        # runs only 20 jobs at once for all pull requests together. The files of
+        # test/libfuzzer/; random is test/fuzz.c, which ci.yml runs on a push or
+        # pull request already. A new target goes into both lists.
+        include: >-
+          ${{ fromJSON((github.event_name == 'push' || github.event_name == 'pull_request') && '[
+            {"a": "term", "b": "clock", "c": "target", "d": "rtc"},
+            {"a": "manifest", "b": "statusbar", "c": "ssid", "d": "vault"},
+            {"a": "usbkeys", "b": "vpn", "c": "sshhosts", "d": "mldsa"}
+          ]' || '[
+            {"a": "random"}, {"a": "term"}, {"a": "manifest"}, {"a": "clock"}, {"a": "statusbar"},
+            {"a": "target"}, {"a": "ssid"}, {"a": "usbkeys"}, {"a": "rtc"}, {"a": "vault"},
+            {"a": "vpn"}, {"a": "sshhosts"}, {"a": "mldsa"}
+          ]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -264,7 +270,7 @@ jobs:
           echo "seconds=$seconds" | tee -a "$GITHUB_OUTPUT"
       # The seed is printed so that a failure can be repeated: test/run.sh fuzz <seconds> <seed>
       - name: Terminal (test/run.sh fuzz)
-        if: matrix.target == 'random'
+        if: matrix.a == 'random'
         env:
           FUZZ_SECONDS: ${{ steps.time.outputs.seconds }}
         run: |
@@ -273,39 +279,60 @@ jobs:
           test/run.sh fuzz "$FUZZ_SECONDS" "$seed"
       # clang and libFuzzer from Ubuntu; libsodium's headers for the manifest, vault and vpn, libssh's for sshhosts
       - name: Install clang, libsodium and libssh
-        if: matrix.target != 'random'
+        if: matrix.a != 'random'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang libclang-rt-dev libsodium-dev libssh-dev
       # What the weekly runs found so far: they start from there, and go further.
-      # Only the weekly run saves it (below); every run may read it.
+      # Only the weekly run saves it (below); every run may read it. One cache per target.
       - name: Corpus of earlier runs
-        if: matrix.target != 'random'
+        if: matrix.a != 'random'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: fuzz-corpus
-          key: fuzz-${{ matrix.target }}-${{ github.run_id }}
-          restore-keys: fuzz-${{ matrix.target }}-
+          key: fuzz-${{ matrix.a }}-${{ github.run_id }}
+          restore-keys: fuzz-${{ matrix.a }}-
+      - name: Corpus of earlier runs (2)
+        if: matrix.b
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz-corpus
+          key: fuzz-${{ matrix.b }}-${{ github.run_id }}
+          restore-keys: fuzz-${{ matrix.b }}-
+      - name: Corpus of earlier runs (3)
+        if: matrix.c
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz-corpus
+          key: fuzz-${{ matrix.c }}-${{ github.run_id }}
+          restore-keys: fuzz-${{ matrix.c }}-
+      - name: Corpus of earlier runs (4)
+        if: matrix.d
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz-corpus
+          key: fuzz-${{ matrix.d }}-${{ github.run_id }}
+          restore-keys: fuzz-${{ matrix.d }}-
       # A failing input is in fuzz-crash; test/fuzz.sh TARGET FILE repeats it.
       - name: libFuzzer (test/fuzz.sh)
-        if: matrix.target != 'random'
+        if: matrix.a != 'random'
         env:
-          TARGET: ${{ matrix.target }}
+          ONLY: ${{ matrix.a }} ${{ matrix.b }} ${{ matrix.c }} ${{ matrix.d }}
           FUZZ_SECONDS: ${{ steps.time.outputs.seconds }}
           CC: clang
           FUZZ_CORPUS: fuzz-corpus
           FUZZ_OUT: fuzz-crash
-        run: test/fuzz.sh "$TARGET" "$FUZZ_SECONDS"
+        run: test/fuzz.sh "$FUZZ_SECONDS"
       - name: Keep the corpus
-        if: matrix.target != 'random' && github.event_name == 'schedule'
+        if: matrix.a != 'random' && github.event_name == 'schedule'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: fuzz-corpus
-          key: fuzz-${{ matrix.target }}-${{ github.run_id }}
+          key: fuzz-${{ matrix.a }}-${{ github.run_id }} # one target a job in the weekly run
       - name: The input that failed
-        if: failure() && matrix.target != 'random'
+        if: failure() && matrix.a != 'random'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: fuzz-crash-${{ matrix.target }}
+          name: fuzz-crash-${{ matrix.a }}
           path: fuzz-crash
           if-no-files-found: ignore

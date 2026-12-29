@@ -77,20 +77,29 @@ jobs:
       # one without). CI never has a key, so here the cache is safe.
       IDF_CCACHE_ENABLE: 1
       CCACHE_DIR: /github/home/.ccache
-      CCACHE_MAXSIZE: 400M
+      CCACHE_MAXSIZE: 200M # one build is about 90 MB
+      # ESP-IDF writes a specs file for the compiler into every new build folder.
+      # By default the container's ccache (4.9) takes that file's time into account, so
+      # nothing was ever found again; its content is the same each time.
+      CCACHE_COMPILERCHECK: content
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Compiler output and downloaded components of earlier runs. A pull request
-      # reads main's cache but can't write to it, so no branch can poison main's builds.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Compiler output and downloaded components of main's last builds. Only main
+      # saves them (below), so no branch can poison main's builds, and the pull
+      # requests don't fill the 10 GB that GitHub keeps for a repository.
+      # Other settings or components: what is still right in an older cache is used,
+      # as ccache looks at everything that goes into a file.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             /github/home/.ccache
             managed_components
-          key: firmware-${{ hashFiles('dependencies.lock', 'sdkconfig.defaults', '.github/workflows/ci.yml') }}-${{ github.run_id }}
-          restore-keys: firmware-${{ hashFiles('dependencies.lock', 'sdkconfig.defaults', '.github/workflows/ci.yml') }}-
+          key: idf-${{ hashFiles('dependencies.lock', 'sdkconfig.defaults') }}-${{ github.run_id }}
+          restore-keys: |
+            idf-${{ hashFiles('dependencies.lock', 'sdkconfig.defaults') }}-
+            idf-
       # Fails too if the image doesn't fit into its place in partitions.csv
       # In the container git runs as root on a folder owned by the runner: without
       # safe.directory it treats the checkout as no repository at all, and the
@@ -99,7 +108,9 @@ jobs:
         shell: bash
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          ccache --zero-stats >/dev/null
           . "$IDF_PATH/export.sh" && idf.py build
+          ccache --show-stats # in the log: hits near 0% although a cache was restored mean it doesn't work
       - name: Sizes
         shell: bash
         run: |
@@ -118,7 +129,14 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Component versions are unchanged
         run: git diff --exit-code -- dependencies.lock
-      # The tests on the PC compile the sources of this component
+      - name: Keep the compiler output
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /github/home/.ccache
+            managed_components
+          key: idf-${{ hashFiles('dependencies.lock', 'sdkconfig.defaults') }}-${{ github.run_id }}
   pc-tests:
     name: pc-tests
     needs: scope

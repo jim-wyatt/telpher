@@ -12,6 +12,7 @@
 # Settings, all optional:
 #   FUZZ_OUT=DIR     where a crashing input is saved (crash-*, leak-*, timeout-*); default: here
 #   FUZZ_CORPUS=DIR  keep the inputs found in DIR/TARGET, to start from them next time
+#   ONLY="A B"       instead of every target, these; what one needs must be there (CI uses this)
 #   SKIP="A B"       leave these targets out (a known bug, say)
 #   CC=clang-18      another clang
 set -euo pipefail
@@ -92,7 +93,11 @@ run() {
 summary() { grep -E '^#[0-9]+[[:space:]]+DONE' "$b/$1.log" | tail -1 | sed -E 's/[[:space:]]+exec\/s.*//; s/^#([0-9]+)[[:space:]]+DONE[[:space:]]+/\1 runs, /'; }
 
 targets=("${all[@]}") secs=60
-if ! have_libssh && [[ $# -eq 0 || "$1" =~ ^[0-9]+$ ]]; then
+if [[ -n "${ONLY:-}" ]]; then
+    read -r -a targets <<<"$ONLY"
+    for t in "${targets[@]}"; do [[ " ${all[*]} " == *" $t "* ]] || { echo "no such target: $t (there are: ${all[*]})" >&2; exit 2; }; done
+fi
+if ! have_libssh && [[ -z "${ONLY:-}" ]] && [[ $# -eq 0 || "$1" =~ ^[0-9]+$ ]]; then
     echo "skip sshhosts: no libssh headers (libssh-dev, or DEBROOT as in test/ssh.sh)"
     SKIP="${SKIP:-} sshhosts"
 fi
@@ -112,8 +117,10 @@ fi
 failed=0
 for t in "${targets[@]}"; do
     if [[ " ${SKIP:-} " == *" $t "* ]]; then echo "skip $t"; continue; fi
-    (cd "$b" && mkdir -p "build-$t" && cd "build-$t" && build "$t")
+    (cd "$b" && mkdir -p "build-$t" && cd "build-$t" && build "$t") & jobs+=($!)
 done
+for j in "${jobs[@]}"; do wait "$j" || failed=1; done
+jobs=(); [[ "$failed" -eq 0 ]] || { echo "FAIL a target can't be built (see above)"; exit 1; }
 for t in "${targets[@]}"; do
     [[ " ${SKIP:-} " == *" $t "* ]] && continue
     run "$t" "$secs" & jobs+=($!)
