@@ -3,7 +3,9 @@
 Status: decided (see the end), checked on the board where it could be, and
 built: `main/voice.c` (the microphone), `main/talk.c` (when meta+k goes out),
 the second channel in `main/ssh.c`, and the `voice` setting in `main/shell.c`.
-Not yet tried end to end with the hub.
+Tried end to end on 2026-12-29: a sentence spoken on the Tab5, on the first press
+of a session, came out right in Claude Code's prompt on the hub and waited for
+Enter, at 37.5 dB and no extra gain on the hub.
 
 ## What it does
 
@@ -170,6 +172,11 @@ With the firmware itself (PR #63), in a session to the hub:
   then goes out once as a plain space), not a Ctrl+Space key.
 - The hub without `voice` refuses it within 50 ms; `MIC refused` shows, and the
   session goes on.
+- With the hub's `voice` in place (`pacat --latency-msec=30` into `telpher_mic`;
+  without that option pacat held about 2 s back): the first press of a session
+  opened the channel and was heard in full. The hub's tests found that a fresh
+  pacat can be 0.2 to 0.95 s late; opening the channel when the session
+  connects would avoid that, if first presses turn out short.
 
 Measured on the hub (by the hub's session, with a test microphone fed the same
 way): hold mode with meta+k starts listening at the first one; held spaces work
