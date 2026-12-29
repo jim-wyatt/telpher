@@ -762,7 +762,7 @@ static int pump_rounds(ssh_session s, ssh_channel ch, bool voice_here, voice_t *
             if (k.code == KEY_DISCONNECT) return LEFT;
             busy = true;
             if (voice_here) {
-                if (talk_holds_back(&k)) continue;         // only push-to-talk sends ESC k here
+                if (talk_holds_back(&k)) continue; // only push-to-talk sends ESC k here
                 if (talk_swallows(&v->talk, &k, keymap_talk_held()))
                     continue; // push-to-talk's own key
             }
