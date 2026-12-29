@@ -5,7 +5,7 @@ name: Supply chain
 #          and the esp_hosted guard; on a weekly schedule and when the components change
 #   same   the firmware built twice from nothing, in two folders, gives the same
 #          bytes (docs/releasing.md); weekly and when what goes into the image changes
-#   fuzz   the libFuzzer targets of test/libfuzzer/ (test/fuzz.sh): 60 s each on a
+#   fuzz   the libFuzzer targets of test/libfuzzer/ (test/fuzz.sh): 2 minutes each on a
 #          push or pull request, four at a time in a job; 10 minutes once a week,
 #          each in a job of its own, when test/fuzz.c (test/run.sh fuzz, which
 #          ci.yml runs on every pull request for 20 s) also has its 10 minutes
@@ -264,9 +264,8 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          seconds=60 # a push or pull request
+          seconds=120 # a push or pull request: four share a job, and get about half as far in the same time
           [ "$EVENT" = schedule ] && seconds=600
-          [ "$EVENT" = workflow_dispatch ] && seconds=120 # a quick try by hand
           echo "seconds=$seconds" | tee -a "$GITHUB_OUTPUT"
       # The seed is printed so that a failure can be repeated: test/run.sh fuzz <seconds> <seed>
       - name: Terminal (test/run.sh fuzz)
