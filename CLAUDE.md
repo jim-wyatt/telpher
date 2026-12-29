@@ -23,6 +23,9 @@ Console, SSH client and WireGuard for the M5Stack Tab5 (ESP32-P4, ESP-IDF v6.1.1
 - `main/update_key.h` is local and ignored by git. A build without it can't
   install updates: never install one like that on a Tab5 that is updated
   over the network.
+- `main/update_key_pq.h`, the second (ML-DSA-65) key that `tools/publish.py`
+  signs `manifest2` with, is local and ignored too. The firmware doesn't check
+  that signature yet (`docs/design-update-pq.md`).
 - The bootloader must stay under 24 KB (it has about 900 bytes left).
 - The project was first called cyberdeck. That name stays where Tab5s and servers
   already use it: the settings group (`MY_SETTINGS`), the update header

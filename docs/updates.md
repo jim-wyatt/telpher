@@ -1,15 +1,17 @@
 # Updates over the network
 
 The Tab5 can't compile itself, but it can install a version that was built
-on your computer. You build and **sign** it there (a signature is a short code that only
-the holder of your private key can make), put two files on a server, and type `update`.
-The two files are the **image**, the program itself, and the **manifest**, a small
-signed text that says which version it is, how big, and its checksum. The flash holds two copies of the program
+on your computer. You build and **sign** it there (a signature is a code that only
+the holder of your private key can make), put three files on a server, and type `update`.
+The files are the **image**, the program itself; the **manifest**, a small
+signed text that says which version it is, how big, and its checksum; and **manifest2**, the same
+text with a second signature added. The firmware does not check that second one yet
+([below](#the-second-signature)). The flash holds two copies of the program
 ([partitions.csv](../partitions.csv)): the one that runs downloads the other, then restarts
 into it. The old version stays until the new one has proved itself (it is "on trial", below).
 
 ```text
-your computer: build, sign  --ssh-->  server: two files  --ssh-->  Tab5: check, install, restart
+your computer: build, sign  --ssh-->  server: three files  --ssh-->  Tab5: check, install, restart
 ```
 
 Until you have made a signing key, updates are switched off and `update` says
@@ -21,16 +23,17 @@ Until you have made a signing key, updates are switched off and `update` says
 You need a server that both your computer and the Tab5 can reach over SSH, with
 the Tab5's public key (`key`) in its `~/.ssh/authorized_keys`
 ([how](using.md#log-in-with-a-key-no-password)). It can be the
-same computer you build on. It only stores the two files; it needs no special software.
+same computer you build on. It only stores the three files; it needs no special software.
 On your computer you need ESP-IDF activated (the script publishing runs `idf.py`),
-Python 3, `openssl` 3 and an `ssh` command. Publishing has been used on Linux; on macOS it
+Python 3, `openssl` 3.5 or later and an `ssh` command. Publishing has been used on Linux; on macOS it
 should work, and on Windows use WSL.
 
-1. `tools/publish.py --key` asks for a passphrase (at least 12 characters) and makes the signing key,
-   `~/.config/tab5/cyberdeck-signing.pem`, encrypted with it. Keep it private and **back it up**,
-   and don't lose the passphrase: without them the Tab5 can only be updated over USB. The public half goes into
-   `main/update_key.h`, which git ignores. (A key made by an older version of the script has no
-   passphrase; the script prints the one `openssl` command that adds it.)
+1. `tools/publish.py --key` asks for a passphrase (at least 12 characters) and makes the two signing keys,
+   `~/.config/tab5/cyberdeck-signing.pem` (Ed25519) and `cyberdeck-signing-pq.pem` (ML-DSA-65), both
+   encrypted with it. Keep them private and **back up both**, and don't lose the passphrase: without them the
+   Tab5 can only be updated over USB. The public halves go into `main/update_key.h` and
+   `main/update_key_pq.h`, which git ignores. If you made your key with an older version of the script, see
+   [below](#the-second-signature).
 2. `idf.py flash` over USB, so that the Tab5 knows that public half. Saved
    networks, hosts and keys stay.
 3. Put the arguments `ssh` needs to reach your server into
@@ -54,7 +57,8 @@ changes first; files git doesn't know don't count), so that what the Tab5 runs i
 It also refuses an `sdkconfig` (the build's settings, which git ignores) that lacks a line of
 `sdkconfig.defaults`: remove `sdkconfig`, and the build makes it anew.
 It builds the firmware (the version is the UTC time, such as `20261218.204512`), then asks for the key's passphrase (only
-after the build, so that nothing the build runs can see it), signs, and uploads both files. It ends with
+after the build, so that nothing the build runs can see it; one passphrase for both keys), signs, checks
+both signatures, and uploads the three files. It ends with
 `Published <version>, <size> KB, from commit <hash> (clean tree). On the Tab5: update` and adds a line
 to `~/.config/tab5/published.log`: the version, the commit, the SHA-256 of the image, of `sdkconfig` and of
 `dependencies.lock`, the ESP-IDF version and the note. Then type `update` on the Tab5:
@@ -63,13 +67,30 @@ The download is just under 3 MB; over Wi-Fi and WireGuard it takes about a minut
 and Ctrl+C stops it without harm. When there is nothing new it says `That is the newest there is.`
 
 To copy the files yourself, use `tools/publish.py --to DIR "what is new"` and
-put `manifest` and `image` into the folder `cyberdeck` in the home directory of
+put `image`, `manifest2` and `manifest` into the folder `cyberdeck` in the home directory of
 the account the Tab5 logs in to.
+
+## The second signature
+
+A large quantum computer, which does not exist today, could forge an Ed25519 signature. So every
+update is also signed with ML-DSA-65, which such a computer is not known to break
+([the design](design-update-pq.md)). `manifest2` is `manifest` byte for byte with that signature
+added. **The firmware does not check it yet:** a Tab5 still installs on the Ed25519 signature alone,
+and reads `manifest` and `image` only. A later version will demand both.
+
+If you have the first key only, `publish.py` stops before the build and says so. Then:
+
+1. `tools/publish.py --key-pq` asks for the passphrase of the first key and makes the second under the
+   same one. It needs `openssl` 3.5 or later. (A first key with no passphrase needs one before that; the
+   script prints the `openssl` command that adds it.) Back up `cyberdeck-signing-pq.pem` with the first.
+2. If the Tab5's key may run only one command on the server, add the `manifest2` case
+   ([below](#if-the-tab5s-key-may-only-run-one-command)).
+3. Publish as usual. No USB is needed, and Tab5s in use notice nothing.
 
 ## What keeps it safe
 
 - **Who is trusted.** Only your signing key. The server just stores the files:
-  the manifest has an Ed25519 signature and the image's SHA-256, and the Tab5
+  the manifest has an Ed25519 signature (the one the Tab5 checks today) and the image's SHA-256, and the Tab5
   installs nothing that isn't signed with your key or isn't newer than what it
   runs.
 - **On trial.** The bootloader (the small program that starts the app) starts a new version once. It is kept when you
@@ -133,16 +154,18 @@ the account the Tab5 logs in to.
 (The names below come from the project's first name, cyberdeck. They stay, so
 that servers and Tab5s already set up keep working.)
 
-With `command="..."` in `authorized_keys`, that command has to answer two
+With `command="..."` in `authorized_keys`, that command has to answer three
 requests itself. When `$SSH_ORIGINAL_COMMAND` is exactly
-`cyberdeck-update manifest` or `cyberdeck-update image`, print the file
-`cyberdeck/manifest` or `cyberdeck/image`:
+`cyberdeck-update manifest`, `cyberdeck-update manifest2` or `cyberdeck-update image`, print the file
+`cyberdeck/manifest`, `cyberdeck/manifest2` or `cyberdeck/image`:
 
 ```sh
 case "$SSH_ORIGINAL_COMMAND" in
     "cyberdeck-update manifest") exec cat ~/cyberdeck/manifest ;;
+    "cyberdeck-update manifest2") exec cat ~/cyberdeck/manifest2 ;;
     "cyberdeck-update image") exec cat ~/cyberdeck/image ;;
 esac
 ```
 
-An ordinary account needs nothing of the kind.
+No Tab5 asks for `manifest2` yet, but add its case now: a version that checks the second signature
+will need it. An ordinary account needs nothing of the kind.

@@ -180,7 +180,7 @@ hub, and change the Wi-Fi password. SSH passwords are never stored.
 ## Tests
 
 The terminal, keymap, renderer, SSH client, passphrase and signature check are plain C and run on a
-Linux computer without the board. They need `gcc`, OpenSSL and libsodium (`libsodium23`), and
+Linux computer without the board. They need `gcc`, OpenSSL (3.5 or later for `test/update.sh`) and libsodium (`libsodium23`), and
 [uv](https://docs.astral.sh/uv/) for `shot`; the checks that use libsodium's headers need a firmware build
 first, which downloads them. `test/ssh.sh` also needs an SSH server and libssh's headers:
 on Debian or Ubuntu, `sudo apt install openssh-server libssh-dev libsodium-dev`.

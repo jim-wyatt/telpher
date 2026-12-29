@@ -185,28 +185,32 @@ M5Stack also offers factory images; see the [Tab5 page](https://docs.m5stack.com
 ## 7. The update key (recommended)
 
 This firmware can install new versions of itself over the network. To make sure it only ever installs
-*yours*, every version is **signed** with a private key that stays on your computer, and the Tab5
+*yours*, every version is **signed** with private keys that stay on your computer, and the Tab5
 contains the matching public half. That public half lives in the file `main/update_key.h`, which you
 make once and which git ignores.
+
+There are two keys: the Ed25519 one, and an ML-DSA-65 one for a second signature that a quantum computer
+is not known to forge. Its public half is in `main/update_key_pq.h`. The firmware does not check that
+second signature yet ([updates.md](updates.md#the-second-signature)).
 
 ```bash
 tools/publish.py --key
 ```
 
-(On Windows: `python tools/publish.py --key`; it needs `openssl` 3 and Python 3. On macOS the
-built-in `openssl` is LibreSSL: if the script fails, install OpenSSL 3 with Homebrew.) You should see:
+(On Windows: `python tools/publish.py --key`; it needs `openssl` 3.5 or later and Python 3. On macOS the
+built-in `openssl` is LibreSSL: if the script fails, install OpenSSL with Homebrew.) You should see:
 
 ```text
-Made /home/you/.config/tab5/cyberdeck-signing.pem and /path/to/this/folder/main/update_key.h.
+Made /home/you/.config/tab5/cyberdeck-signing.pem, /home/you/.config/tab5/cyberdeck-signing-pq.pem, /path/to/this/folder/main/update_key.h and /path/to/this/folder/main/update_key_pq.h.
 Now flash the app over USB once: idf.py flash
 ```
 
-It first asks you to choose a passphrase for the key (twice, at least 12 characters).
+It first asks you to choose a passphrase for the keys (twice, at least 12 characters).
 
-- `cyberdeck-signing.pem` is the **private key**, encrypted with that passphrase. Whoever has it *and* the
-  passphrase can put any program on your Tab5. Keep it private, and **back it up** somewhere safe (a password manager,
-  an encrypted disk), with the passphrase. If you lose either, you can no longer publish updates the Tab5 will
-  accept; you would flash a new key over USB.
+- `cyberdeck-signing.pem` and `cyberdeck-signing-pq.pem` are the **private keys**, encrypted with that passphrase.
+  Whoever has them *and* the passphrase can put any program on your Tab5. Keep them private, and **back up both**
+  somewhere safe (a password manager, an encrypted disk), with the passphrase. If you lose a key or the passphrase,
+  you can no longer publish updates the Tab5 will accept; you would flash new keys over USB.
 - **Without `update_key.h`** the build still works and the Tab5 runs normally, but it can **never install an
   update over the network**: `update` answers "Updates are off". You would then update by flashing over USB each time.
   Adding the key later is possible: make it, build and flash once more.

@@ -10,9 +10,10 @@ build/
 /core
 /core.[0-9]*
 
-# Secrets: never in this repository. The update key's public half is local
+# Secrets: never in this repository. The update keys' public halves are local
 # too, because a build without it can't install updates (see CLAUDE.md).
 /main/update_key.h
+/main/update_key_pq.h
 *.pem
 *.key
 *.p12
