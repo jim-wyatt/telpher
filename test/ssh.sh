@@ -338,6 +338,13 @@ else echo "FAIL push-to-talk: $n meta+k, $rest other bytes"; od -c "$b/keys.out"
 size=$(wc -c < "$b/voice.out"); odd=$(LC_ALL=C tr -d '[:upper:]' < "$b/voice.out" | wc -c)
 if [ "$size" -ge 30000 ] && [ "$size" -le 80000 ] && [ "$odd" -eq 0 ]; then echo "ok   push-to-talk: $size bytes of sound arrived on the voice channel, as sent"
 else echo "FAIL push-to-talk: $size bytes of sound, $odd not as sent"; exit 1; fi
+# The space bar first, then Ctrl (pressed together, the keyboard often reports them so): one
+# plain space goes out, then it is push-to-talk all the same
+o=$(VOICE=1 PORT=2298 run "" "~<~#~" "stty raw -echo; timeout --foreground 6 cat > $b/keys5.out; true")
+check "push-to-talk, the space bar first: the microphone opens" "\[voice start\]" "$o"
+n=$(grep -ao $'\x1bk' "$b/keys5.out" | wc -l); first=$(head -c1 "$b/keys5.out" | od -An -tx1 | tr -d ' ')
+if [ "$n" -ge 30 ] && [ "$first" = "20" ]; then echo "ok   push-to-talk, the space bar first: one space, then $n meta+k"
+else echo "FAIL space bar first: $n meta+k, first byte $first"; od -c "$b/keys5.out" | head -3; exit 1; fi
 # Not held on the keyboard (typed over USB): Ctrl+Space is what it always was (NUL), and no
 # microphone. Alt+K typed by hand is held back in a voice session, and goes out elsewhere.
 o=$(VOICE=1 PORT=2298 run "" "~^ &x~" "stty raw -echo; timeout --foreground 3 cat > $b/keys2.out; true")

@@ -26,13 +26,16 @@ typedef struct {
         spent; // it ended while still held (30 s, or the microphone stopped): not again until let go
 } talk_t;
 
-// Ctrl+Space, while it is held on the Tab5's own keyboard (keymap_talk_held()):
-// it starts talking. The same key from anywhere else (USB) does what it always did.
-bool talk_starts(const key_event_t *k, bool held);
+// The press: Ctrl and the space bar both down on the Tab5's own keyboard now
+// (held: keymap_talk_held()), and not at the last look (*was). Either may go
+// down first: pressed together, the keyboard often reports the space first,
+// which then goes out as a plain space. Keys typed over USB never count.
+bool talk_pressed(bool *was, bool held);
 bool talk_is_ctrl_space(const key_event_t *k);
-// Ctrl+Space and its repeats while talking, or after it ended with the key still
-// held: they don't go to the session, and don't start it again.
-bool talk_swallows(const talk_t *t, const key_event_t *k);
+// Ctrl+Space and its repeats while it is held, while talking, or after talking
+// ended with it still held: they don't go to the session. The same key from
+// anywhere else (USB) does what it always did.
+bool talk_swallows(const talk_t *t, const key_event_t *k, bool held);
 // Alt+K typed by hand sends the bytes of TALK_KEY. In a session to the voice
 // host only push-to-talk may send them, so it is held back there.
 bool talk_holds_back(const key_event_t *k);

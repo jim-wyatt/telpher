@@ -21,7 +21,8 @@
  * KEYS, one character at a time, 40 ms apart: '~' waits 2 s, '^' and a letter
  * is Ctrl+letter, '%' is a font change (a new terminal size), '!' is the
  * disconnect key, a newline is Enter, '&' is Alt+k. '@' presses Ctrl+Space on
- * the Tab5's keyboard and holds it (keymap_talk_held()) until '#' lets go.
+ * the Tab5's keyboard and holds it (keymap_talk_held()) until '#' lets go; '<'
+ * does the same with the space bar first (a plain space, then Ctrl).
  * Everything else is typed as it is.
  *
  * Push-to-talk: with VOICE set, every session goes to the voice host. The
@@ -255,6 +256,11 @@ bool keys_get(key_event_t *k, uint32_t ms)
         if (c == '@') {
             s_talk_held = true;
             *k = (key_event_t){.code = KEY_CHAR, .cp = ' ', .mods = MOD_CTRL};
+            return true;
+        }
+        if (c == '<') { // the space bar first, then Ctrl: a plain space, then held
+            s_talk_held = true;
+            *k = (key_event_t){.code = KEY_CHAR, .cp = ' '};
             return true;
         }
         if (c == '#') {

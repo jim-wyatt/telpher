@@ -22,6 +22,9 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 
 ### Changed
 
+- `malloc()` takes PSRAM first for anything over 2 KB (it was 16 KB). With the hub's session, the tunnel and Wi-Fi,
+  only about 40 KB of internal RAM was left, and the Wi-Fi chip's driver, which needs it for every packet, already
+  ran short at start-up. Now about 80 KB are free.
 - The SSH key exchange offers NIST P-384 instead of P-256, for servers that have neither ML-KEM nor Curve25519.
   A server that has only P-256 can't be reached any more.
 

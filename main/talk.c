@@ -16,14 +16,16 @@ bool talk_is_ctrl_space(const key_event_t *k)
     return k->code == KEY_CHAR && k->cp == ' ' && k->mods == MOD_CTRL;
 }
 
-bool talk_starts(const key_event_t *k, bool held)
+bool talk_pressed(bool *was, bool held)
 {
-    return held && talk_is_ctrl_space(k);
+    const bool pressed = held && !*was;
+    *was = held;
+    return pressed;
 }
 
-bool talk_swallows(const talk_t *t, const key_event_t *k)
+bool talk_swallows(const talk_t *t, const key_event_t *k, bool held)
 {
-    return talk_is_ctrl_space(k) && (t->on || t->spent);
+    return talk_is_ctrl_space(k) && (held || t->on || t->spent);
 }
 
 bool talk_holds_back(const key_event_t *k)

@@ -132,7 +132,7 @@ Measured numbers come later, from the board; these are estimates.
 
 | | Estimate | Today (from `info`) |
 |---|---|---|
-| Internal RAM | 16 KB stream buffer (could go in PSRAM), about 3 KB I2S DMA, 3 KB task stack: about 22 KB | 193 KB free |
+| Internal RAM | measured: 8 KB while the microphone is open (the I2S, RX only, with its DMA buffers; the chip's drivers), given back at once; the ring and the task's stack are in PSRAM | about 80 KB free in a hub session (see below) |
 | CPU | DMA brings the sound; the task copies 640 bytes every 20 ms; SSH encrypts 32 KB a second with ChaCha20-Poly1305. Well under 5 % of one core | |
 | Network | about 35 KB a second while talking, with SSH and WireGuard overhead; nothing otherwise | |
 | Flash | the ES7210 and I2S drivers: tens of KB | |
@@ -153,6 +153,23 @@ With a temporary test command (not in main):
   300 ms that are dropped.
 - Wi-Fi and the tunnel stayed up while it recorded. Nothing else uses the I2S
   (the speaker's codec is never started).
+
+With the firmware itself (PR #63), in a session to the hub:
+
+- The first build kept the ring and buffers in internal RAM (22 KB): the Wi-Fi
+  chip's driver could no longer get its 30 KB receive buffer, and the Tab5
+  restarted every 5 s. Now they are in PSRAM.
+- Even then, a session to the hub left only about 40 KB of internal RAM free,
+  and the Wi-Fi driver ran short of it for sending at start-up already. The 8 KB
+  of an open microphone starved it: the session froze and dropped. ESP-IDF's
+  `malloc()` takes internal RAM first for anything up to 16 KB; with
+  `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=2048` (in `sdkconfig.defaults`) the rest
+  goes to PSRAM, and about 80 KB stay free in a session, with no shortage.
+- Pressed together, the keyboard often reports the space bar 5 to 75 ms before
+  Ctrl. So the press is the moment both are down, in either order (the space
+  then goes out once as a plain space), not a Ctrl+Space key.
+- The hub without `voice` refuses it within 50 ms; `MIC refused` shows, and the
+  session goes on.
 
 Measured on the hub (by the hub's session, with a test microphone fed the same
 way): hold mode with meta+k starts listening at the first one; held spaces work

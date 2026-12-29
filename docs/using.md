@@ -441,7 +441,8 @@ In sessions to pc, hold Ctrl+Space and speak: it hears you while you hold it.
 `pc` must be a saved host with a user name (`host add pc me@pc.local`). With a passphrase, `voice NAME` and
 `voice off` ask for it. `voice` alone shows the setting.
 
-In a session to that host, hold **Ctrl+Space** on the Tab5's keyboard and speak; let go when you are done. While you
+In a session to that host, hold **Ctrl+Space** on the Tab5's keyboard and speak; let go when you are done. The order
+doesn't matter: if the space bar goes down first, one space goes out before it starts. While you
 hold it, `MIC` is on red in the status bar, and the Tab5 sends meta+k (Esc k) to the session at an even pace and
 what the microphones hear on a second channel of the same session, to the command `voice` on that computer. Claude
 Code puts what you said in its prompt; Enter is still yours to press. The microphone is closed again when you let

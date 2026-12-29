@@ -1458,9 +1458,19 @@ static void talk_unit(void)
 {
     const key_event_t ctrl_space = {.code = KEY_CHAR, .cp = ' ', .mods = MOD_CTRL};
     const key_event_t space = {.code = KEY_CHAR, .cp = ' '};
-    TALK("Ctrl+Space held on the keyboard starts it", talk_starts(&ctrl_space, true));
-    TALK("not when it isn't held there (over USB)", !talk_starts(&ctrl_space, false));
-    TALK("a plain space doesn't", !talk_starts(&space, true));
+    // The press: the moment Ctrl and the space bar are both down, once
+    bool was = false;
+    TALK("not while nothing is held", !talk_pressed(&was, false));
+    TALK("held: the press", talk_pressed(&was, true));
+    TALK("still held: not again", !talk_pressed(&was, true) && !talk_pressed(&was, true));
+    TALK("let go, then held again: a new press",
+         !talk_pressed(&was, false) && talk_pressed(&was, true));
+    talk_t idle = {0};
+    TALK("Ctrl+Space held on the keyboard doesn't go to the session",
+         talk_swallows(&idle, &ctrl_space, true));
+    TALK("the same key over USB (not held there) does, as NUL",
+         !talk_swallows(&idle, &ctrl_space, false));
+    TALK("a plain space always does", !talk_swallows(&idle, &space, true));
     const key_event_t alt_k = {.code = KEY_CHAR, .cp = 'k', .mods = MOD_ALT},
                       alt_K = {.code = KEY_CHAR, .cp = 'K', .mods = MOD_ALT};
     const key_event_t k = {.code = KEY_CHAR, .cp = 'k'},
@@ -1473,10 +1483,10 @@ static void talk_unit(void)
     // after TALK_FIRST_MS, then every TALK_EVERY_MS from the last one sent
     talk_t t = {0};
     TALK("nothing while not talking",
-         talk_step(&t, 1000, true, true) == 0 && !talk_swallows(&t, &space));
+         talk_step(&t, 1000, true, true) == 0 && !talk_swallows(&t, &space, false));
     talk_begin(&t, 1000);
     TALK("its own repeats don't reach the session",
-         talk_swallows(&t, &ctrl_space) && !talk_swallows(&t, &space));
+         talk_swallows(&t, &ctrl_space, false) && !talk_swallows(&t, &space, false));
     TALK("nothing while the microphone starts",
          talk_step(&t, 1100, true, false) == 0 && talk_step(&t, 1290, true, false) == 0);
     TALK("the first meta+k as its sound comes", talk_step(&t, 1300, true, true) == 1);
@@ -1489,7 +1499,7 @@ static void talk_unit(void)
          talk_step(&t, 1900, true, true) == 1 && talk_step(&t, 1901, true, true) == 0 &&
              talk_step(&t, 1932, true, true) == 0 && talk_step(&t, 1933, true, true) == 1);
     TALK("letting go ends it",
-         talk_step(&t, 2000, false, true) == -1 && !t.on && !talk_swallows(&t, &ctrl_space));
+         talk_step(&t, 2000, false, true) == -1 && !t.on && !talk_swallows(&t, &ctrl_space, false));
     TALK("and nothing more comes", talk_step(&t, 2100, false, true) == 0);
 
     // 30 s: it ends, and the key still held doesn't start it again until let go
@@ -1499,9 +1509,9 @@ static void talk_unit(void)
     while (now + 10 < 5000 + TALK_MAX_MS)
         assert(talk_step(&t, now += 10, true, true) >= 0);
     TALK("a hold of 30 s ends", talk_step(&t, 5000 + TALK_MAX_MS, true, true) == -1 && !t.on);
-    TALK("its repeats while still held don't go out", talk_swallows(&t, &ctrl_space));
+    TALK("its repeats while still held don't go out", talk_swallows(&t, &ctrl_space, false));
     talk_step(&t, 5000 + TALK_MAX_MS + 50, false, false);
-    TALK("let go, Ctrl+Space works again", !talk_swallows(&t, &ctrl_space));
+    TALK("let go, Ctrl+Space works again", !talk_swallows(&t, &ctrl_space, false));
 
     // The microphone stops by itself (the lock, a failure): talking ends too
     talk_begin(&t, 40000);
@@ -1533,6 +1543,16 @@ static void talk_unit(void)
     keymap_event(4, 13, true, 250, &e);
     keymap_release_all();
     TALK("the keyboard taken off: not held", !keymap_talk_held());
+    // Pressed together, the keyboard often reports the space first (seen on
+    // the board): a plain space, then Ctrl. That counts too, and the space
+    // doesn't repeat on into the session.
+    TALK("the space first is a plain space", keymap_event(4, 13, true, 300, &e) &&
+                                                 e.code == KEY_CHAR && e.cp == ' ' && !e.mods &&
+                                                 !keymap_talk_held());
+    keymap_event(4, 0, true, 305, &e);
+    TALK("then Ctrl: held", keymap_talk_held());
+    TALK("and the space no longer repeats", !keymap_repeat(305 + 2000, &e));
+    keymap_release_all();
 
     // The status bar: MIC is never dropped, refused and failed are shown, and shortened last
     static const char *const MARK[] = {"", STATUS_MIC_TEXT, STATUS_MIC_REFUSED, STATUS_MIC_FAILED};
