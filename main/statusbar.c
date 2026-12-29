@@ -13,7 +13,7 @@
 #include "render.h"
 
 // The right side, from the edge inwards
-enum { ZONE, CLOCK, BATTERY, LOW, WIFI, BAR, VPN, TRIAL, LOCKED, WANTED, N };
+enum { ZONE, CLOCK, BATTERY, LOW, WIFI, BAR, VPN, TRIAL, LOCKED, WANTED, MIC, N };
 
 typedef struct {
     status_color_t color;
@@ -107,6 +107,15 @@ int status_layout(const status_in_t *in, int cols, status_piece_t *out)
     if (in->locked) { snprintf(it[LOCKED].text, sizeof(it[LOCKED].text), "locked"); it[LOCKED].color = SC_WARN; shown[LOCKED] = true; }
     if (in->trial) { snprintf(it[TRIAL].text, sizeof(it[TRIAL].text), "trial"); it[TRIAL].color = SC_WARN; shown[TRIAL] = true; }
     if (in->wanted) { snprintf(it[WANTED].text, sizeof(it[WANTED].text), STATUS_WANTED); it[WANTED].color = SC_CALL; shown[WANTED] = true; }
+    // The microphone open is never dropped: what the room says goes to the hub
+    if (in->mic >= 1 && in->mic <= 3) {
+        snprintf(it[MIC].text, sizeof(it[MIC].text), "%s",
+                 in->mic == 1   ? STATUS_MIC_TEXT
+                 : in->mic == 2 ? STATUS_MIC_REFUSED
+                                : STATUS_MIC_FAILED);
+        it[MIC].color = in->mic == 1 ? SC_ALARM : SC_BAD;
+        shown[MIC] = true;
+    }
 
     char left[112], mods[48];
     snprintf(left, sizeof(left), "%s", in->left);
@@ -122,7 +131,7 @@ int status_layout(const status_in_t *in, int cols, status_piece_t *out)
         }
         const int mid = mods[0] ? width(mods) + 3 : 0; // two blanks each side (one is in the text)
         const int need = 1 + width(left) + 2 + mid + right + 1;
-        if (need <= cols || step > 9) {
+        if (need <= cols || step > 11) {
             if (need > cols) { // last resort: only the label gives way
                 const int room = cols - (need - width(left));
                 shorten(left, room > 1 ? room : 1);
@@ -137,10 +146,17 @@ int status_layout(const status_in_t *in, int cols, status_piece_t *out)
         case 3: shorten(it[WIFI].text, 6); shorten(left, 16); break;
         case 4: shown[WIFI] = false; break;      // the bars stay
         case 5: shorten(left, 10); break;
-        case 6: shown[ZONE] = false; break;
+        case 6:
+            shown[ZONE] = false;
+            if (in->mic >= 2) snprintf(it[MIC].text, sizeof(it[MIC].text), "MIC!");
+            break;
         case 7: shown[LOCKED] = shown[TRIAL] = false; break;
         case 8: mods[0] = 0; break;
         case 9: shown[LOW] = false; break; // the red percent stays
+        // MIC is never dropped ("refused" and "failed" became "MIC!" in step 6).
+        // Only with it, below about 34 columns (never on the Tab5), the signal and the VPN give way.
+        case 10: shown[BAR] = false; break;
+        case 11: shown[VPN] = false; break;
         }
     }
 

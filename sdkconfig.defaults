@@ -22,6 +22,10 @@ CONFIG_IDF_EXPERIMENTAL_FEATURES=y
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_HEX=y
 CONFIG_SPIRAM_SPEED_200M=y
+# malloc() of more than 2 KB takes PSRAM first (ESP-IDF's default is 16 KB). Internal
+# RAM is short: the Wi-Fi chip's driver needs it for every packet, and so do the
+# I2S's DMA buffers for push-to-talk; libssh's, WireGuard's and TLS's buffers don't.
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=2048
 CONFIG_CACHE_L2_CACHE_256KB=y
 CONFIG_CACHE_L2_CACHE_LINE_128B=y
 CONFIG_COMPILER_OPTIMIZATION_PERF=y

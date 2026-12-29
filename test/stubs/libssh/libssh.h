@@ -114,6 +114,7 @@ int ssh_channel_read_nonblocking(ssh_channel channel, void *dest, uint32_t count
 int ssh_channel_read_timeout(ssh_channel channel, void *dest, uint32_t count, int is_stderr,
                              int timeout_ms);
 int ssh_channel_write(ssh_channel channel, const void *data, uint32_t len);
+uint32_t ssh_channel_window_size(ssh_channel channel);
 int ssh_channel_is_closed(ssh_channel channel);
 int ssh_channel_is_eof(ssh_channel channel);
 int ssh_channel_get_exit_state(ssh_channel channel, uint32_t *exit_code, char **exit_signal,

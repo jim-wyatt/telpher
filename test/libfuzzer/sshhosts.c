@@ -144,6 +144,36 @@ vault_state_t vault_state(void)
 {
     return VAULT_OFF;
 }
+// Push-to-talk: never here (no session runs)
+bool keymap_talk_held(void)
+{
+    return false;
+}
+bool keys_locked(void)
+{
+    return false;
+}
+bool voice_host_is(const ssh_target_t *t)
+{
+    return false;
+}
+void voice_start(void)
+{
+}
+void voice_stop(void)
+{
+}
+bool voice_live(void)
+{
+    return false;
+}
+size_t voice_take(void *buf, size_t cap)
+{
+    return 0;
+}
+void voice_refused(void)
+{
+}
 
 // The server's key, without a server: the linker hands ssh.c's call to this (--wrap).
 static int s_shown;
@@ -153,6 +183,7 @@ int __wrap_ssh_get_server_publickey(ssh_session session, ssh_key *key)
 }
 
 #include "../../main/ssh.c"
+#include "../../main/talk.c"
 
 /* ---- What a stored value says, read as the rules in ssh.c describe it -------------- */
 // A pin: TYPE and FINGERPRINT (as sscanf's %31s and %63s take them), then the

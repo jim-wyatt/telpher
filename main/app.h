@@ -41,6 +41,9 @@ uint32_t keys_idle_ms(void);              // since the last key, from the keyboa
 // The lock screen: while on, keys go only to keys_get_locked(), never to the
 // console or a session, and the USB screen dump stays silent.
 void keys_lock(bool on);
+// The lock screen is up. The keymap still follows the keys then, so
+// keymap_talk_held() alone is no leave to open the microphone.
+bool keys_locked(void);
 bool keys_get_locked(key_event_t *k, uint32_t timeout_ms);
 void keys_scrub(void);                    // write over keys that were typed (a passphrase)
 // Typing over USB (and the screen dump). Off: a computer on the cable can't type.
@@ -194,6 +197,17 @@ bool ssh_pin_host(const char *host, int port, const char *type, const char *key)
 ssh_removal_t ssh_unpin_host(const char *host, int port);
 bool ssh_pinned(const char *host, int port); // true: a key is pinned, only that one is taken
 void ssh_list_known(void);                   // `host known`: the saved server keys and pins
+
+/* ---- voice.c: the microphone, for push-to-talk (docs/design-voice.md) ---- */
+typedef enum { VOICE_OFF, VOICE_ON, VOICE_REFUSED, VOICE_FAILED } voice_mark_t;
+void voice_start(void); // open it; the first 300 ms are dropped, then voice_live()
+void voice_stop(void);  // close it (also the lock, shell.c)
+bool voice_live(void);  // its sound is coming
+size_t voice_take(void *buf, size_t cap); // that sound, s16le mono 16 kHz, oldest first; bytes
+void voice_refused(void);                 // the hub refused `voice`: stop, and say so for a while
+voice_mark_t voice_mark(void);            // for the status bar: on, or why it stopped, for 3 s
+bool voice_host_is(
+    const ssh_target_t *t); // the host of the `voice` setting: push-to-talk goes there
 
 // "[user@]host[:port]" or a saved name, and its network is up. Explains if not.
 bool shell_target(const char *arg, ssh_target_t *t);

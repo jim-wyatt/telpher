@@ -1,7 +1,11 @@
 # Design: talking to Claude Code on the hub
 
-Status: decided (see the end), and checked on the board where it could be.
-Nothing here is built yet.
+Status: decided (see the end), checked on the board where it could be, and
+built: `main/voice.c` (the microphone), `main/talk.c` (when meta+k goes out),
+the second channel in `main/ssh.c`, and the `voice` setting in `main/shell.c`.
+Tried end to end on 2026-12-29: a sentence spoken on the Tab5, on the first press
+of a session, came out right in Claude Code's prompt on the hub and waited for
+Enter, at 37.5 dB and no extra gain on the hub.
 
 ## What it does
 
@@ -130,7 +134,7 @@ Measured numbers come later, from the board; these are estimates.
 
 | | Estimate | Today (from `info`) |
 |---|---|---|
-| Internal RAM | 16 KB stream buffer (could go in PSRAM), about 3 KB I2S DMA, 3 KB task stack: about 22 KB | 193 KB free |
+| Internal RAM | measured: 8 KB while the microphone is open (the I2S, RX only, with its DMA buffers; the chip's drivers), given back at once; the ring and the task's stack are in PSRAM | about 80 KB free in a hub session (see below) |
 | CPU | DMA brings the sound; the task copies 640 bytes every 20 ms; SSH encrypts 32 KB a second with ChaCha20-Poly1305. Well under 5 % of one core | |
 | Network | about 35 KB a second while talking, with SSH and WireGuard overhead; nothing otherwise | |
 | Flash | the ES7210 and I2S drivers: tens of KB | |
@@ -152,6 +156,28 @@ With a temporary test command (not in main):
 - Wi-Fi and the tunnel stayed up while it recorded. Nothing else uses the I2S
   (the speaker's codec is never started).
 
+With the firmware itself (PR #63), in a session to the hub:
+
+- The first build kept the ring and buffers in internal RAM (22 KB): the Wi-Fi
+  chip's driver could no longer get its 30 KB receive buffer, and the Tab5
+  restarted every 5 s. Now they are in PSRAM.
+- Even then, a session to the hub left only about 40 KB of internal RAM free,
+  and the Wi-Fi driver ran short of it for sending at start-up already. The 8 KB
+  of an open microphone starved it: the session froze and dropped. ESP-IDF's
+  `malloc()` takes internal RAM first for anything up to 16 KB; with
+  `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=2048` (in `sdkconfig.defaults`) the rest
+  goes to PSRAM, and about 80 KB stay free in a session, with no shortage.
+- Pressed together, the keyboard often reports the space bar 5 to 75 ms before
+  Ctrl. So the press is the moment both are down, in either order (the space
+  then goes out once as a plain space), not a Ctrl+Space key.
+- The hub without `voice` refuses it within 50 ms; `MIC refused` shows, and the
+  session goes on.
+- With the hub's `voice` in place (`pacat --latency-msec=30` into `telpher_mic`;
+  without that option pacat held about 2 s back): the first press of a session
+  opened the channel and was heard in full. The hub's tests found that a fresh
+  pacat can be 0.2 to 0.95 s late; opening the channel when the session
+  connects would avoid that, if first presses turn out short.
+
 Measured on the hub (by the hub's session, with a test microphone fed the same
 way): hold mode with meta+k starts listening at the first one; held spaces work
 too but need about 0.8 s and leave stray spaces after a short press; tap mode
@@ -171,12 +197,17 @@ sends every dictation of 3 or more words at once, which is why it isn't used.
 
 ## Tests
 
-- PC: `test/voice_unit.c` for `voice.c` (the stream buffer, dropping the oldest
-  sound, the 300 ms at the start, the pace of meta+k, the 30 s limit, stopping at
-  the lock, no start from USB keys, and Alt+K held back in a voice session),
-  with stand-ins for `esp_codec_dev` as for the other drivers.
-- `test/ssh.sh`: `test/ssh_server.c` takes a second `exec voice` channel on the
-  same session and checks the bytes that arrive.
+- PC: `talk_unit()` in `test/host_test.c` for `talk.c` and the key (the pace of
+  meta+k, waiting for the microphone, the 30 s limit and no restart while still
+  held, stopping when the microphone stops, Alt+K held back, Ctrl+Space only
+  from the Tab5's keyboard) and the `MIC` marks in the status bar;
+  `test/shell_test.c` for the `voice` setting, the passphrase, `forget` and the
+  lock. `voice.c` itself (the chip and its ring) is checked on the board only.
+- `test/ssh.sh`: a real sshd with a `voice` command that keeps what arrives: the
+  sound comes on the second channel as sent, meta+k and nothing else on the
+  terminal's; Ctrl+Space not held is still NUL; Alt+K held back only in a voice
+  session; no `voice` on the server: refused once each press, nothing typed,
+  the session goes on.
 - On the board: hold the key and say a sentence; it must come out in Claude
   Code's prompt. Also record on the hub with `parec` to listen to what arrives.
 

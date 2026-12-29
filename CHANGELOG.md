@@ -8,12 +8,23 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 
 ### Added
 
+- Talking to Claude Code instead of typing. `voice NAME` names the saved host that may hear you (off by default; setting
+  it takes the passphrase). In a session to that host, hold Ctrl+Space on the Tab5's keyboard and speak: the Tab5
+  sends meta+k (ESC k) at an even pace while you hold it, which Claude Code's `/voice` in hold mode can take as
+  push-to-talk, and the sound of its microphones on a second channel of the same session, to a command `voice` on that
+  host. `MIC` on red in the status bar means the microphone is open; `MIC refused` (the host has no `voice`) or `MIC
+  failed` say for 3 seconds why it isn't. It stops when you let go, after 30 seconds, and at the lock, and never
+  starts from keys typed over USB. In that session Alt+K typed by hand is held back, so it doesn't start listening.
+  What the host needs: [docs/design-voice.md](docs/design-voice.md#on-the-hub-for-the-hub-admin-not-telpher).
 - When `auto` stops, it says why and when, so a Tab5 found at its console later tells what put it there:
   `Stopped connecting by itself at 02:54 UTC: a key was pressed. auto hub starts it again.` The reasons are a
   key, a session that ended without an error, a refused login, no Wi-Fi it knows, and a Wi-Fi chip that didn't start.
 
 ### Changed
 
+- `malloc()` takes PSRAM first for anything over 2 KB (it was 16 KB). With the hub's session, the tunnel and Wi-Fi,
+  only about 40 KB of internal RAM was left, and the Wi-Fi chip's driver, which needs it for every packet, already
+  ran short at start-up. Now about 80 KB are free.
 - The SSH key exchange offers NIST P-384 instead of P-256, for servers that have neither ML-KEM nor Curve25519.
   A server that has only P-256 can't be reached any more.
 
