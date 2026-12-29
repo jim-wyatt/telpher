@@ -1,7 +1,7 @@
 # Design: a second, post-quantum signature on updates
 
-Status: proposal (2026-12-28). Nothing here is built. The open choices are at
-the end; the owner decides them one at a time before any code is written.
+Status: the choices are made (2026-12-28, see the end). Nothing here is built
+yet.
 
 It answers code scanning alert #14 (CWE-327): `manifest_read()` in
 `main/manifest.c` checks updates with Ed25519 only.
@@ -282,7 +282,7 @@ back.
 
 ## Rollout
 
-1. The owner decides the open choices below.
+1. The owner makes the choices below. Done.
 2. **The library**: `components/mldsa`, its tests and vectors, licence entries.
    The app doesn't use it yet.
 3. **Publishing**: `publish.py` makes the second key and uploads `manifest2`
@@ -316,33 +316,34 @@ only if the server already has it.
   letter.
 - SLH-DSA's sizes are quoted from FIPS 205 from memory.
 
-## Open decisions
+## Decisions
 
-Each can be asked by itself. The recommendation comes first.
+Made by the owner on 2026-12-28:
 
-1. **Which parameter set?** ML-DSA-65. It costs 900 bytes and 16 KB of stack
-   more than ML-DSA-44, both of which the Tab5 has, and it can't be changed
-   later without a new key and a second move. ML-DSA-44 is the choice if the
-   board shows the stack is too close.
-2. **Which verifier?** mldsa-native v2.1.0, copied into `components/mldsa`.
-   It is the only maintained, proved, permissively licensed one, and what
-   ESP-IDF's own Mbed TLS will use; that copy can't be used yet, and takes more
-   stack. Once ESP-IDF offers ML-DSA to apps, our copy can go.
-3. **One new file or two?** One, `manifest2`, holding the manifest and the
-   ML-DSA signature. A separate signature file would mean one more login per
-   `update` and a moment on the server when the two don't belong together.
-4. **A build with only one of the two key headers?** It stops with a message.
-   The other choices fail quietly: Ed25519 only undoes the change, updates off
-   needs USB.
-5. **The trial, when the server has `manifest` but no `manifest2`?** Go back.
+1. **Parameter set: ML-DSA-65.** It costs 900 bytes and an estimated 16 KB of
+   stack more than ML-DSA-44, and it can't be changed later without a new key
+   and a second move. ML-DSA-44 is the fallback if the board shows that the
+   stack is too close.
+2. **Verifier: mldsa-native v2.1.0, copied into `components/mldsa`.** ESP-IDF's
+   own copy can't be used yet and takes more stack. Once ESP-IDF offers ML-DSA
+   to apps, our copy can go.
+3. **One new file, `manifest2`,** with the manifest and the ML-DSA signature. A
+   separate signature file would mean one more login per `update` and a moment
+   on the server when the two don't belong together.
+4. **The trial, when the server has `manifest` but no `manifest2`: go back.**
    Otherwise a version is kept that can't update until someone fixes the
-   server, and the Tab5 can't tell that from a server that never will.
-6. **One passphrase for both keys?** Yes, the same one, asked once. Two would
-   be typed in the same place at the same moment, and guard nothing more.
-7. **A second release right after the first?** Yes, and a warning in
-   `update back`. Until both slots hold a version with the check, one step back
-   is Ed25519 only again.
-8. **Measure on the board before the check merges?** Yes. It needs a test
-   build on the Tab5, which this design step was not allowed to do. The stack
-   figure decides between the default and the low-memory setting, and may
-   reopen decision 1.
+   server.
+5. **One passphrase for both keys, asked once.** Two would be typed in the same
+   place at the same moment, and guard next to nothing more.
+
+Taken over from the proposal, not asked separately:
+
+6. **A build with only one of the two key headers stops with a message.** The
+   other choices fail quietly: Ed25519 only undoes the change, updates off needs
+   USB.
+7. **A second release right after the first, and a warning in `update back`.**
+   Until both slots hold a version with the check, one step back is Ed25519 only
+   again.
+8. **Stack and time are measured on the board before the check merges.** The
+   result decides between the library's default and its low-memory setting, and
+   may reopen decision 1.
