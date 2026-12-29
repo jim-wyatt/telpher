@@ -191,6 +191,7 @@ test/run.sh fuzz                             # hostile terminal output, with mem
 test/fuzz.sh                                 # libFuzzer: terminal, manifest, clock, ... (needs clang)
 test/update.sh                               # which updates are accepted and installed; the tunnel; the start-up order (after a build)
 test/vault.sh                                # the passphrase (after a build)
+test/mldsa.sh                                # the ML-DSA-65 signature check (downloads test vectors once)
 test/ssh.sh                                  # the SSH client against a real sshd
 SECS=3 test/run.sh shot vim.png vim README.md   # any program, as the Tab5 would show it
 test/deck.py 'info\r'                        # type on a real Tab5 over USB and print its screen

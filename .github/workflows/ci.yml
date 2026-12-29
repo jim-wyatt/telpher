@@ -142,6 +142,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends libssh-dev libsodium23 openssh-server openssl tmux
       - run: test/update.sh
       - run: test/vault.sh
+      - run: test/mldsa.sh
       - run: test/ssh.sh
   # How much of main/ the PC tests run, as a report: it never fails a pull request
   # by itself (not part of "ok"). Files that only build for the board are not in it.
@@ -226,13 +227,14 @@ jobs:
           VIRTUAL_ENV="$RUNNER_TEMP/cf" uv pip install --require-hashes -r tools/format-requirements.txt
           echo "$RUNNER_TEMP/cf/bin" >> "$GITHUB_PATH"
       # Only the lines this pull request changed (.clang-format says nobody
-      # reformats a whole file). libvterm is Neovim's, managed_components is downloaded.
+      # reformats a whole file). libvterm is Neovim's, components/mldsa/mldsa is
+      # mldsa-native's, managed_components is downloaded.
       - name: Changed lines follow .clang-format
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           mapfile -t files < <(git diff --name-only --diff-filter=ACMR "$BASE" -- '*.c' '*.h' \
-            ':!components/libvterm' ':!managed_components')
+            ':!components/libvterm' ':!components/mldsa/mldsa' ':!managed_components')
           if [ "${#files[@]}" -eq 0 ]; then echo "no C files changed"; exit 0; fi
           out=$(git-clang-format --binary clang-format --diff "$BASE" -- "${files[@]}") || true
           case "$out" in

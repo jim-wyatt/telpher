@@ -87,7 +87,7 @@ repos:
         # One run at a time: git clang-format writes the same temporary index each time
         require_serial: true
         files: \.[ch]$
-        exclude: ^(components/libvterm|managed_components)/
+        exclude: ^(components/libvterm|components/mldsa/mldsa|managed_components)/
       - id: unit-tests
         name: unit tests (test/run.sh)
         entry: test/run.sh
@@ -114,7 +114,7 @@ repos:
         entry: test/fuzz.sh
         language: system
         stages: [pre-push]
-        files: ^(main/(term|render|manifest|clock_rule|statusbar|target|ssid|usbkeys|vault|vpn|ssh)\.[ch]|components/rx8130/rx8130_decode\.[ch]|components/libvterm/|test/(fuzz\.sh|libfuzzer/|stubs/))
+        files: ^(main/(term|render|manifest|clock_rule|statusbar|target|ssid|usbkeys|vault|vpn|ssh)\.[ch]|components/rx8130/rx8130_decode\.[ch]|components/(libvterm|mldsa)/|test/(fuzz\.sh|libfuzzer/|stubs/|mldsa_sample\.h))
         pass_filenames: false
       - id: update-test
         name: update signatures (test/update.sh)
@@ -129,6 +129,13 @@ repos:
         language: system
         stages: [pre-push]
         files: ^(main/vault\.[ch]|test/vault)
+        pass_filenames: false
+      - id: mldsa-test
+        name: ML-DSA signature check (test/mldsa.sh)
+        entry: test/mldsa.sh
+        language: system
+        stages: [pre-push]
+        files: ^(components/mldsa/|test/(mldsa|libfuzzer/(mldsa|corpus/mldsa)))
         pass_filenames: false
       - id: ssh-test
         name: ssh (test/ssh.sh)

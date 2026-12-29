@@ -24,8 +24,9 @@ docs that confused you.
 - Tests, which run on a Linux computer without the board: the
   [Tests section of the README](README.md#tests) lists them and what they need.
   Run `test/run.sh` and `test/run.sh fuzz` always; `test/update.sh` and
-  `test/vault.sh` after a firmware build; and `test/ssh.sh` when you changed
-  `main/ssh.c`, `main/vault.c` or `main/term.c`.
+  `test/vault.sh` after a firmware build; `test/ssh.sh` when you changed
+  `main/ssh.c`, `main/vault.c` or `main/term.c`; and `test/mldsa.sh` when you
+  changed `components/mldsa`.
 - `tools/coverage.sh` runs those PC tests with coverage and shows, per file, which
   lines of `main/` no test reaches. CI shows the same in the `coverage` job's
   summary. It fails when fewer than 98% of the lines or 80% of the branches run;
@@ -35,7 +36,7 @@ docs that confused you.
   fails without the fix. If the code can only be tried on the board, say so in the
   pull request.
 - `test/fuzz.sh` fuzzes the code that reads what a server or a network sends
-  (the terminal, the update manifest, the network time, the status bar), and
+  (the terminal, the update manifest, ML-DSA signatures, the network time, the status bar), and
   what is read back from flash, which whoever holds the Tab5 can change (the
   vault, the tunnel's settings, known and pinned server keys, the clock chip), with
   libFuzzer, one minute per target, all at the same time. libFuzzer watches
@@ -67,7 +68,7 @@ uvx pre-commit run --all-files  # everything, without committing
   depending on which files changed, the fast unit tests and the site check.
 - **On every push** (slow, and only when the files they cover changed): the
   fuzz tests (`test/run.sh fuzz` and `test/fuzz.sh`), `test/update.sh`,
-  `test/vault.sh` and `test/ssh.sh`.
+  `test/vault.sh`, `test/mldsa.sh` and `test/ssh.sh`.
   `test/ssh.sh` runs a real `sshd` on your computer, so it needs `openssh-server`,
   `libssh-dev`, `libsodium-dev`, `openssl` and `tmux`, and a firmware build
   before it (that build downloads libsodium's sources).
@@ -96,7 +97,8 @@ your pull request changes; the hook brings the same version along (18.1.8, pinne
   not in examples or commit messages either: use names such as `pc.local`
   and the documentation address ranges.
 - `components/libvterm` is Neovim's copy; our changes there are marked `HARDENED`
-  or described in its README.
+  or described in its README. `components/mldsa/mldsa` is mldsa-native's and stays
+  unchanged.
 
 ## Two things never to do
 

@@ -1,0 +1,14 @@
+# Software bill of materials entry, read by esp-idf-sbom.
+name: mldsa-native
+version: 2.1.0
+url: https://github.com/pq-code-package/mldsa-native
+repository: https://github.com/pq-code-package/mldsa-native
+supplier: 'Organization: PQ Code Package'
+description: ML-DSA-65 signature check (FIPS 204), an unchanged copy of mldsa-native v2.1.0 (commit c9999d77599a9f0f0281ad745ad59a83f177b22c)
+license: MIT
+copyright:
+  - Copyright (c) The mldsa-native project authors
+  - Copyright (c) The mlkem-native project authors
+# No CPE: the keyword finds CVEs that NVD has not assigned to any product yet.
+cve-keywords:
+  - mldsa-native

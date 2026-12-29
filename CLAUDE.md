@@ -6,8 +6,9 @@ Console, SSH client and WireGuard for the M5Stack Tab5 (ESP32-P4, ESP-IDF v6.1.1
 - Build: `. ~/esp/esp-idf/export.sh && idf.py build`.
 - Before every commit: `test/run.sh`, `test/run.sh fuzz`, `test/update.sh`,
   `test/vault.sh`; after changes to `main/ssh.c`, `main/vault.c` or `main/term.c`
-  also `test/ssh.sh`. Before a push also `test/fuzz.sh` (libFuzzer, a minute;
-  `test/fuzz.sh TARGET FILE` repeats a crash).
+  also `test/ssh.sh`; after changes to `components/mldsa` also `test/mldsa.sh`.
+  Before a push also `test/fuzz.sh` (libFuzzer, a minute; `test/fuzz.sh TARGET FILE`
+  repeats a crash).
   `uvx pre-commit install` once per clone makes the hooks run by themselves
   (gitleaks, private words, actionlint, zizmor, shellcheck, ruff, cppcheck,
   clang-format on changed lines, fast tests; the slow tests above run before a
@@ -28,6 +29,8 @@ Console, SSH client and WireGuard for the M5Stack Tab5 (ESP32-P4, ESP-IDF v6.1.1
   `tab5-cyberdeck-update`, the folder and command on the update server, the
   signing key's file name.
 - `components/libvterm` is Neovim's; our changes there are marked `HARDENED`.
+- `components/mldsa/mldsa` is mldsa-native's and stays unchanged; our settings and
+  the one function to call are next to it (its README says how to update).
 - Don't update the ESP32-C6's firmware: there is no way back if it fails.
 - Everything from a server is untrusted: text goes through `harmless()` or the
   terminal, sizes are checked.
