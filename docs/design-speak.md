@@ -13,7 +13,9 @@ to Claude and listen to it, without reading the small screen.
   left out (said as "code omitted"), and a reply stops after about a minute.
 - It reads every reply while `speak on` is set, in sessions to the `voice` host.
   `speak off` ends that.
-- Any key stops the reply being read. A new reply cuts off the one before.
+- Any key stops the reply being read, and only stops it: that key doesn't go
+  to the session (an Esc meant to silence it doesn't interrupt Claude). A new
+  reply cuts off the one before.
 - Ctrl+Alt+Left and Ctrl+Alt+Right turn the volume down and up while it
   speaks; the level is saved.
 - Silent while locked: the lock stops speech under way, and nothing plays until
@@ -129,5 +131,5 @@ the speaker), `SECURITY.md`, `CHANGELOG.md`.
 5. Locked: silent.
 6. The volume: Ctrl+Alt+Left/Right while it speaks, saved.
 7. The same host as `voice`; `speak on/off` without the passphrase.
-8. Still open: which voice (from samples made on the hub), and whether the key
-   that stops a reply also goes to the session.
+8. The key that stops a reply only stops it; it doesn't go to the session.
+9. Still open: which voice (from samples made on the hub).
