@@ -22,7 +22,8 @@
  * is Ctrl+letter, '%' is a font change (a new terminal size), '!' is the
  * disconnect key, a newline is Enter, '&' is Alt+k. '@' presses Ctrl+Space on
  * the Tab5's keyboard and holds it (keymap_talk_held()) until '#' lets go; '<'
- * does the same with the space bar first (a plain space, then Ctrl).
+ * does the same with the space bar first (a plain space, then Ctrl). '>' locks
+ * the Tab5, for the rest of the run.
  * Everything else is typed as it is.
  *
  * Push-to-talk: with VOICE set, every session goes to the voice host. The
@@ -181,7 +182,7 @@ bool con_ask(const char *prompt, char *out, size_t cap, bool mask)
 void status_left(const char *t) { printf("[status: %s]\n", t); }
 
 /* ---- Stand-ins for voice.c and keymap.c (push-to-talk, see above) -------- */
-static bool s_talk_held, s_voice_on;
+static bool s_talk_held, s_voice_on, s_locked;
 static int64_t s_voice_since;
 static size_t s_voice_given;
 static int64_t ms_now(void)
@@ -193,6 +194,10 @@ static int64_t ms_now(void)
 bool keymap_talk_held(void)
 {
     return s_talk_held;
+}
+bool keys_locked(void)
+{
+    return s_locked;
 }
 bool voice_host_is(const ssh_target_t *t)
 {
@@ -256,7 +261,12 @@ bool keys_get(key_event_t *k, uint32_t ms)
         if (c == '@') {
             s_talk_held = true;
             *k = (key_event_t){.code = KEY_CHAR, .cp = ' ', .mods = MOD_CTRL};
-            return true;
+            return !s_locked; // locked: the key goes to the lock screen
+        }
+        if (c == '>') { // the lock screen comes, as engage_lock() does it
+            s_locked = true;
+            voice_stop();
+            return false;
         }
         if (c == '<') { // the space bar first, then Ctrl: a plain space, then held
             s_talk_held = true;

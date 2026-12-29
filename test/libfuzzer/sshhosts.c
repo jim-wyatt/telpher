@@ -149,6 +149,10 @@ bool keymap_talk_held(void)
 {
     return false;
 }
+bool keys_locked(void)
+{
+    return false;
+}
 bool voice_host_is(const ssh_target_t *t)
 {
     return false;

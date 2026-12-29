@@ -345,6 +345,16 @@ check "push-to-talk, the space bar first: the microphone opens" "\[voice start\]
 n=$(grep -ao $'\x1bk' "$b/keys5.out" | wc -l); first=$(head -c1 "$b/keys5.out" | od -An -tx1 | tr -d ' ')
 if [ "$n" -ge 30 ] && [ "$first" = "20" ]; then echo "ok   push-to-talk, the space bar first: one space, then $n meta+k"
 else echo "FAIL space bar first: $n meta+k, first byte $first"; od -c "$b/keys5.out" | head -3; exit 1; fi
+# Locked, the session goes on underneath: Ctrl+Space must not open the microphone then, and the
+# lock ends a press under way, also with the keys still down
+o=$(VOICE=1 PORT=2298 run "" "~>@~#~" "stty raw -echo; timeout --foreground 6 cat > $b/keys6.out; true")
+never "[voice start]" "$o"
+if [ ! -s "$b/keys6.out" ]; then echo "ok   push-to-talk while locked: no microphone, nothing typed"
+else echo "FAIL typed while locked:"; od -c "$b/keys6.out" | head -3; exit 1; fi
+o=$(VOICE=1 PORT=2298 run "" "~@~>~~#~" "stty raw -echo; timeout --foreground 10 cat > $b/keys7.out; true")
+n=$(grep -ao $'\x1bk' "$b/keys7.out" | wc -l); starts=$(grep -c "^\[voice start\]" <<<"$o" || true)
+if [ "$starts" -eq 1 ] && [ "$n" -ge 30 ] && [ "$n" -le 70 ]; then echo "ok   push-to-talk: the lock ends it with the keys still down ($n meta+k, one start)"
+else echo "FAIL locked while talking: $starts starts, $n meta+k"; exit 1; fi
 # Not held on the keyboard (typed over USB): Ctrl+Space is what it always was (NUL), and no
 # microphone. Alt+K typed by hand is held back in a voice session, and goes out elsewhere.
 o=$(VOICE=1 PORT=2298 run "" "~^ &x~" "stty raw -echo; timeout --foreground 3 cat > $b/keys2.out; true")

@@ -178,8 +178,9 @@ server.
   (`keymap_talk_held()`); the server can't open it, and neither can keys typed
   over USB, which have no releases. It closes when you let go, after 30 s
   (`TALK_MAX_MS` in `talk.c`), when the session ends, and at the lock
-  (`engage_lock()` calls `voice_stop()`; while locked, keys go to the lock
-  screen, so no press reaches the session). `MIC` on red in the status bar shows
+  (`engage_lock()` calls `voice_stop()`). While locked it can't open: the session
+  goes on underneath, so `talk_held()` in `ssh.c` asks `keys_locked()` as well
+  as the keys, and again right after the start (tested in `test/ssh.sh`). `MIC` on red in the status bar shows
   it is open, and is never dropped from a full row. The sound goes on a second
   channel of the session that is already checked and encrypted; nothing new is
   trusted. The reading task wipes its own buffers after use; the last half

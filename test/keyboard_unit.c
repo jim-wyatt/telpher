@@ -678,6 +678,25 @@ static void t_machine_keys_locked(void)
 }
 
 /* ---- The lock --------------------------------------------------------------- */
+// The keymap follows the keys also while locked, so push-to-talk (ssh.c) has to
+// ask keys_locked() too: it must say so for as long as the lock screen is up.
+static void t_talk_locked(void)
+{
+    attached();
+    CHECK(!keys_locked());
+    keys_lock(true);
+    kb_event(4, 0, true);  // Ctrl
+    kb_event(4, 13, true); // the space bar
+    run_kb(2);
+    CHECK(keymap_talk_held() && keys_locked());
+    CHECK(!strcmp(keys(), ""));
+    kb_event(4, 13, false);
+    kb_event(4, 0, false);
+    run_kb(2);
+    keys_lock(false);
+    CHECK(!keymap_talk_held() && !keys_locked());
+}
+
 // Typed ahead before the lock: gone, also from the slots. While locked, keys go
 // only to the lock screen. After the unlock the passphrase is gone from its
 // queue, and the console gets keys again.
@@ -1016,6 +1035,7 @@ int main(void)
     RUN(t_lights);
     RUN(t_machine_keys);
     RUN(t_machine_keys_locked);
+    RUN(t_talk_locked);
     RUN(t_lock);
     RUN(t_scrub);
     RUN(t_blank_while_waiting);

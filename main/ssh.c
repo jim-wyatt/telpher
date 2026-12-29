@@ -659,6 +659,14 @@ typedef struct {
     talk_t talk;
 } voice_t;
 
+// Ctrl+Space is held, and the Tab5 isn't locked. The session goes on under the
+// lock screen, and so does the keymap: without the second check, whoever finds
+// a locked Tab5 could open the microphone.
+static bool talk_held(void)
+{
+    return keymap_talk_held() && !keys_locked();
+}
+
 static void voice_close(voice_t *v)
 {
     voice_stop();
@@ -691,6 +699,11 @@ static void talk_press(ssh_session s, voice_t *v)
         return;
     }
     voice_start();
+    // Locked since talk_held()? The lock's own voice_stop() may have come before the start.
+    if (keys_locked()) {
+        voice_stop();
+        return;
+    }
     talk_begin(&v->talk, (uint32_t)now_ms());
     if (v->ch) return;
     v->ch = ssh_channel_new(s);
@@ -708,7 +721,7 @@ static void talk_press(ssh_session s, voice_t *v)
 static bool talk_round(ssh_session s, voice_t *v, ssh_channel term, char *sound, size_t cap)
 {
     bool busy = false;
-    const bool held = keymap_talk_held();
+    const bool held = talk_held();
     if (talk_pressed(&v->held, held)) talk_press(s, v);
     const int due = talk_step(&v->talk, (uint32_t)now_ms(), held, voice_live());
     if (due < 0) voice_stop();
@@ -763,8 +776,7 @@ static int pump_rounds(ssh_session s, ssh_channel ch, bool voice_here, voice_t *
             busy = true;
             if (voice_here) {
                 if (talk_holds_back(&k)) continue; // only push-to-talk sends ESC k here
-                if (talk_swallows(&v->talk, &k, keymap_talk_held()))
-                    continue; // push-to-talk's own key
+                if (talk_swallows(&v->talk, &k, talk_held())) continue; // push-to-talk's own key
             }
             term_key(&k);
         }
