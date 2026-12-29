@@ -33,6 +33,7 @@ Wi-Fi link to the ESP32-C6.
 | `main/fonts/` | character bitmaps from DejaVu Sans Mono (`tools/make_term_font.py`) |
 | `components/libvterm/` | the terminal emulator core from Neovim, with some memory bugs fixed |
 | `components/argon2/` | builds the part of libsodium that turns a passphrase into a key |
+| `components/mldsa/` | checks ML-DSA-65 signatures: mldsa-native, unchanged, behind one function (`mldsa65_verify()`). For the second signature on updates ([design-update-pq.md](design-update-pq.md)); nothing uses it yet |
 | `components/ina226/` | driver for the INA226 chip that measures the battery's voltage and current (address 0x41); its own README has the API |
 | `components/rx8130/` | driver for the RX8130CE clock chip (address 0x32), which keeps the time with its own battery; its own README has the API. `rx8130_decode.c` checks the time it holds (tested on the PC) |
 | `components/c6_sdio_fix/`, `bootloader_components/` | workarounds for this board, explained in the files |

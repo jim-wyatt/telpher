@@ -4,6 +4,7 @@
 # Fuzz seeds are inputs, byte for byte (a CR in one matters)
 test/libfuzzer/corpus/** binary
 
-# Neovim's libvterm and the recorded demos are not ours to count in the language statistics
+# Neovim's libvterm, mldsa-native and the recorded demos are not ours to count in the language statistics
 components/libvterm/** linguist-vendored
+components/mldsa/mldsa/** linguist-vendored
 site/casts/** linguist-generated

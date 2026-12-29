@@ -16,6 +16,14 @@ precedence = "override"
 SPDX-FileCopyrightText = "2008 Paul Evans <leonerd@leonerd.org.uk>"
 SPDX-License-Identifier = "MIT"
 
+# mldsa-native: its files offer Apache-2.0, ISC or MIT; we take MIT. The files
+# next to its folder (settings, wrapper, notes) are ours (first entry).
+[[annotations]]
+path = "components/mldsa/mldsa/**"
+precedence = "override"
+SPDX-FileCopyrightText = ["The mldsa-native project authors", "The mlkem-native project authors"]
+SPDX-License-Identifier = "MIT"
+
 # CODE_OF_CONDUCT.md: the Contributor Covenant 2.1 (first written by Coraline
 # Ada Ehmke, now kept by the Organization for Ethical Source). CC BY 4.0 is the
 # licence it is usually shared under; its site names none for the text itself.

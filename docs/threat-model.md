@@ -449,7 +449,8 @@ and it is on by default.
   proposes updates to them and to the pre-commit hooks after a five-day wait.
   Weekly, and when the components change, CI makes an SBOM, checks it
   against known vulnerabilities (NVD) and the licence list. libvterm is a
-  copy with every change marked and listed in its README.
+  copy with every change marked and listed in its README, mldsa-native an
+  unchanged one with its commit named.
 - Remains: we trust Espressif's component registry and the upstream projects.
 
 **A tampered release** (T).

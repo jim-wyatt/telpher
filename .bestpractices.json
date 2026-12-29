@@ -150,7 +150,7 @@
   "external_dependencies_status": "Met",
   "external_dependencies_justification": "main/idf_component.yml and dependencies.lock (ESP Component Registry), versions pinned by hash.",
   "updateable_reused_components_status": "Met",
-  "updateable_reused_components_justification": "https://github.com/jim-wyatt/telpher/blob/main/THIRD_PARTY_NOTICES.md: components come from the registry with a lock file and are updated by changing the version; the two local copies (libvterm with marked HARDENED changes, argon2) say where they come from.",
+  "updateable_reused_components_justification": "https://github.com/jim-wyatt/telpher/blob/main/THIRD_PARTY_NOTICES.md: components come from the registry with a lock file and are updated by changing the version; the local copies (libvterm with marked HARDENED changes, mldsa-native unchanged, argon2) say where they come from.",
   "automated_integration_testing_status": "Met",
   "automated_integration_testing_justification": "CI (.github/workflows/ci.yml) runs unit, PC integration tests against a real sshd (test/ssh.sh), update and vault tests on each push and pull request, and reports pass or fail.",
   "test_policy_mandated_status": "Met",

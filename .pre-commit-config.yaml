@@ -87,7 +87,7 @@ repos:
         # One run at a time: git clang-format writes the same temporary index each time
         require_serial: true
         files: \.[ch]$
-        exclude: ^(components/libvterm|managed_components)/
+        exclude: ^(components/libvterm|components/mldsa/mldsa|managed_components)/
       - id: unit-tests
         name: unit tests (test/run.sh)
         entry: test/run.sh
