@@ -44,9 +44,9 @@ for j in "${jobs[@]}"; do
         fresh pc-tests; mkdir -p "$work/src/pc-tests/managed_components"
         cp -R "$work/artifact/libsodium-src" "$work/src/pc-tests/managed_components/esphome__libsodium"
         box ubuntu:26.04 pc-tests 'apt-get update -qq
-            apt-get install -y -qq --no-install-recommends gcc libc6-dev python3 libssh-dev libsodium23 openssh-server openssl tmux >/dev/null
+            apt-get install -y -qq --no-install-recommends gcc libc6-dev python3 ca-certificates libssh-dev libsodium23 openssh-server openssl tmux >/dev/null
             mkdir -p /run/sshd; unset USER
-            test/update.sh && test/vault.sh && test/ssh.sh' ;;
+            test/update.sh && test/vault.sh && test/mldsa.sh && test/ssh.sh' ;;
     site)
         fresh site
         box ubuntu:24.04 site 'apt-get update -qq && apt-get install -y -qq python3 curl ca-certificates >/dev/null

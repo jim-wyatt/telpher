@@ -1,7 +1,7 @@
 # Design: a second, post-quantum signature on updates
 
-Status: the choices are made (2026-12-28, see the end). Nothing here is built
-yet.
+Status: the choices are made (2026-12-28, see the end). The library is in the
+repository (step 2 of the rollout); the firmware doesn't use it yet.
 
 It answers code scanning alert #14 (CWE-327): `manifest_read()` in
 `main/manifest.c` checks updates with Ed25519 only.
@@ -217,7 +217,7 @@ side channels don't matter here.
 
 | | | Source |
 |---|---|---|
-| Flash | about 13 KB of code, plus the key: under 15 KB. The image is 3,002,544 bytes in a slot of 5,177,344, so 42 % is free | measured with the firmware's compiler; not yet in a real build |
+| Flash | about 13 KB of code, plus the key: under 15 KB. The image is 3,002,544 bytes in a slot of 5,177,344, so 42 % is free | measured in a firmware build that calls it |
 | Internal RAM | 3.3 KB: the buffer for the manifest grows from 1,024 to 4,333 bytes. No heap | from the sizes |
 | Stack | about 46 KB for ML-DSA-65, for the length of the check | compiler's frame sizes; not measured on the board |
 | Time | 90 microseconds on a PC for ML-DSA-65. On the Tab5 a guess: some milliseconds to some tens | PC measured; Tab5 not |
@@ -284,7 +284,7 @@ back.
 
 1. The owner makes the choices below. Done.
 2. **The library**: `components/mldsa`, its tests and vectors, licence entries.
-   The app doesn't use it yet.
+   The app doesn't use it yet. Done.
 3. **Publishing**: `publish.py` makes the second key and uploads `manifest2`
    next to `manifest`. Old versions don't notice. updates.md gets the new case
    for the forced command. The owner makes the key, adds the case on the
@@ -306,11 +306,7 @@ only if the server already has it.
 
 - Everything on the board: stack, time, free memory. The stack figures are the
   compiler's frame sizes.
-- The size in a real firmware build; the code size comes from a link of the
-  verifier alone.
 - Which OpenSSL version first had ML-DSA. 3.5.5 has it.
-- NIST's ACVP vectors were not run here; that they pass is mldsa-native's
-  statement.
 - The NSA advisory the alert names. From memory, not looked up: CNSA 2.0 names
   ML-DSA-87, and LMS or XMSS for firmware. This design follows neither to the
   letter.

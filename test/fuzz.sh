@@ -8,7 +8,7 @@
 #   test/fuzz.sh [SECONDS]                 every target, at the same time, SECONDS each (60)
 #   test/fuzz.sh TARGET [SECONDS]          one target
 #   test/fuzz.sh TARGET FILE...            these inputs once each: to repeat a crash
-# Targets: term manifest clock statusbar target ssid usbkeys rtc vault vpn sshhosts
+# Targets: term manifest clock statusbar target ssid usbkeys rtc vault vpn sshhosts mldsa
 # Settings, all optional:
 #   FUZZ_OUT=DIR     where a crashing input is saved (crash-*, leak-*, timeout-*); default: here
 #   FUZZ_CORPUS=DIR  keep the inputs found in DIR/TARGET, to start from them next time
@@ -16,7 +16,7 @@
 #   CC=clang-18      another clang
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; l="$here/.."; jobs=()
-all=(term manifest clock statusbar target ssid usbkeys rtc vault vpn sshhosts)
+all=(term manifest clock statusbar target ssid usbkeys rtc vault vpn sshhosts mldsa)
 cc="${CC:-clang}"
 out="$(mkdir -p "${FUZZ_OUT:-.}" && cd "${FUZZ_OUT:-.}" && pwd)" keep=""
 [[ -n "${FUZZ_CORPUS:-}" ]] && keep="$(mkdir -p "$FUZZ_CORPUS" && cd "$FUZZ_CORPUS" && pwd)"
@@ -61,12 +61,16 @@ build() {
         have_libssh || { echo "sshhosts needs libssh's headers: libssh-dev, or DEBROOT (see test/ssh.sh)" >&2; exit 2; }
         "$cc" "${flags[@]}" -I"$ssh_root/usr/include" "$here/libfuzzer/sshhosts.c" -l:libssh.so.4 \
             -Wl,--wrap=ssh_get_server_publickey -o "$b/sshhosts" ;;
+    mldsa)
+        "$cc" "${flags[@]}" -I"$l/components/mldsa/include" -I"$l/components/mldsa" -I"$l/components/mldsa/mldsa" \
+            -DLIBFUZZER_DIR="\"$here/libfuzzer\"" "$here/libfuzzer/mldsa.c" "$l/components/mldsa/mldsa_verify.c" \
+            "$l"/components/mldsa/mldsa/src/*.c "$l"/components/mldsa/mldsa/src/fips202/*.c -o "$b/mldsa" ;;
     *) echo "no such target: $t (there are: ${all[*]})" >&2; exit 2 ;;
     esac
 }
 
 # The longest input each target is given: enough for what it reads.
-max_len() { case "$1" in term) echo 16384 ;; manifest) echo 2048 ;; vault) echo 4096 ;; *) echo 512 ;; esac; }
+max_len() { case "$1" in term) echo 16384 ;; manifest) echo 2048 ;; vault | mldsa) echo 4096 ;; *) echo 512 ;; esac; }
 
 # One target for $2 seconds. Its log goes to $b/$1.log; a failing input to $out.
 run() {

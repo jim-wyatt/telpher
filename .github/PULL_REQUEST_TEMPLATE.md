@@ -5,7 +5,7 @@
 
 ## Tests run
 
-<!-- Which of test/run.sh, test/run.sh fuzz, test/update.sh, test/vault.sh, test/ssh.sh, the site check. Or: not needed, because ... -->
+<!-- Which of test/run.sh, test/run.sh fuzz, test/update.sh, test/vault.sh, test/mldsa.sh, test/ssh.sh, the site check. Or: not needed, because ... -->
 
 ## Checklist
 
