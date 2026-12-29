@@ -1,7 +1,7 @@
 # Design: the Tab5 reads Claude Code's replies aloud
 
-Status: decided (see the end), not built. The speaker is not yet checked on
-the board.
+Status: decided (see the end) and the speaker checked on the board, not
+built.
 
 ## What it does
 
@@ -32,7 +32,9 @@ your machines.
    (about 150 words).
 2. It hands the text to the TTS program, whose sound (raw 16-bit mono PCM) goes
    to whatever `speak` process the Tab5 has open. With none open, nothing is
-   made.
+   made. The voice is Piper's `en_US-ryan-medium`; its 22.05 kHz are brought down
+   to 16 kHz. The speaker is quiet, so the sound is sent as loud as it can be
+   without clipping.
 3. `speak` is one more case in the Tab5 key's forced command, like `voice`.
 
 All of this is for the hub admin, with the owner's approval; telpher only
@@ -60,8 +62,8 @@ session). The Tab5 writes one byte back, `s`, when a key stops a reply; the hub
 stops making it and sends the end. The parser goes into a fuzz target, like the
 other formats from servers.
 
-The rate is 16 kHz, the same as the microphone, unless the board check shows
-22.05 kHz (Piper's own) sounds clearly better.
+The rate is 16 kHz, the same as the microphone. On the board, 22.05 kHz (Piper's
+own) made no real difference.
 
 ### Playing
 
@@ -72,8 +74,8 @@ The rate is 16 kHz, the same as the microphone, unless the board check shows
   Ctrl+Space stops a reply first (it is a key), then opens the microphone.
 - The status bar shows `SPK` while it speaks, and the level for a moment when
   it changes.
-- The volume has a ceiling that protects the speaker and your ears, set from
-  the board check.
+- The volume goes up to the chip's 100, which is still clean, and starts at 95:
+  90 to 100 is what is comfortable at normal distance.
 
 ### When it is not allowed
 
@@ -83,26 +85,32 @@ The rate is 16 kHz, the same as the microphone, unless the board check shows
 - A server can only make sound, at a volume the Tab5 sets. It can't open the
   channel or set the volume, and it sends nothing to the screen this way.
 
-### Cost (estimates, until the board check)
+### Cost
 
-| | Estimate |
+| | |
 |---|---|
-| Internal RAM | the I2S's DMA buffers (TX), about 5 KB, while speaking only |
-| PSRAM | the ring, about 64 KB, and the task's stack |
+| Internal RAM | about 6 KB while speaking (measured at 16 kHz), all given back after |
+| PSRAM | estimate: the ring, about 64 KB, and the task's stack |
 | Network | about 32 KB/s while a reply is read (16 kHz); nothing otherwise |
-| Flash | the ES8388 driver from `esp_codec_dev`, a few KB |
+| Flash | estimate: the ES8388 driver from `esp_codec_dev`, a few KB |
 
-## The board check (next)
+## The board check (2026-12-28)
 
-A temporary command (not in main), as for the microphone:
+Done with a temporary command (not in main) and samples made with Piper:
 
-- Does the speaker start with our own TX-only I2S channel and the ES8388 set up
-  as `bsp_audio_codec_speaker_init()` does? What does it need from
-  `bsp_feature_enable(BSP_FEATURE_SPEAKER)`?
-- Speech at 16 and at 22.05 kHz: is the difference worth it?
-- Which volume range is useful, where it distorts, and how much it hisses when
-  idle (so the chip is off between replies).
-- Internal RAM taken while playing, with Wi-Fi and a session up.
+- The speaker starts with our own TX-only I2S channel (4 buffers of 20 ms, two
+  channels with the same sound) and the ES8388 set up as
+  `bsp_audio_codec_speaker_init()` does, in about 24 ms. The amplifier has a
+  switch of its own, `bsp_feature_enable(BSP_FEATURE_SPEAKER)`: turned on last,
+  and off after the chip is closed.
+- 16 and 22.05 kHz: no real difference to hear.
+- Volume: clean from 40 to 100. Comfortable at normal distance: 90 to 100.
+- No hiss with the chip on and silent, and no pop when it goes on or off.
+- Internal RAM while playing, at the console with Wi-Fi up: 6.2 KB less at
+  16 kHz, 8.2 KB at 22.05 kHz.
+
+Not checked yet: the same with a hub session up, where internal RAM is
+shorter.
 
 ## Tests
 
@@ -122,7 +130,7 @@ A temporary command (not in main), as for the microphone:
 `docs/how-it-works.md`, `docs/threat-model.md` (a new flow from the server to
 the speaker), `SECURITY.md`, `CHANGELOG.md`.
 
-## Decisions (2026-12-29)
+## Decisions (2026-12-28 and 29)
 
 1. What is read: Claude Code's replies.
 2. Where the speech is made: on the hub, streamed to the Tab5.
@@ -132,4 +140,5 @@ the speaker), `SECURITY.md`, `CHANGELOG.md`.
 6. The volume: Ctrl+Alt+Left/Right while it speaks, saved.
 7. The same host as `voice`; `speak on/off` without the passphrase.
 8. The key that stops a reply only stops it; it doesn't go to the session.
-9. Still open: which voice (from samples made on the hub).
+9. The voice: Piper's `en_US-ryan-medium`, chosen from three on the Tab5's own
+   speaker.
