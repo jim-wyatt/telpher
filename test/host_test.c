@@ -40,6 +40,7 @@
 #include "render.h"
 #include "rx8130_decode.h"
 #include "statusbar.h"
+#include "talk.h"
 #include "target.h"
 #include "usbkeys.h"
 
@@ -1444,6 +1445,156 @@ static void keymap_unit(void)
     keymap_release_all();
 }
 
+/* ---- Push-to-talk (talk.c, and keymap_talk_held()) ----------------------------- */
+#define TALK(what, cond)                    \
+    do {                                    \
+        if (!(cond)) {                      \
+            printf("FAIL talk %s\n", what); \
+            exit(1);                        \
+        }                                   \
+        printf("ok   talk %s\n", what);     \
+    } while (0)
+static void talk_unit(void)
+{
+    const key_event_t ctrl_space = {.code = KEY_CHAR, .cp = ' ', .mods = MOD_CTRL};
+    const key_event_t space = {.code = KEY_CHAR, .cp = ' '};
+    // The press: the moment Ctrl and the space bar are both down, once
+    bool was = false;
+    TALK("not while nothing is held", !talk_pressed(&was, false));
+    TALK("held: the press", talk_pressed(&was, true));
+    TALK("still held: not again", !talk_pressed(&was, true) && !talk_pressed(&was, true));
+    TALK("let go, then held again: a new press",
+         !talk_pressed(&was, false) && talk_pressed(&was, true));
+    talk_t idle = {0};
+    TALK("Ctrl+Space held on the keyboard doesn't go to the session",
+         talk_swallows(&idle, &ctrl_space, true));
+    TALK("the same key over USB (not held there) does, as NUL",
+         !talk_swallows(&idle, &ctrl_space, false));
+    TALK("a plain space always does", !talk_swallows(&idle, &space, true));
+    const key_event_t alt_k = {.code = KEY_CHAR, .cp = 'k', .mods = MOD_ALT},
+                      alt_K = {.code = KEY_CHAR, .cp = 'K', .mods = MOD_ALT};
+    const key_event_t k = {.code = KEY_CHAR, .cp = 'k'},
+                      ctrl_alt_k = {.code = KEY_CHAR, .cp = 'k', .mods = MOD_CTRL | MOD_ALT};
+    TALK("Alt+K (both cases) is held back: it sends ESC k",
+         talk_holds_back(&alt_k) && talk_holds_back(&alt_K));
+    TALK("k and Ctrl+Alt+K are not", !talk_holds_back(&k) && !talk_holds_back(&ctrl_alt_k));
+
+    // The pace: nothing while the microphone starts, then one at once, the next
+    // after TALK_FIRST_MS, then every TALK_EVERY_MS from the last one sent
+    talk_t t = {0};
+    TALK("nothing while not talking",
+         talk_step(&t, 1000, true, true) == 0 && !talk_swallows(&t, &space, false));
+    talk_begin(&t, 1000);
+    TALK("its own repeats don't reach the session",
+         talk_swallows(&t, &ctrl_space, false) && !talk_swallows(&t, &space, false));
+    TALK("nothing while the microphone starts",
+         talk_step(&t, 1100, true, false) == 0 && talk_step(&t, 1290, true, false) == 0);
+    TALK("the first meta+k as its sound comes", talk_step(&t, 1300, true, true) == 1);
+    TALK("not again before 400 ms",
+         talk_step(&t, 1310, true, true) == 0 && talk_step(&t, 1699, true, true) == 0);
+    TALK("again at 400 ms", talk_step(&t, 1700, true, true) == 1);
+    TALK("then every 33 ms",
+         talk_step(&t, 1732, true, true) == 0 && talk_step(&t, 1733, true, true) == 1);
+    TALK("a round that comes late sends one, not a burst",
+         talk_step(&t, 1900, true, true) == 1 && talk_step(&t, 1901, true, true) == 0 &&
+             talk_step(&t, 1932, true, true) == 0 && talk_step(&t, 1933, true, true) == 1);
+    TALK("letting go ends it",
+         talk_step(&t, 2000, false, true) == -1 && !t.on && !talk_swallows(&t, &ctrl_space, false));
+    TALK("and nothing more comes", talk_step(&t, 2100, false, true) == 0);
+
+    // 30 s: it ends, and the key still held doesn't start it again until let go
+    talk_begin(&t, 5000);
+    talk_step(&t, 5300, true, true);
+    uint32_t now = 5300;
+    while (now + 10 < 5000 + TALK_MAX_MS)
+        assert(talk_step(&t, now += 10, true, true) >= 0);
+    TALK("a hold of 30 s ends", talk_step(&t, 5000 + TALK_MAX_MS, true, true) == -1 && !t.on);
+    TALK("its repeats while still held don't go out", talk_swallows(&t, &ctrl_space, false));
+    talk_step(&t, 5000 + TALK_MAX_MS + 50, false, false);
+    TALK("let go, Ctrl+Space works again", !talk_swallows(&t, &ctrl_space, false));
+
+    // The microphone stops by itself (the lock, a failure): talking ends too
+    talk_begin(&t, 40000);
+    talk_step(&t, 40300, true, true);
+    TALK("the microphone stopped: it ends", talk_step(&t, 40350, true, false) == -1 && t.spent);
+    // The clock wraps around after 49 days
+    talk_begin(&t, UINT32_MAX - 100);
+    TALK("across the clock's wrap", talk_step(&t, UINT32_MAX - 50, true, true) == 1 &&
+                                        talk_step(&t, 300, true, true) == 0 &&
+                                        talk_step(&t, 350, true, true) == 1);
+
+    // The keyboard: held means Ctrl and the space bar down now, nothing else
+    keymap_release_all();
+    key_event_t e;
+    TALK("not held at the start", !keymap_talk_held());
+    keymap_event(4, 0, true, 100, &e);  // Ctrl
+    keymap_event(4, 13, true, 110, &e); // space
+    TALK("Ctrl+Space is a Ctrl+Space key, and held",
+         e.code == KEY_CHAR && e.cp == ' ' && e.mods == MOD_CTRL && keymap_talk_held());
+    keymap_event(4, 0, false, 200, &e);
+    TALK("Ctrl let go: not held", !keymap_talk_held());
+    keymap_event(4, 0, true, 210, &e);
+    TALK("Ctrl again with the space still down: held", keymap_talk_held());
+    keymap_event(4, 1, true, 220, &e);
+    TALK("with Alt too: not held", !keymap_talk_held());
+    keymap_event(4, 1, false, 230, &e);
+    keymap_event(4, 13, false, 240, &e);
+    TALK("the space let go: not held", !keymap_talk_held());
+    keymap_event(4, 13, true, 250, &e);
+    keymap_release_all();
+    TALK("the keyboard taken off: not held", !keymap_talk_held());
+    // Pressed together, the keyboard often reports the space first (seen on
+    // the board): a plain space, then Ctrl. That counts too, and the space
+    // doesn't repeat on into the session.
+    TALK("the space first is a plain space", keymap_event(4, 13, true, 300, &e) &&
+                                                 e.code == KEY_CHAR && e.cp == ' ' && !e.mods &&
+                                                 !keymap_talk_held());
+    keymap_event(4, 0, true, 305, &e);
+    TALK("then Ctrl: held", keymap_talk_held());
+    TALK("and the space no longer repeats", !keymap_repeat(305 + 2000, &e));
+    keymap_release_all();
+
+    // The status bar: MIC is never dropped, refused and failed are shown, and shortened last
+    static const char *const MARK[] = {"", STATUS_MIC_TEXT, STATUS_MIC_REFUSED, STATUS_MIC_FAILED};
+    const status_in_t full = {.left =
+                                  "ssh administrator@a-very-long-saved-host-name.example.org:2222",
+                              .mods = " CAPS Shift Ctrl Alt Sym",
+                              .mods_short = " ⇪ ⌃ ⌥ Sym",
+                              .clock = "14:05",
+                              .zone = "CEST",
+                              .wifi = "A very long Wi-Fi network name of 32 ch",
+                              .wifi_up = true,
+                              .bars = 3,
+                              .battery = 9,
+                              .battery_low = true,
+                              .vpn = 2,
+                              .locked = true,
+                              .trial = true,
+                              .wanted = true};
+    for (int mic = 1; mic <= 3; mic++) {
+        for (int cols = 30; cols <= 128; cols++) {
+            status_in_t in = full;
+            in.mic = mic;
+            uint32_t row[128];
+            char line[128 * 3 + 1];
+            status_row(&in, cols, row, line);
+            const bool shows = strstr(line, MARK[mic]) || (mic > 1 && strstr(line, "MIC!"));
+            if (!shows) {
+                printf("FAIL talk mark %d at %d columns: %s\n", mic, cols, line);
+                exit(1);
+            }
+        }
+    }
+    printf("ok   talk MIC, MIC refused and MIC failed stay in the status bar from 30 to 128 "
+           "columns\n");
+    status_in_t calm = full;
+    calm.mic = 0;
+    uint32_t row[128];
+    char line[128 * 3 + 1];
+    status_row(&calm, 128, row, line);
+    TALK("no mark when the microphone is off", !strstr(line, "MIC"));
+}
+
 static int unit(void)
 {
     utf8_unit();
@@ -1475,6 +1626,7 @@ static int unit(void)
     printf("ok   Ctrl+Alt+plus: font\n");
     keymap_release_all();
     keymap_unit();
+    talk_unit();
     attention_unit();
     render_unit();
     term_unit();

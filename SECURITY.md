@@ -34,7 +34,9 @@ a fast service.
 ## In scope
 
 - The firmware in this repository: console, SSH client, WireGuard, passphrase
-  vault, terminal.
+  vault, terminal, push-to-talk (a way to open the microphone without Ctrl+Space
+  held on the Tab5's keyboard, or towards another host than `voice`'s, is in
+  scope).
 - The update path: signature check, installation, the trial of a new version.
 - The test and publishing tools (`test/`, `tools/`).
 
@@ -109,6 +111,8 @@ and sends every key to it until the passphrase is typed. Also:
   asks for something goes on without you. Its key was used at login and isn't
   needed again. If it drops while locked it can't log in again with the key until
   you unlock.
+- The **microphone closes**, if you were talking, and can't open again until
+  you unlock.
 - The **WireGuard tunnel keeps running, and its private key stays in RAM**
   (the tunnel needs it for every new handshake). `lock` does not stop the tunnel,
   and somebody who could read the Tab5's RAM could still find the key.
@@ -122,7 +126,7 @@ and sends every key to it until the passphrase is typed. Also:
 
 **What needs the passphrase.** What decides whom the Tab5 trusts or where code
 comes from: `host add`, `host rm`, `host pin`, `host unpin`, `forget-host`,
-`auto`, `update from`, `update back`, `lock after`. Without that, somebody who
+`auto`, `voice`, `update from`, `update back`, `lock after`. Without that, somebody who
 Ctrl+C'd past the start-up question could point the Tab5 at their own server.
 A new server's key can still be accepted then, but only for that connection: it
 is not saved.

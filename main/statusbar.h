@@ -42,6 +42,7 @@ typedef struct {
     int vpn;                // 0 none, 1 down, 2 up, 3 failed
     bool locked, trial;     // keys wait for the passphrase; a new version is on trial
     bool wanted;            // a program on the server asked for you (term_attention() in term.h)
+    int mic; // 0 off, 1 the microphone is open, 2 the hub refused it, 3 it failed (voice_mark_t)
 } status_in_t;
 
 // One piece of text to draw at a column of the bottom row.
@@ -63,11 +64,16 @@ bool status_battery_warn(bool *warned, int percent, bool charging);
 
 // The "needs you" mark, as status_layout() gives it (SC_CALL). Also on the lock screen.
 #define STATUS_WANTED " ✻ "
+// The microphone's marks (SC_ALARM while it is open: never dropped).
+#define STATUS_MIC_TEXT    "MIC"
+#define STATUS_MIC_REFUSED "MIC refused"
+#define STATUS_MIC_FAILED  "MIC failed"
 #define STATUS_MAX_PIECES 14
 // Lay out the bottom row for a screen cols characters wide: fills out[] (room
 // for STATUS_MAX_PIECES) and returns the number of pieces. Pieces never overlap
 // and stay inside cols, for 30 columns or more (the Tab5 has 80 or more; the
-// clock, battery, signal, VPN and "needs you" are never dropped and need about 27).
+// clock, battery, signal, VPN and "needs you" are never dropped and need about 27,
+// and MIC never either: with it, below about 34 columns, the signal and VPN go).
 // When the row is too full, less useful items are shortened or dropped first
 // (see the steps in statusbar.c).
 int status_layout(const status_in_t *in, int cols, status_piece_t *out);

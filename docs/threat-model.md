@@ -37,11 +37,12 @@ vulnerability ([SECURITY.md](../SECURITY.md)).
 | The WireGuard private key | flash: `vpn/priv`, or encrypted as `vault/vpn.priv`; RAM while the tunnel is configured | someone joins your home network through the hub |
 | The WireGuard preshared key, if there is one | flash: `vpn/psk`, or encrypted as `vault/vpn.psk`; RAM while the tunnel is configured | recorded tunnel traffic loses its margin against a future break of Curve25519 |
 | The passphrase, and the data key it opens | never stored; the data key is in RAM while unlocked | the keys above can be read |
-| Whom the Tab5 trusts: saved hosts, known server keys, pinned keys, `auto`, `update from`, the hub's key and address | flash, in clear | the Tab5 talks to the wrong server, or fetches updates from it |
+| Whom the Tab5 trusts: saved hosts, known server keys, pinned keys, `auto`, `voice`, `update from`, the hub's key and address | flash, in clear | the Tab5 talks to the wrong server, or fetches updates from it |
 | The update trust: the public update key built into the firmware; the signing key on the builder's computer | firmware image; builder's computer | someone else's firmware is installed |
 | Your sessions: what you type (passwords too), what the screen shows, the history | RAM | someone reads or changes them |
 | The Tab5's integrity: it runs the firmware you installed, and its clock is about right | flash, the clock chip | everything above, later; a wrong clock locks the Tab5 out of the WireGuard hub |
 | Wi-Fi passwords | flash, in clear | someone joins your Wi-Fi |
+| The room's sound: the two microphones | RAM, a ring of half a second in `voice.c`, only while Ctrl+Space is held in a session to the `voice` host | someone listens to the room |
 
 ## 3. Who could attack, and from where
 
@@ -167,6 +168,29 @@ the program chose, which then runs as a command.
 **Learning about you** (I).
 - Remains: the Tab5 offers its public key to every server that accepts keys
   (`login()`), so servers can tell it is the same Tab5.
+
+**Listening to the room** (I). Push-to-talk sends the microphones' sound to a
+server.
+- Stops it: only to the host named by `voice`, which takes the passphrase to set
+  (`owner()` in `cmd_voice()`), and only in a session to it (`voice_host_is()`,
+  which compares user, address and port with what `host add` saved). The
+  microphone opens only while Ctrl+Space is held on the Tab5's own keyboard
+  (`keymap_talk_held()`); the server can't open it, and neither can keys typed
+  over USB, which have no releases. It closes when you let go, after 30 s
+  (`TALK_MAX_MS` in `talk.c`), when the session ends, and at the lock
+  (`engage_lock()` calls `voice_stop()`). While locked it can't open: the session
+  goes on underneath, so `talk_held()` in `ssh.c` asks `keys_locked()` as well
+  as the keys, and again right after the start (tested in `test/ssh.sh`). `MIC` on red in the status bar shows
+  it is open, and is never dropped from a full row. The sound goes on a second
+  channel of the session that is already checked and encrypted; nothing new is
+  trusted. The reading task wipes its own buffers after use; the last half
+  second stays in the ring until the next press overwrites it.
+- Stops it: what the server sends on that channel is read and thrown away,
+  never shown; if it closes the channel, push-to-talk is off for the session
+  (`voice_refuse()`). The Tab5 still accepts no channels of the server's
+  (`refuse()`).
+- Remains: whoever runs the voice host hears what you say while you hold the
+  key, as intended. A hostile voice host learns nothing more than that.
 
 ### 5.2 Someone on the network (A2)
 
@@ -322,7 +346,7 @@ would make the hub refuse the Tab5's handshakes until its tunnel is reset.
 skipped with Ctrl+C).
 - Stops it: whatever decides trust asks for the passphrase first: `owner()` in
   `shell.c` for `host add/rm`, `forget-host`, `auto`, `claude user@host`,
-  `lock after`, and `update from/back`; `unlock()` for `host pin/unpin`, `key`
+  `voice`, `lock after`, and `update from/back`; `unlock()` for `host pin/unpin`, `key`
   and `vpn`; `know_passphrase()` for `usb keys on`, `passphrase set` and
   `passphrase off`. A damaged lock counts as locked for good (`lock_damaged()`
   in `vault.c`). A new server's key can be accepted for one connection, but is
@@ -336,7 +360,7 @@ skipped with Ctrl+C).
     there is no passphrase, so nothing asks for one. So that this can't be used
     to send a saved name quietly to another server, `forget` also deletes the
     saved hosts, their known and pinned keys, `auto`, the `claude` host and
-    folder, and the update host (`update from`): what is left plainly starts
+    folder, `voice`, and the update host (`update from`): what is left plainly starts
     over, and the owner notices. Other settings stay (`usb keys`, `lock after`,
     Wi-Fi networks, the VPN settings, without which the tunnel would stop).
   - Logging in to a server with a password works, as it should.

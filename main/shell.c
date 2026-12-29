@@ -437,6 +437,7 @@ static bool engage_lock(void)
     // one of them goes on.
     if (__atomic_exchange_n(&s_screen_locked, true, __ATOMIC_ACQ_REL)) return true;
     keys_lock(true); // first: nothing typed from here on reaches the console
+    voice_stop();    // and the microphone hears nothing more
     screen_cover("Locked");
     vault_lock();
     return true;
@@ -565,14 +566,14 @@ static void cmd_passphrase(int argc, char **argv)
         if (vault_state() == VAULT_OFF) { con_printf("There is no passphrase.\n"); return; }
         con_printf("This deletes the passphrase and this Tab5's SSH and WireGuard keys. New ones are\n"
                    "made when needed (" C_HI "key" C_0 ", " C_HI "vpn" C_0 "): your servers and the hub have to be told.\n");
-        con_printf("Saved hosts, their known and pinned keys, " C_HI "auto" C_0 ", the " C_HI
-                   "claude" C_0 " host and folder, and\nthe update host (" C_HI "update from" C_0
-                   ") go too.\n");
+        con_printf("Saved hosts, their known and pinned keys, " C_HI "auto" C_0 ", " C_HI
+                   "voice" C_0 ", the " C_HI "claude" C_0
+                   " host and folder,\nand the update host (" C_HI "update from" C_0 ") go too.\n");
         if (!con_ask("Delete them? (yes/no) ", a, sizeof(a), false) || (a[0] | 32) != 'y') return;
         // Whoever forgets it needs no passphrase for anything afterwards. So
         // nothing that decides whom this Tab5 trusts, or where it connects, may
         // stay behind: else a stranger could forget it and quietly send a saved
-        // name, `auto`, `claude` or the updates to a server of their own. What
+        // name, `auto`, `voice`, `claude` or the updates to a server of their own. What
         // is left plainly starts over. The VPN settings stay: without them the
         // tunnel, and updates that come through it, would stop until `vpn set`.
         bool ok = vault_forget();
@@ -580,6 +581,7 @@ static void cmd_passphrase(int argc, char **argv)
         ok = setting_clear("sshhosts") && ok;
         ok = setting_clear("sshpins") && ok;
         ok = setting_set(MY_SETTINGS, "auto", NULL) && ok;
+        ok = setting_set(MY_SETTINGS, "voice", NULL) && ok;
         ok = setting_set(MY_SETTINGS, "claude", NULL) && ok;
         ok = setting_set(MY_SETTINGS, "claude_dir", NULL) && ok;
         ok = setting_set(MY_SETTINGS, "update", NULL) && ok;
@@ -777,6 +779,45 @@ static void cmd_auto(int argc, char **argv)
     if (setting_get(MY_SETTINGS, "auto", name, sizeof(name))) con_printf("Connects to " C_HI "%s" C_0 " at startup, and again after a drop.\n", name);
     else con_printf("Doesn't connect by itself.   auto NAME   turns it on for a saved host.\n");
     if (argc == 2 && strcmp(argv[1], "off") && unlock()) auto_session();
+}
+
+// Which saved host may get the microphone (push-to-talk, docs/design-voice.md).
+// Like `auto`, a matter of trust: only with the passphrase, or someone at an
+// unlocked console could send what the room says to a server of their own.
+static void cmd_voice(int argc, char **argv)
+{
+    char name[16], saved[110];
+    if (argc == 2 && !strcmp(argv[1], "off")) {
+        if (!owner()) return;
+        if (!setting_set(MY_SETTINGS, "voice", NULL)) {
+            con_not_saved();
+            return;
+        }
+    } else if (argc == 2) {
+        if (strlen(argv[1]) > 15 || !setting_get("hosts", argv[1], saved, sizeof(saved)) ||
+            !strchr(saved, '@')) {
+            con_printf("First save it, with its user name: host add %.15s user@address\n", argv[1]);
+            return;
+        }
+        if (!owner()) return;
+        if (!setting_set(MY_SETTINGS, "voice", argv[1])) {
+            con_not_saved();
+            return;
+        }
+    } else if (argc != 1) {
+        con_printf(
+            "usage: voice           which host hears you\n"
+            "       voice NAME      a saved host: in sessions there, hold Ctrl+Space and speak\n"
+            "       voice off       nobody\n");
+        return;
+    }
+    if (setting_get(MY_SETTINGS, "voice", name, sizeof(name)))
+        con_printf("In sessions to " C_HI "%s" C_0
+                   ", hold Ctrl+Space and speak: it hears you while you hold it.\n",
+                   name);
+    else
+        con_printf("No host hears you.   voice NAME   lets a saved host do so, while you hold "
+                   "Ctrl+Space.\n");
 }
 
 // setting_each() callbacks for `host`. A pin is stored as "type fingerprint
@@ -1206,6 +1247,7 @@ static const command_t COMMANDS[] = {
     {"wifi", "", "Wi-Fi settings", cmd_wifi},
     {"vpn", "[set ... | psk [off]]", "WireGuard tunnel", cmd_vpn},
     {"auto", "[NAME | off]", "connect to a saved host by itself", cmd_auto},
+    {"voice", "[NAME | off]", "who hears you while you hold Ctrl+Space", cmd_voice},
     {"update", "[from NAME | keep | back]", "new version of this app, over the network",
      cmd_update},
     {"ping", "host", "is it reachable?", cmd_ping},

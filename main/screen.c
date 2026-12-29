@@ -251,6 +251,7 @@ static void build_status(cell_t *row)
         .locked = locked,
         .trial = update_on_trial(),
         .wanted = s_wanted,
+        .mic = (int)voice_mark(),
     };
     static status_piece_t pieces[STATUS_MAX_PIECES];
     const int n = layout(in, pieces);

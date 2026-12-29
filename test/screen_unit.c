@@ -314,6 +314,11 @@ bool update_on_trial(void)
 {
     return s_trial;
 }
+static voice_mark_t s_mic = VOICE_OFF;
+voice_mark_t voice_mark(void)
+{
+    return s_mic;
+}
 battery_t board_battery(void)
 {
     return s_battery;

@@ -50,6 +50,10 @@ static uint32_t s_shift_press_ms, s_shift_tap_ms;
 static int s_held = -1;                  // position of the repeating key
 static key_event_t s_held_event;
 static uint32_t s_repeat_at;
+// The space bar is down. volatile: keymap_talk_held() is asked from the
+// shell's task, while the keyboard's task writes it.
+static volatile bool s_space_down;
+static volatile uint8_t s_mods_now;
 
 // Shift (Aa) is more than a modifier: held, it works as usual; a short tap
 // makes the next letter a capital; two taps in a row turn caps lock on, and one
@@ -112,10 +116,19 @@ bool keymap_event(int row, int col, bool pressed, uint32_t now, key_event_t *out
     switch (BASE[row][col]) {
     case M_SYM:   s_sym = pressed; s_held = -1; return false;
     case M_SHIFT: shift_key(pressed, now); return false;
-    case M_CTRL:  s_mods = pressed ? s_mods | MOD_CTRL : s_mods & ~MOD_CTRL; s_held = -1; return false;
-    case M_ALT:   s_mods = pressed ? s_mods | MOD_ALT : s_mods & ~MOD_ALT; s_held = -1; return false;
+    case M_CTRL:
+        s_mods = pressed ? s_mods | MOD_CTRL : s_mods & ~MOD_CTRL;
+        s_held = -1;
+        s_mods_now = s_mods;
+        return false;
+    case M_ALT:
+        s_mods = pressed ? s_mods | MOD_ALT : s_mods & ~MOD_ALT;
+        s_held = -1;
+        s_mods_now = s_mods;
+        return false;
     default: break;
     }
+    if (BASE[row][col] == ' ') s_space_down = pressed;
     if (!pressed) {
         if (pos == s_held) s_held = -1;
         return false;
@@ -140,8 +153,9 @@ bool keymap_repeat(uint32_t now, key_event_t *out)
 void keymap_release_all(void)
 {
     s_sym = s_shift_down = s_shift_once = false;
-    s_mods = 0;
+    s_mods = s_mods_now = 0;
     s_held = -1;
+    s_space_down = false;
 }
 
 shift_state_t keymap_shift(void)
@@ -151,3 +165,7 @@ shift_state_t keymap_shift(void)
 
 uint8_t keymap_mods(void) { return s_mods; }
 bool keymap_sym(void) { return s_sym; }
+bool keymap_talk_held(void)
+{
+    return s_space_down && s_mods_now == MOD_CTRL && !s_sym;
+}

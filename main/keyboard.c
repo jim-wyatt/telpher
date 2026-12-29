@@ -165,6 +165,11 @@ void keys_lock(bool on)
     xSemaphoreGive(s_route);
 }
 
+bool keys_locked(void)
+{
+    return s_locked;
+}
+
 bool keys_get_locked(key_event_t *k, uint32_t timeout_ms)
 {
     return receive(s_lock_queue, k, timeout_ms);

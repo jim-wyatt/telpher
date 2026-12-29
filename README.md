@@ -120,6 +120,7 @@ each step, and the Wi-Fi, the clock, WireGuard, the passphrase and Claude Code.
 | `forget-host host` | accept a server's new identity, after its key has changed |
 | `auto pc` | connect to the saved host `pc` at startup and after a drop; `auto off` stops that |
 | `claude user@host [folder]` | Claude Code on that computer; after the first time just `claude` |
+| `voice pc` | in sessions to `pc`, hold Ctrl+Space to talk to Claude Code there; `voice off` stops that |
 | `passphrase set` | protect the SSH and WireGuard keys with a passphrase; `passphrase off` removes it |
 | `lock` | lock now; `lock after 15` (the default) or `lock after off` for locking by itself |
 | `usb keys off` | only the real keyboard can type, not a computer on the USB cable |
@@ -145,6 +146,7 @@ each step, and the Wi-Fi, the clock, WireGuard, the passphrase and Claude Code.
 | Ctrl + Alt + up/down | brightness |
 | Ctrl + Alt + Del | drop the SSH connection |
 | Alt + Enter | new line without sending (Claude Code) |
+| Ctrl + Space, held | talk to Claude Code, in sessions to the `voice` host |
 
 ## If you lose the Tab5
 
