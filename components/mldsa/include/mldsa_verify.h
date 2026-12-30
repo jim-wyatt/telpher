@@ -18,7 +18,7 @@
 // context, 0 to 255 bytes, says what the signature is for, so that one made for
 // something else doesn't count. False for any other length of sig, public_key
 // or context, and for a missing one (NULL).
-// Takes about 46 KB of stack, no heap.
+// Takes about 46 KB of stack and 15 ms on the Tab5, no heap.
 bool mldsa65_verify(const uint8_t *sig, size_t sig_len, const void *msg, size_t msg_len,
                     const void *context, size_t context_len, const uint8_t *public_key,
                     size_t key_len);

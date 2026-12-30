@@ -317,14 +317,20 @@ only if the server already has it.
   before the change has none. A date to compare with, as for the preshared key,
   would have had to be guessed before the change was merged.
 - **`info`** has a line of its own for it, `updates`.
+- **Stack and time, measured on the board** on 2026-12-29 (in the shell task,
+  at start-up, with a manifest2 of the test's own keys): both checks together
+  take 21 to 22 ms, 7 ms of that for Ed25519, and 47 KB of stack. 34 KB of the
+  task's 80 were never used; an SSH session leaves 30. So the library keeps its
+  default memory setting, and ML-DSA-65 stays.
 - **The verifier's fuzz target** is `mldsa`, from step 2. The `manifest` target
   signs with both keys; its library is built without the sanitizers, or
   signing would leave about one in fifteen of the inputs.
 
 ## Not verified
 
-- Everything on the board: stack, time, free memory. The stack figures are the
-  compiler's frame sizes.
+- On the board: an update from a version before the change, a trial at a server
+  without `manifest2`, and the warning of `update back`. All three are tested on
+  the PC only.
 - Which OpenSSL version first had ML-DSA. 3.5.5 has it.
 - The NSA advisory the alert names. From memory, not looked up: CNSA 2.0 names
   ML-DSA-87, and LMS or XMSS for firmware. This design follows neither to the
