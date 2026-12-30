@@ -14,15 +14,20 @@
  * reset, reads it and starts that app. The running one downloads the new one
  * into the other place, checks it, and restarts:
  *
- *   fetch the manifest over SSH -> check its signature -> newer than us? ask
+ *   fetch the manifest over SSH -> check its two signatures -> newer than us? ask
  *   -> fetch the image, straight into the other place -> check its hash
  *   -> restart into it "on trial" -> can it still fetch the manifest, and is
  *   the tunnel up? keep it : next restart goes back
  *
- * Who is trusted: only the key that signs updates, which stays on the computer
- * that builds them. The server merely stores two files. If someone took it
- * over, they could withhold an update, but not make us run anything: the
- * signature would be wrong, or the version not newer than the one we have.
+ * Who is trusted: only the two keys that sign updates, which stay on the
+ * computer that builds them. The server merely stores the files. If someone
+ * took it over, they could withhold an update, but not make us run anything:
+ * a signature would be wrong, or the version not newer than the one we have.
+ *
+ * Both signatures, Ed25519 and ML-DSA, must be right (manifest.h). They come in
+ * the file `manifest2`. The server also has `manifest`, with the first one only,
+ * for versions from before the second. This one never installs by it: whoever
+ * can forge Ed25519 would only have to leave the second signature out.
  *
  * The trial is the bootloader's (CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE): an
  * app that hasn't called esp_ota_mark_app_valid_cancel_rollback() by the time
@@ -44,6 +49,7 @@
 #include "esp_app_desc.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
+#include "esp_partition.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -53,17 +59,42 @@
 #include "vault.h"
 #include "vpn.h"
 
-// The public half of your signing key, made by `tools/publish.py --key`. It is
-// not in the repository: nobody should install what somebody else has signed
-// just because they didn't choose. Without it this app installs no updates.
-// main/CMakeLists.txt sets TELPHER_UPDATE_KEY when the file exists.
+// The public halves of your signing keys, made by `tools/publish.py --key`.
+// They are not in the repository: nobody should install what somebody else has
+// signed just because they didn't choose. Without them this app installs no
+// updates. main/CMakeLists.txt sets these two when the files exist, and stops if
+// there is only one of them: a build that checked one signature would undo the
+// second, and one that quietly had updates off would need USB to repair.
+#if defined(TELPHER_UPDATE_KEY) != defined(TELPHER_UPDATE_KEY_PQ)
+#error "Only one of main/update_key.h and main/update_key_pq.h: see main/CMakeLists.txt"
+#endif
 #ifdef TELPHER_UPDATE_KEY
 #include "update_key.h"
-static const bool HAVE_KEY = true;
+#include "update_key_pq.h"
+#define HAVE_KEY 1
 #else
-static const uint8_t UPDATE_KEY[32];
-static const bool HAVE_KEY = false;
+static const uint8_t UPDATE_KEY[32], UPDATE_KEY_PQ[MLDSA65_KEY_LEN];
+#define HAVE_KEY 0
 #endif
+_Static_assert(sizeof(UPDATE_KEY) == 32 && sizeof(UPDATE_KEY_PQ) == MLDSA65_KEY_LEN,
+               "the update keys' sizes");
+
+// What another version can read about this one in its slot, before it starts it:
+// how many signatures it wants on an update. ESP-IDF puts this section right
+// behind the app description (its "custom structure"), so its place in every
+// image is known. Versions from before the second signature have other data
+// there. Don't change what is in it, only add at the end.
+typedef struct {
+    char magic[12];      // APP_NOTES_MAGIC
+    uint32_t signatures; // 2, or 0: built without keys, it installs no updates
+} app_notes_t;
+#define APP_NOTES_MAGIC "telpher-app" // with its '\0' as long as the field
+// After the headers of the image (24 bytes) and of its first part (8), and the
+// app description (256): esp_image_header_t, esp_image_segment_header_t, esp_app_desc_t
+#define APP_NOTES_AT (24 + 8 + 256)
+extern const app_notes_t app_notes; // main/CMakeLists.txt has the linker keep it
+const app_notes_t
+    __attribute__((section(".rodata_custom_desc"))) app_notes = {APP_NOTES_MAGIC, HAVE_KEY ? 2 : 0};
 
 static const char *TAG = "update"; // shown in front of each line of the log
 // volatile: several tasks read and write these, so the compiler must not keep
@@ -82,6 +113,10 @@ static volatile uint32_t s_check_began_s; // of the attempt now running; 0: none
 
 const char *update_version(void) { return esp_app_get_description()->version; }
 bool update_on_trial(void) { return s_trial; }
+const char *update_signatures(void)
+{
+    return HAVE_KEY ? "Ed25519 and ML-DSA-65" : NULL;
+}
 
 /* ---- The trial -------------------------------------------------------------- */
 // Ends the trial: the bootloader starts this version from now on. False: the
@@ -151,18 +186,23 @@ void update_start(void)
 }
 
 /* ---- Download --------------------------------------------------------------- */
-// Where to get the two files (names from the project's first name: servers
+// Where to get the files (names from the project's first name: servers
 // already set up for them keep working). The first way is for a server that lets our key
 // do only certain things (see docs/updates.md); an ordinary account has `cat`.
-static const struct { const char *manifest, *image; } WAYS[] = {
-    {"cyberdeck-update manifest", "cyberdeck-update image"},
-    {"cat cyberdeck/manifest", "cat cyberdeck/image"},
+// The old manifest is asked for on trial only, when there is no manifest2.
+typedef enum { MANIFEST2, OLD_MANIFEST, IMAGE } file_t;
+static const char *const WAYS[][3] = {
+    {"cyberdeck-update manifest2", "cyberdeck-update manifest", "cyberdeck-update image"},
+    {"cat cyberdeck/manifest2", "cat cyberdeck/manifest", "cat cyberdeck/image"},
 };
 
-typedef struct { char text[MANIFEST_MAX]; size_t len; } small_file_t;
+typedef struct {
+    char text[MANIFEST2_MAX];
+    size_t len;
+} small_file_t;
 
 // ssh_fetch() hands over the output piece by piece. A manifest is small: more
-// than MANIFEST_MAX bytes is not one, and false stops the download.
+// than MANIFEST2_MAX bytes is not one, and false stops the download.
 static bool take_manifest(void *ctx, const void *data, size_t n)
 {
     small_file_t *f = ctx;
@@ -173,15 +213,26 @@ static bool take_manifest(void *ctx, const void *data, size_t n)
 }
 
 // The next way only if the command there failed: the server is fine, it just
-// doesn't know this way.
-static ssh_result_t fetch_manifest(const ssh_target_t *t, small_file_t *f, int *way)
+// doesn't know this way. An empty answer counts as failed too: a server's `case`
+// for our key (docs/updates.md) that lacks this file says nothing and ends well.
+static ssh_result_t fetch_manifest(const ssh_target_t *t, file_t which, small_file_t *f, int *way)
 {
     ssh_result_t r = SSH_FAILED;
     for (*way = -1; r == SSH_FAILED && *way < 1;) {
         f->len = 0;
-        r = ssh_fetch(t, WAYS[++*way].manifest, take_manifest, f);
+        r = ssh_fetch(t, WAYS[++*way][which], take_manifest, f);
+        if (r == SSH_ENDED && !f->len) r = SSH_FAILED;
     }
     return r;
+}
+
+// Is f the genuine manifest2? Both signatures, or it is nothing.
+static bool read_manifest(const small_file_t *f, manifest_t *m)
+{
+    const char *why;
+    if (manifest_read(f->text, f->len, UPDATE_KEY, UPDATE_KEY_PQ, m, &why)) return true;
+    ESP_LOGW(TAG, "manifest2, %u bytes: %s", (unsigned)f->len, why);
+    return false;
 }
 
 // The saved host that has the updates: `update from NAME`, or else the host the
@@ -277,7 +328,7 @@ static bool install(const ssh_target_t *t, const manifest_t *m, const char *comm
 // all, Wi-Fi gone, a key exchange that fails, a connection that breaks off, a
 // host key that has changed, a password nobody is there to type.
 
-static small_file_t s_file; // the manifest, also for `update`
+static small_file_t s_file; // manifest2, also for `update`; or the old manifest
 
 // Wi-Fi is up, and if the host is reached through the tunnel, the tunnel too.
 static bool route_up(const ssh_target_t *t) { return net_info().state == NET_UP && (!vpn_covers(t->host) || vpn_state() == VPN_UP); }
@@ -290,17 +341,29 @@ static bool all_up(void)
 }
 
 // One try of the update path. s_check_began_s lets trial_task() watch it for a
-// hang.
-static attempt_t attempt(const ssh_target_t *t)
+// hang. *only_old: the server has the genuine old manifest but no manifest2.
+static attempt_t attempt(const ssh_target_t *t, bool *only_old)
 {
     manifest_t m;
     int way;
+    *only_old = false;
     if (!route_up(t)) return UNSURE;
     s_check_began_s = uptime_s();
-    const ssh_result_t r = fetch_manifest(t, &s_file, &way);
+    ssh_result_t r = fetch_manifest(t, MANIFEST2, &s_file, &way);
+    if (r == SSH_FAILED) { // no manifest2. Is this the right server, and only that is missing?
+        r = fetch_manifest(t, OLD_MANIFEST, &s_file, &way);
+        s_check_began_s = 0;
+        *only_old = r == SSH_ENDED && manifest_old_genuine(s_file.text, s_file.len, UPDATE_KEY);
+        ESP_LOGI(TAG, "Trial: no manifest2; the old manifest: %d%s", r,
+                 *only_old ? ", genuine" : "");
+        return trial_old_manifest(r, *only_old);
+    }
     s_check_began_s = 0;
-    const bool genuine = r == SSH_ENDED && manifest_read(s_file.text, s_file.len, UPDATE_KEY, &m);
-    ESP_LOGI(TAG, "Trial: fetching the manifest: %d%s", r, r != SSH_ENDED ? "" : genuine ? ", genuine" : ", not genuine");
+    const bool genuine = r == SSH_ENDED && read_manifest(&s_file, &m);
+    ESP_LOGI(TAG, "Trial: fetching manifest2: %d%s", r,
+             r != SSH_ENDED ? ""
+             : genuine      ? ", genuine"
+                            : ", not genuine");
     if (r == SSH_ENDED && !genuine) con_printf(C_ERR "What came is not the signed update information." C_0 "\n");
     return trial_attempt(r, genuine);
 }
@@ -308,7 +371,7 @@ static attempt_t attempt(const ssh_target_t *t)
 void update_trial_check(void)
 {
     static bool waited;
-    char from[110];
+    char from[110] = "";
     ssh_target_t t;
     if (!s_trial || s_proof != UNPROVED || vault_state() == VAULT_LOCKED) return; // it needs our key
     con_questions(false);
@@ -329,13 +392,14 @@ void update_trial_check(void)
     con_printf("Version %s is on trial: can it still fetch updates from %s?\n", update_version(), from);
     con_questions(false); // nobody may be watching
     attempt_t a = UNSURE;
+    bool only_old = false;
     int tries = 0, broken = 0;
     for (; tries < 3 && (a == UNSURE || a == BROKEN); tries++) {
         if (tries) {
             con_printf(C_DIM "Trying again in %d s." C_0 "\n", tries * 10);
             vTaskDelay(pdMS_TO_TICKS(tries * 10000)); // a network that comes and goes gets a chance
         }
-        a = attempt(&t);
+        a = attempt(&t, &only_old);
         broken += a == BROKEN;
     }
     con_questions(true);
@@ -350,8 +414,9 @@ void update_trial_check(void)
         con_printf(C_OK "It can." C_0 "\n");
         s_proof = PROVED;
     } else if (broken == tries) {
-        con_printf(C_ERR "It can't." C_0 " Going back to the version before, restarting...\n");
-        go_back("it can't fetch updates");
+        con_printf(C_ERR "It can't%s" C_0 " Going back to the version before, restarting...\n",
+                   only_old ? ": the server has no manifest2." : ".");
+        go_back(only_old ? "the server has no manifest2" : "it can't fetch updates");
         con_printf(C_ERR "That failed." C_0 " The next restart goes back.\n");
     } else {
         ESP_LOGW(TAG, "Trial: could not try out the update path");
@@ -386,6 +451,17 @@ static bool before_knows_no_psk(void)
            version_newer(VPN_PSK_SINCE, d.version);
 }
 
+// Does the version `update back` would start check both signatures, as this one
+// does? It says so itself, in its slot (app_notes_t). One that can't be read, or
+// was built without keys, counts as no.
+static bool before_checks_both(void)
+{
+    app_notes_t n;
+    const esp_partition_t *other = esp_ota_get_next_update_partition(NULL);
+    return other && esp_partition_read(other, APP_NOTES_AT, &n, sizeof(n)) == ESP_OK &&
+           !memcmp(n.magic, APP_NOTES_MAGIC, sizeof(n.magic)) && n.signatures >= 2;
+}
+
 // `update`, `update from NAME`, `update keep`, `update back` (shell.c). Each
 // answer is printed to the console.
 void cmd_update(int argc, char **argv)
@@ -417,6 +493,12 @@ void cmd_update(int argc, char **argv)
                                  "the hub would refuse its tunnel. First " C_HI "vpn psk off" C_0
                                  ", and remove it on the hub too.\n");
             }
+            if (HAVE_KEY && !before_checks_both()) {
+                con_printf(C_ERR
+                           "The version before does not check both signatures on updates." C_0
+                           " While it\nruns, a forged Ed25519 signature alone could be enough. "
+                           "Update again soon.\n");
+            }
             if (yes("Go back to the version before this one? (yes/no) ")) {
                 con_printf("Restarting...\n");
                 vTaskDelay(pdMS_TO_TICKS(300));
@@ -440,7 +522,7 @@ void cmd_update(int argc, char **argv)
         return;
     }
     if (!HAVE_KEY) {
-        con_printf("Updates are off: it was built without a signing key (see docs/updates.md).\n");
+        con_printf("Updates are off: it was built without signing keys (see docs/updates.md).\n");
         return;
     }
     ssh_target_t t;
@@ -452,12 +534,20 @@ void cmd_update(int argc, char **argv)
 
     manifest_t m;
     int way;
-    if (fetch_manifest(&t, &s_file, &way) != SSH_ENDED) {
+    const ssh_result_t r = fetch_manifest(&t, MANIFEST2, &s_file, &way);
+    if (r != SSH_ENDED) {
         con_printf("No update information from %s.\n", from);
+        if (r == SSH_FAILED) { // it was there, but had no such file for us
+            con_printf("This version needs the file " C_HI "manifest2" C_0
+                       " there: publish with the current\n"
+                       "tools/publish.py. If this Tab5's key may run only one command on the\n"
+                       "server, that needs a case for it (docs/updates.md).\n");
+        }
         return;
     }
-    if (!manifest_read(s_file.text, s_file.len, UPDATE_KEY, &m)) {
-        con_printf(C_ERR "The update is not signed with the right key." C_0 " Not installing it.\n");
+    if (!read_manifest(&s_file, &m)) {
+        con_printf(C_ERR "The update is not signed with the right keys." C_0
+                         " Not installing it.\n");
         return;
     }
     if (!version_newer(m.version, update_version())) {
@@ -470,5 +560,5 @@ void cmd_update(int argc, char **argv)
     if (failed && esp_ota_get_partition_description(failed, &d) == ESP_OK && !strcmp(d.version, m.version)) {
         con_printf(C_ERR "This version was tried before, and did not stay." C_0 "\n");
     }
-    if (yes("Install it and restart? (yes/no) ") && install(&t, &m, WAYS[way].image)) restart();
+    if (yes("Install it and restart? (yes/no) ") && install(&t, &m, WAYS[way][IMAGE])) restart();
 }

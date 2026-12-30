@@ -86,12 +86,12 @@ for known flaws, but report them to their projects, as
 
 | | Boundary | What crosses it | What is checked there |
 |---|---|---|---|
-| B1 | Network ↔ Tab5 | SSH, WireGuard, NTP, DNS, DHCP, ping | Who a server is: its host key, before anything secret is sent. What a server sends: never trusted, also from a server whose key is right. The time: `clock_rule.c`. Updates: the signature. No TCP port is open (the Tab5 runs no server); WireGuard's UDP port takes only packets made for the Tab5's key |
+| B1 | Network ↔ Tab5 | SSH, WireGuard, NTP, DNS, DHCP, ping | Who a server is: its host key, before anything secret is sent. What a server sends: never trusted, also from a server whose key is right. The time: `clock_rule.c`. Updates: the two signatures. No TCP port is open (the Tab5 runs no server); WireGuard's UDP port takes only packets made for the Tab5's key |
 | B2 | ESP32-C6 ↔ ESP32-P4 | every network packet, Wi-Fi events, the Wi-Fi passwords we hand it | Nothing beyond B1: the C6 is treated like the network. SSH and WireGuard are encrypted end to end from the ESP32-P4 |
 | B3 | USB ↔ Tab5 | typed keys, the screen as text, the log, JTAG, flashing | Typing and the screen dump: `usb keys off`, and the lock screen. JTAG and flashing: **nothing** (see 5.5) |
 | B4 | A person ↔ Tab5 | keys, touches | The lock screen takes every key. Settings that decide trust need the passphrase |
 | B5 | Locked ↔ unlocked vault | the data key that opens the SSH and WireGuard keys | Argon2id, ChaCha20-Poly1305, a wait after wrong guesses |
-| B6 | Build and release ↔ the Tab5 | firmware images | Network updates: an Ed25519 signature from the key of whoever set up that Tab5. Releases: a signed tag, a signed build attestation, a reproducible build |
+| B6 | Build and release ↔ the Tab5 | firmware images | Network updates: two signatures, Ed25519 and ML-DSA-65, from the keys of whoever set up that Tab5. Releases: a signed tag, a signed build attestation, a reproducible build |
 
 ## 5. Threats, what stops them, and what remains
 
@@ -213,7 +213,7 @@ router sends your SSH connection elsewhere.
 
 **Pretending to be the hub, or the update server** (S).
 - Stops it: WireGuard accepts only the hub's public key (set with `vpn set`,
-  checked by `valid_key()` in `vpn.c`). Updates must carry the right signature
+  checked by `valid_key()` in `vpn.c`). Updates must carry the right signatures
   (5.3), so who answers doesn't matter.
 
 **Reading or changing traffic** (I, T).
@@ -284,17 +284,26 @@ would make the hub refuse the Tab5's handshakes until its tunnel is reset.
 ### 5.3 A hostile update server (A3)
 
 **Installing its own firmware** (T, E).
-- Stops it: `manifest_read()` in `manifest.c` checks the Ed25519 signature with
-  the key built into the firmware **before** it reads any field; the format is
-  fixed, line by line, and nothing may follow the signature. The image is hashed
+- Stops it: `manifest_read()` in `manifest.c` checks two signatures, Ed25519 and
+  ML-DSA-65, with the keys built into the firmware **before** it reads any
+  field. Both must be right, so whoever can break one of the two still can't
+  install anything; a quantum computer is not known to break ML-DSA. No setting
+  and no answer from the server switches the second one off: without the file
+  that carries it, `manifest2`, nothing is installed. The format is
+  fixed, line by line, and nothing may follow either signature. The image is hashed
   (SHA-256) as it is written, must have exactly the signed size and hash, and
   its own version must be the signed one (`take_image()`, `install()` in
   `update.c`). Only then is it made the one to start. A firmware built without
-  an update key installs nothing (`HAVE_KEY`). Tested in `test/update.sh` (other
-  key, one bit changed, cut off, lines added or moved, control characters; and
+  the update keys installs nothing (`HAVE_KEY`), and one with only one of the two
+  keys can't be built. Tested in `test/update.sh` (each signature from another
+  key, left out or of another update, one bit changed, cut off, lines added or moved, control characters; and
   `update.c` itself: a download that is short, long, changed, too big, of
   another version or not newer is never made the one to start) and by the
-  libFuzzer target `test/libfuzzer/manifest.c`.
+  libFuzzer targets `test/libfuzzer/manifest.c` and `mldsa.c`.
+- Remains: a version from before the second signature (0.2.0 among them) checks
+  Ed25519 only. The Tab5 runs one again after `update back`, which warns
+  (`before_checks_both()`), or when the first version with the check fails its
+  trial, which the update server can cause.
 
 **Installing an older version with known holes** (T).
 - Stops it: only a strictly newer version is installed (`version_newer()`).
@@ -302,13 +311,14 @@ would make the hub refuse the Tab5's handshakes until its tunnel is reset.
 
 **Keeping the Tab5 where it is** (D).
 - Remains: the update server can withhold updates, and during the trial of a new
-  version it can send it back (refuse the signature, serve a wrong manifest). It
+  version it can send it back (refuse the signature, serve a wrong manifest, or only the old one). It
   can also make that check last for hours, sending the manifest a byte at a
   time: the version stays on trial until then, or until Ctrl+C. It can't make
   the Tab5 install anything.
 
 **Hostile bytes** (E).
-- Stops it: the manifest is at most 1024 bytes (`take_manifest()`), its fields
+- Stops it: the manifest is at most 1024 bytes and its second signature 3,309
+  (`take_manifest()`), its fields
   printable ASCII; the server's error output is not shown; 20 silent seconds end
   a download. All of 5.1 applies too.
 
@@ -471,13 +481,13 @@ and it is on by default.
 The principles of Saltzer and Schroeder (1975), and where the code follows them.
 
 - **Economy of mechanism** (keep it small). The update manifest is six lines in
-  a fixed order (`manifest.c`); one signing key, no certificates, no TLS. SSH
+  a fixed order (`manifest.c`); two signing keys, no certificates, no TLS. SSH
   host certificates are not accepted, IPv6 is off. The rules that matter most
   (`clock_rule.c`, `manifest.c`, `trial_rule.h`, `statusbar.c`, `ssid.h`) are plain C with
   no ESP-IDF in them, tested on a PC.
 - **Fail-safe defaults** (when in doubt, no). A server key that changed:
   refused. A damaged lock: locked for good, and no key is ever stored readable
-  next to it (`locked_away()`, `lock_damaged()`). No update key: no updates.
+  next to it (`locked_away()`, `lock_damaged()`). No update keys: no updates.
   A manifest with anything unexpected: refused. A network time outside the rule:
   not used. A new version that hasn't proved itself: the bootloader goes back
   (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`). During the unattended trial every
@@ -531,8 +541,8 @@ for C firmware that talks to a network.
 | Escape sequence injection into the terminal (CWE-150) | `harmless()`; no clipboard or title; OSC 9/777 text never read; Wi-Fi names with control characters left out (`test/run.sh`); the manifest's note printable ASCII only | `test/ssh.sh` hostile prompts; `test/update.sh` control characters; fuzzers |
 | Command injection on the server (CWE-78) | `claude`'s folder from a short list of characters; `safe_name()`; update commands are fixed strings (`WAYS` in `update.c`) | review |
 | Wrong host verification (CWE-295, 322) | `check_host()` before any credential; pins limit the offered key type; a known key or pin counts only for the host:port saved with it | `test/ssh.sh` |
-| Signature checked badly (CWE-347) | verify first, read after; fixed format; nothing after the signature; hash compared in constant time (`sodium_memcmp()`) | `test/update.sh`; manifest fuzzer |
-| Home-made or weak cryptography (CWE-327, 326) | none of our own: libsodium (Argon2id, ChaCha20-Poly1305, Ed25519, SHA-256), libssh on Mbed TLS (ML-KEM with Curve25519, Curve25519, P-384), the WireGuard library | `test/vault.sh`, `test/update.sh`, `test/ssh.sh` against OpenSSH |
+| Signature checked badly (CWE-347) | verify first, read after; both of two signatures; fixed format; nothing after the signature; hash compared in constant time (`sodium_memcmp()`) | `test/update.sh`; manifest fuzzer |
+| Home-made or weak cryptography (CWE-327, 326) | none of our own: libsodium (Argon2id, ChaCha20-Poly1305, Ed25519, SHA-256), libssh on Mbed TLS (ML-KEM with Curve25519, Curve25519, P-384), the WireGuard library, mldsa-native (ML-DSA-65). Updates and SSH's key exchange don't rest on elliptic curves alone; the tunnel's key agreement, SSH logins and host keys still do | `test/vault.sh`, `test/update.sh`, `test/mldsa.sh`, `test/ssh.sh` against OpenSSH |
 | Weak random numbers, nonce reuse (CWE-330, 323) | the hardware random number generator is libsodium's source (`app_main()` sets it before `sodium_init()`); on the ESP32-P4, which has no radio, ESP-IDF keeps its noise source on. Each sealing takes a new random 12-byte nonce (`seal()`); a data key seals only a handful of secrets in its life, and each lock has a new salt, so a fresh key | `test/vault.sh` |
 | Weak password hashing (CWE-916) | Argon2id, 16 MB, three passes, about 3 s on the Tab5; a weaker lock from an older version is made new at unlock | `test/vault.sh` |
 | Unlimited guessing (CWE-307) | 2 ... 60 s wait, counted before the check, kept in flash; if it can't be saved, 60 s for each guess and after each start (`vault_wait_seconds()`) | `test/vault.sh` ("a restart doesn't start over", "counted before it is checked", "flash full") |

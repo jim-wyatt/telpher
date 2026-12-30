@@ -127,14 +127,14 @@ The messages of `update` and of the trial of a new version are explained in [upd
 
 | What you see | What it means |
 |---|---|
-| `Updates are off: it was built without a signing key (see docs/updates.md).` | This build has no `main/update_key.h`: [getting-started.md](getting-started.md#7-the-update-key-recommended). |
+| `Updates are off: it was built without signing keys (see docs/updates.md).` | This build has no `main/update_key.h` and `main/update_key_pq.h`: [getting-started.md](getting-started.md#7-the-update-key-recommended). |
 | `Where do updates come from? update from NAME (a saved host)` | Neither `update from` nor `auto` names a host. Save the server (`host add`), then `update from NAME`. Without it, `update` uses the host `auto` connects to. |
 | `The one on offer is older (...). Nothing to do.` | The server has an older version than the one that runs. |
 | `This version was tried before, and did not stay.` | It was installed once and then went back (or was sent back). It still asks whether to install it. |
 | `Waiting for the network, to try out this new version. Any key: later.` | A new version on trial waits up to a minute and a half for Wi-Fi and the tunnel. A key skips that, and the check runs before the next prompt. |
 | `Trying again in N s.` | The trial's check of the update server failed in a way that doesn't count against the version, so it tries again: up to three tries, after 10 and 20 seconds. |
-| `No update information from <host>.` | The server was reached, but `~/cyberdeck/manifest` isn't there, or the key may only run another command. |
-| `The update is not signed with the right key. Not installing it.` | The update was signed with a different key than the one in this build. |
+| `No update information from <host>.` | The server was reached, but `~/cyberdeck/manifest2` isn't there (publish with the current `tools/publish.py`), or the key may only run certain commands and `cyberdeck-update manifest2` [is not one of them](updates.md#if-the-tab5s-key-may-only-run-one-command). |
+| `The update is not signed with the right keys. Not installing it.` | One of its two signatures, or both, is from another key than the ones in this build. The log over USB says which. |
 
 ## Settings memory full
 

@@ -186,12 +186,12 @@ M5Stack also offers factory images; see the [Tab5 page](https://docs.m5stack.com
 
 This firmware can install new versions of itself over the network. To make sure it only ever installs
 *yours*, every version is **signed** with private keys that stay on your computer, and the Tab5
-contains the matching public half. That public half lives in the file `main/update_key.h`, which you
-make once and which git ignores.
+contains the matching public halves.
 
-There are two keys: the Ed25519 one, and an ML-DSA-65 one for a second signature that a quantum computer
-is not known to forge. Its public half is in `main/update_key_pq.h`. The firmware does not check that
-second signature yet ([updates.md](updates.md#the-second-signature)).
+There are two keys, and an update needs a signature from each: Ed25519, and ML-DSA-65, which a quantum
+computer is not known to be able to forge ([updates.md](updates.md#the-second-signature)). Their public
+halves live in the files `main/update_key.h` and `main/update_key_pq.h`, which you make once and which
+git ignores.
 
 ```bash
 tools/publish.py --key
@@ -211,7 +211,7 @@ It first asks you to choose a passphrase for the keys (twice, at least 12 charac
   Whoever has them *and* the passphrase can put any program on your Tab5. Keep them private, and **back up both**
   somewhere safe (a password manager, an encrypted disk), with the passphrase. If you lose a key or the passphrase,
   you can no longer publish updates the Tab5 will accept; you would flash new keys over USB.
-- **Without `update_key.h`** the build still works and the Tab5 runs normally, but it can **never install an
+- **Without the two files** the build still works and the Tab5 runs normally, but it can **never install an
   update over the network**: `update` answers "Updates are off". You would then update by flashing over USB each time.
   Adding the key later is possible: make it, build and flash once more.
 - **Careful if you already use network updates:** never flash a build made *without* the key onto a
@@ -236,7 +236,7 @@ Done
 ```
 
 The Tab5 restarts by itself, and within a few seconds its screen shows a small Tab5 drawing with the
-lines `board`, `chip`, `memory`, `screen`, `wi-fi`, `power`, `uptime`, `version`, `settings`, and below them
+lines `board`, `chip`, `memory`, `screen`, `wi-fi`, `power`, `uptime`, `version`, `updates`, `settings`, and below them
 `Type help for commands, keys for the special keys.` and the prompt `tab5 >`.
 
 (One step is skipped on purpose: the Wi-Fi chip, an ESP32-C6, keeps the firmware M5Stack put on it. Don't

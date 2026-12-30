@@ -1,10 +1,13 @@
 # Design: a second, post-quantum signature on updates
 
-Status: the choices are made (2026-12-28, see the end). The library is in the
-repository (step 2 of the rollout); the firmware doesn't use it yet.
+Status: the choices are made (2026-12-28, see the end). The library,
+publishing and the check in the firmware are built (steps 2 to 4 of the
+rollout). Where the code differs from the plan below, see
+[As built](#as-built).
 
 It answers code scanning alert #14 (CWE-327): `manifest_read()` in
-`main/manifest.c` checks updates with Ed25519 only.
+`main/manifest.c` checked updates with Ed25519 only. The text below was written
+before the change, so "today" means before it.
 
 ## What it is for
 
@@ -301,6 +304,22 @@ back.
 
 Step 3 before step 4 matters: a version with the check finds its `manifest2`
 only if the server already has it.
+
+## As built
+
+- **An empty answer counts as "no such file".** The `case` for the Tab5's key
+  that [updates.md](updates.md) shows says nothing, and ends well, when it is
+  asked for a name it doesn't know. So the trial and `update` then say that
+  `manifest2` is missing, not that a signature is wrong.
+- **`update back` asks the other version itself.** Each image has a small record
+  behind its app description, where ESP-IDF leaves room for one: how many
+  signatures it wants on an update (`app_notes` in `update.c`). A version from
+  before the change has none. A date to compare with, as for the preshared key,
+  would have had to be guessed before the change was merged.
+- **`info`** has a line of its own for it, `updates`.
+- **The verifier's fuzz target** is `mldsa`, from step 2. The `manifest` target
+  signs with both keys; its library is built without the sanitizers, or
+  signing would leave about one in fifteen of the inputs.
 
 ## Not verified
 

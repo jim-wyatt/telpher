@@ -352,6 +352,11 @@ bool update_on_trial(void)
 {
     return s_trial;
 }
+static const char *s_signatures = "Ed25519 and ML-DSA-65"; // NULL: built without keys
+const char *update_signatures(void)
+{
+    return s_signatures;
+}
 const char *update_version(void)
 {
     return "20261219.120000";
@@ -868,6 +873,12 @@ static void test_start(void)
     s_room = 0;
     shell("info" ENTER);
     CHECK("info: no reading of the settings", saw("settings " C_0 "no reading"));
+    CHECK("info: which signatures an update needs",
+          saw("updates  " C_0 "need two signatures, Ed25519 and ML-DSA-65\r\n"));
+    s_signatures = NULL;
+    shell("info" ENTER);
+    CHECK("info: built without keys", saw("updates  " C_0 "off (built without signing keys)\r\n"));
+    s_signatures = "Ed25519 and ML-DSA-65";
 }
 
 static void test_line_editor(void)

@@ -1,6 +1,6 @@
 /*
  * Is an ML-DSA-65 signature genuine? ML-DSA (FIPS 204) is a signature that a
- * quantum computer is not known to be able to forge; updates are to carry one
+ * quantum computer is not known to be able to forge; updates carry one
  * next to the Ed25519 one (docs/design-update-pq.md).
  * No ESP-IDF in here, so test/mldsa.sh checks this on the PC.
  */

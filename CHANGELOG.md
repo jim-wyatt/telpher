@@ -17,7 +17,7 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   starts from keys typed over USB. In that session Alt+K typed by hand is held back, so it doesn't start listening.
   What the host needs: [docs/design-voice.md](docs/design-voice.md#on-the-hub-for-the-hub-admin-not-telpher).
 - Publishing signs every update a second time, with ML-DSA-65, and puts it on the server as a third file,
-  `manifest2`. The firmware does not check it yet; `manifest` is as before. With an existing key, run
+  `manifest2`; `manifest` is as before, for versions that know one signature. With an existing key, run
   `tools/publish.py --key-pq` once; publishing now needs OpenSSL 3.5 or later, and a server where the Tab5's
   key may run only one command needs a case for `cyberdeck-update manifest2`
   ([docs/updates.md](docs/updates.md#the-second-signature)).
@@ -35,6 +35,11 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 
 ### Security
 
+- An update needs two signatures now: Ed25519 as before, and ML-DSA-65, which a quantum computer is not known to be
+  able to forge. The Tab5 installs nothing if either is missing or wrong. A build with only one of the two public keys
+  (`main/update_key.h`, `main/update_key_pq.h`) stops, and names the command that makes the other. The version before
+  still checks one signature, so install a second update soon after this one; until then `update back` warns
+  ([docs/updates.md](docs/updates.md#the-second-signature)). `info` has a line `updates` that names the signatures.
 - `passphrase off` can't leave readable keys next to a passphrase any more. A power cut in the middle used to: the
   Tab5 started locked, with copies of the keys in flash that needed no passphrase. Now one write decides; if the
   power goes after it, the next start finishes the job.

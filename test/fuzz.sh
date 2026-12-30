@@ -29,6 +29,8 @@ b="$(mktemp -d)"; trap 'kill "${jobs[@]}" 2>/dev/null || true; wait 2>/dev/null 
 # test/libfuzzer/known-bugs.supp pass: halt_on_error stops it at any other.
 flags=(-funsigned-char -O1 -g -Wall -Wno-unused-parameter "-fsanitize=fuzzer,address,undefined" -fsanitize-recover=undefined
        -I"$l/main" -I"$l/components/libvterm/include" -I"$l/components/libvterm/src")
+# shellcheck source=test/mldsa_build.sh
+source "$here/mldsa_build.sh"
 export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1:suppressions=$here/libfuzzer/known-bugs.supp"
 # libsodium's headers: from the system (libsodium-dev), or from a firmware build as test/update.sh uses them
 na="$l/managed_components/esphome__libsodium" sodium=(-lsodium)
@@ -47,7 +49,12 @@ build() {
         "$cc" "${flags[@]}" -w -c "$l"/components/libvterm/src/*.c
         "$cc" "${flags[@]}" -DFONT_DIR="\"$l/main/fonts\"" "$here/libfuzzer/term.c" "$l/main/render.c" ./*.o -o "$b/term"
         rm -f ./*.o ;;
-    manifest) "$cc" "${flags[@]}" "$here/libfuzzer/manifest.c" "$l/main/manifest.c" "${sodium[@]}" -o "$b/manifest" ;;
+    manifest)
+        # Without the sanitizers, or signing every input would leave few of them:
+        # the library has a target of its own, mldsa, with them.
+        build_mldsa "$PWD" "$cc" -funsigned-char -O2
+        "$cc" "${flags[@]}" "${mldsa_inc[@]}" "$here/libfuzzer/manifest.c" "$l/main/manifest.c" verify/*.o signer/*.o \
+            "${sodium[@]}" -o "$b/manifest" ;;
     clock) "$cc" "${flags[@]}" "$here/libfuzzer/clock.c" "$l/main/clock_rule.c" -o "$b/clock" ;;
     statusbar) "$cc" "${flags[@]}" "$here/libfuzzer/statusbar.c" "$l/main/statusbar.c" "$l/main/render.c" -o "$b/statusbar" ;;
     target) "$cc" "${flags[@]}" "$here/libfuzzer/target.c" -o "$b/target" ;;
@@ -71,7 +78,7 @@ build() {
 }
 
 # The longest input each target is given: enough for what it reads.
-max_len() { case "$1" in term) echo 16384 ;; manifest) echo 2048 ;; vault | mldsa) echo 4096 ;; *) echo 512 ;; esac; }
+max_len() { case "$1" in term) echo 16384 ;; manifest) echo 4400 ;; vault | mldsa) echo 4096 ;; *) echo 512 ;; esac; }
 
 # One target for $2 seconds. Its log goes to $b/$1.log; a failing input to $out.
 run() {

@@ -21,14 +21,23 @@ if [[ $algorithms != *ML-DSA-65* ]]; then
     echo "test/update.sh: $(openssl version) has no ML-DSA-65: install OpenSSL 3.5 or later" >&2; exit 1
 fi
 export HOME="$b/home" # no key of yours is read or written
+# shellcheck source=test/mldsa_build.sh
+source "$here/mldsa_build.sh"
 na="$l/managed_components/esphome__libsodium"
 sodium=(-I"$na/port_include" -I"$na/port_include/sodium" -I"$na/libsodium/src/libsodium/include" -I"$na/libsodium/src/libsodium/include/sodium")
 # Plain char is unsigned on the ESP32-P4 and signed on a PC: test it the way the board has it.
 cc=(gcc -funsigned-char -O1 -g -Wall -Wextra "-fsanitize=address,undefined")
-"${cc[@]}" -I"$l/main" "${sodium[@]}" "$here/update_test.c" "$l/main/manifest.c" -l:libsodium.so.23 -o "$b/t"
+build_mldsa "$b/mldsa" "${cc[@]}"
+mldsa=("$b"/mldsa/verify/*.o "$b"/mldsa/signer/*.o)
+"${cc[@]}" -I"$l/main" "${mldsa_inc[@]}" "${sodium[@]}" "$here/update_test.c" "$l/main/manifest.c" "${mldsa[@]}" \
+    -l:libsodium.so.23 -o "$b/t"
 openssl genpkey -algorithm ed25519 -out "$b/key"; openssl genpkey -algorithm ed25519 -out "$b/other"
 openssl pkey -in "$b/key" -pubout -outform DER | tail -c 32 > "$b/pub"
 openssl pkey -in "$b/key" -outform DER | tail -c 32 > "$b/seed" # the private half, for update_unit.c to sign with
+# The ML-DSA key from a seed of ours, so that update_unit.c can make the same one
+head -c 32 /dev/urandom > "$b/seed-pq"
+openssl genpkey -algorithm ML-DSA-65 -pkeyopt "hexseed:$(od -An -tx1 "$b/seed-pq" | tr -d ' \n')" -out "$b/key-pq"
+openssl pkey -in "$b/key-pq" -pubout -outform DER | tail -c 1952 > "$b/pub-pq"
 mkdir "$b/key.h"
 python3 - "$l/tools" "$b" <<'P'
 import pathlib, sys
@@ -36,13 +45,16 @@ sys.path.insert(0, sys.argv[1]); import publish
 b = pathlib.Path(sys.argv[2]); publish.CONFIG = b
 for out, key in (("good", "key"), ("forged", "other")):
     (b / out).write_bytes(publish.signed_manifest(b"x" * 5000, "20261218.204512", "fix the status bar", b / key))
-# update_unit.c: the header publish.py would write for this key, an image of 70000
+    (b / (out + "2")).write_bytes(publish.signed_manifest2((b / out).read_bytes(), b / "key-pq"))
+# update_unit.c: the headers publish.py would write for these keys, an image of 70000
 # bytes whose first line is its version (the test's stand-in for ESP-IDF's app
-# description), and the manifest publish.py signs for it
+# description), and the two manifests publish.py signs for it
 publish.HEADER = b / "key.h/update_key.h"; publish.write_header((b / "pub").read_bytes())
+publish.HEADER_PQ = b / "key.h/update_key_pq.h"; publish.write_header_pq((b / "pub-pq").read_bytes())
 image = b"IMG 20261219.093000\n" + bytes((i * 7 + i // 251) & 255 for i in range(70000 - 20))
 (b / "new.img").write_bytes(image)
 (b / "new.man").write_bytes(publish.signed_manifest(image, "20261219.093000", "faster screen", b / "key"))
+(b / "new.man2").write_bytes(publish.signed_manifest2((b / "new.man").read_bytes(), b / "key-pq"))
 # publish.py refuses an sdkconfig that doesn't carry out one of the lines of
 # sdkconfig.defaults (a value, a "not set", an option ESP-IDF dropped)
 publish.SDKCONFIG, publish.DEFAULTS = b / "sdkconfig", b / "sdkconfig.defaults"
@@ -64,12 +76,13 @@ assert publish.sdkconfig_differences("CONFIG_A=y\nCONFIG_GONE=y\n", good) == ["C
 # the ESP-IDF version the log records, from where esp_app_desc_t has it
 assert publish.idf_version(bytes(144) + b"v6.1.1" + bytes(26)) == "v6.1.1"
 P
-"$b/t" "$b/pub" "$b/good" "$b/forged"
+"$b/t" "$b/pub" "$b/pub-pq" "$b/good2" "$b/good" "$b/forged2"
 # The keys and the three published files, with publish.py itself
 q="$b/pq"; mkdir "$q"
 HOME="$q/home" python3 "$here/update_publish.py" "$l/tools" "$q"
-# manifest is still what the Tab5's code accepts
-"$b/t" "$q/pub" "$q/out/manifest" "$b/forged"
+# Both are what the Tab5's code accepts: manifest2 to install, manifest in the trial
+openssl pkey -pubin -in "$q/pub-pq" -pubout -outform DER | tail -c 1952 > "$q/pub-pq.raw"
+"$b/t" "$q/pub" "$q/pub-pq.raw" "$q/out/manifest2" "$q/out/manifest" "$q/forged2"
 # manifest2, checked with openssl alone: manifest byte for byte, then the signature
 m="$q/out/manifest"; m2="$q/out/manifest2"; n="$(stat -c %s "$m")"
 cmp -n "$n" "$m" "$m2"
@@ -87,17 +100,25 @@ for bad in "$m $q/sig telpher-update-pq-2" "$m $q/sig" "$q/m.bit $q/sig telpher-
     if verify "${args[@]}"; then echo "FAIL openssl accepts: $bad"; exit 1; fi
 done
 echo "ok   openssl: manifest2's signature holds with its context only, and not with a bit changed"
-# update.c includes "update_key.h". A quoted #include looks in the file's own
-# folder first, main/, where a real key may be. -I- turns that off: then the
-# only one found is the throw-away key's (gcc's note that the option is old is
-# left out). The second build has no key, as a checkout without update_key.h.
-inc=(-I"$b/key.h" -I"$here/stubs" -I"$l/main" "${sodium[@]}")
+# update.c includes "update_key.h" and "update_key_pq.h". A quoted #include looks
+# in the file's own folder first, main/, where real keys may be. -I- turns that
+# off: then the only ones found are the throw-away keys' (gcc's note that the
+# option is old is left out). The second build has no keys, as a checkout
+# without the two files. With only one of them it must not compile.
+inc=(-I"$b/key.h" -I"$here/stubs" -I"$l/main" "${mldsa_inc[@]}" "${sodium[@]}")
 for v in key nokey; do
-    def=(); [[ $v == key ]] && def=(-DTELPHER_UPDATE_KEY=1)
+    def=(); [[ $v == key ]] && def=(-DTELPHER_UPDATE_KEY=1 -DTELPHER_UPDATE_KEY_PQ=1)
     "${cc[@]}" -Wno-unused-parameter "${def[@]}" -I"$b/key.h" -I- "${inc[@]:1}" -c "$l/main/update.c" -o "$b/$v.o" 2> >(grep -v "obsolete option .-I-" >&2)
     "${cc[@]}" -fno-sanitize-recover=all -Wno-unused-parameter "${inc[@]}" "$here/update_unit.c" "$here/stubs/stubs.c" \
-        "$l/main/manifest.c" "$b/$v.o" -l:libsodium.so.23 -o "$b/u-$v"
+        "$l/main/manifest.c" "$b/$v.o" "${mldsa[@]}" -l:libsodium.so.23 -o "$b/u-$v"
 done
+for one in TELPHER_UPDATE_KEY TELPHER_UPDATE_KEY_PQ; do
+    if "${cc[@]}" -w "-D$one=1" -I"$b/key.h" -I- "${inc[@]:1}" -c "$l/main/update.c" -o "$b/one.o" 2> "$b/one.err"; then
+        echo "FAIL update.c compiles with one key of two ($one)"; exit 1
+    fi
+    grep -q 'Only one of main/update_key.h and main/update_key_pq.h' "$b/one.err" || { cat "$b/one.err"; echo "FAIL $one alone: another error"; exit 1; }
+done
+echo "ok   update.c: no build with one key of two"
 "$b/u-key" "$b"
 "$b/u-nokey" "$b" nokey
 "${cc[@]}" -fno-sanitize-recover=all -Wno-unused-parameter -I"$here/stubs" -I"$l/main" "${sodium[@]}" "$here/vpn_unit.c" "$here/stubs/stubs.c" \

@@ -69,10 +69,12 @@ so that we can update or work around it.
   not encrypted; the script prints the `openssl` command that encrypts it.
   There is no project-wide key, and none is in this repository, in CI or in a
   GitHub secret.
-- An update is a manifest with an Ed25519 signature and the SHA-256 of the
-  image. The Tab5 installs nothing that isn't signed with its own key or isn't
+- An update is a manifest with the SHA-256 of the image and two signatures,
+  Ed25519 and ML-DSA-65 (which a quantum computer is not known to forge). The
+  Tab5 installs nothing that doesn't carry both, from its owner's keys, or isn't
   newer than the version it runs. The server only stores files and is not
-  trusted.
+  trusted. Versions from before the second signature (0.2.0 among them) check
+  Ed25519 only.
 - A new version runs on trial. If the update server can be reached, the new
   version must log in and check a signed manifest there. It goes back to the
   version before by itself only when the update server, after it has shown its
@@ -81,9 +83,9 @@ so that we can update or work around it.
   connection that breaks off) don't count, so that others on the network can't
   send a new version back. The update server itself can: whoever controls it
   can keep a Tab5 on the version before, but not make it install anything.
-- CI builds without a key, or with a throw-away key made for that run, and
-  publishes no image. A build without a key can't install updates.
-- If the signing key is lost or leaked, the Tab5 can no longer be updated over
+- CI builds without keys, or with throw-away keys made for that run, and
+  publishes no image. A build without keys can't install updates.
+- If a signing key is lost or leaked, the Tab5 can no longer be updated over
   the network: it has to be flashed over USB with a new key.
 
 ## What the passphrase protects

@@ -39,11 +39,12 @@ the Tab5 trusts or where code comes from (`host add`, `update from` and others)
 need the passphrase too.
 
 **Updates are signed and can be undone.**
-The Tab5 installs an update only if it is signed with the key whose public half
-was built into it, and is newer than the running version. The update server
+The Tab5 installs an update only if it is signed with both keys whose public
+halves were built into it (Ed25519, and ML-DSA-65 against future quantum
+computers), and is newer than the running version. The update server
 only stores files and is not trusted. A new version runs on trial: if it can't
 fetch a signed manifest again, the Tab5 goes back to the version before. There
-is no project-wide update key; each person who builds makes their own.
+are no project-wide update keys; each person who builds makes their own.
 Releases on GitHub carry a signed build attestation ([releasing.md](releasing.md)).
 
 **The clock can't be pushed far.**

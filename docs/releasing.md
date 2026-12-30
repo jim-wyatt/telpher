@@ -89,7 +89,7 @@ docker run --rm -v "$PWD:/project" -w /project \
 sha256sum build/telpher.bin       # the same as telpher-vX.Y.Z.bin in SHA256SUMS
 ```
 
-The checkout must be clean and have no `main/update_key.h`, like the release
+The checkout must be clean and have no `main/update_key.h` or `main/update_key_pq.h`, like the release
 build. The zip's own checksum differs (a zip records when its files were
 written), but the images in it are the same as `build/bootloader/bootloader.bin`,
 `build/partition_table/partition-table.bin`, `build/ota_data_initial.bin` and

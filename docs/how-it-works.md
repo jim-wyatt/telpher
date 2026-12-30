@@ -25,7 +25,7 @@ Wi-Fi link to the ESP32-C6.
 | `main/voice.c`, `main/talk.c` | push-to-talk: the microphones (ES7210 chip, read over I2S into a ring of half a second); when meta+k goes out and when talking ends (`talk.c`, tested on the PC) |
 | `main/vpn.c` | the WireGuard tunnel |
 | `main/vault.c` | the SSH and WireGuard private keys and the WireGuard preshared key, behind a passphrase if there is one |
-| `main/update.c`, `main/manifest.c`, `main/trial_rule.h` | updates: download and trial (a new version is kept only once it has worked); signature check; which failures count against a new version (all tested on the PC; `update.c` with stand-ins for ESP-IDF and a fake flash) |
+| `main/update.c`, `main/manifest.c`, `main/trial_rule.h` | updates: download and trial (a new version is kept only once it has worked); the check of the two signatures; which failures count against a new version (all tested on the PC; `update.c` with stand-ins for ESP-IDF and a fake flash) |
 | `main/net.c`, `main/ssid.h`, `main/wifi_ui.c` | Wi-Fi and network time; which network names are fit to show (fuzzed against Unicode's table); the Wi-Fi settings screen (all tested on the PC) |
 | `main/clock_rule.c` | which network time the clock may take |
 | `main/battery_rule.c` | the battery percent and the `+` from the INA226's volts and amps (tested on the PC): the volts are corrected for the current, then read against the resting voltage of two Li-ion cells; on a charger a tapered current near the top means 100% |
@@ -33,7 +33,7 @@ Wi-Fi link to the ESP32-C6.
 | `main/fonts/` | character bitmaps from DejaVu Sans Mono (`tools/make_term_font.py`) |
 | `components/libvterm/` | the terminal emulator core from Neovim, with some memory bugs fixed |
 | `components/argon2/` | builds the part of libsodium that turns a passphrase into a key |
-| `components/mldsa/` | checks ML-DSA-65 signatures: mldsa-native, unchanged, behind one function (`mldsa65_verify()`). For the second signature on updates ([design-update-pq.md](design-update-pq.md)); nothing uses it yet |
+| `components/mldsa/` | checks ML-DSA-65 signatures: mldsa-native, unchanged, behind one function (`mldsa65_verify()`). `manifest.c` checks the second signature on updates with it ([design-update-pq.md](design-update-pq.md)) |
 | `components/ina226/` | driver for the INA226 chip that measures the battery's voltage and current (address 0x41); its own README has the API |
 | `components/rx8130/` | driver for the RX8130CE clock chip (address 0x32), which keeps the time with its own battery; its own README has the API. `rx8130_decode.c` checks the time it holds (tested on the PC) |
 | `components/c6_sdio_fix/`, `bootloader_components/` | workarounds for this board, explained in the files |
@@ -76,7 +76,7 @@ Words you will meet, and where the code explains them:
 | eFuse | bits in the chip that can be set once and never cleared. The ESP32's flash encryption is switched on with them, which is why it can't be undone | "Passphrase" below |
 | weak function, SNTP | how `net.c` gets to judge every network time | `main/net.c`, `main/clock_rule.h` |
 | Argon2id, ChaCha20-Poly1305 | passphrase to key, and encryption that notices any change | `main/vault.c` |
-| Ed25519, SHA-256 | signatures and fingerprints of data | `main/manifest.c`, `tools/publish.py` |
+| Ed25519, ML-DSA, SHA-256 | signatures (ML-DSA also against quantum computers) and fingerprints of data | `main/manifest.c`, `tools/publish.py` |
 | host key, fingerprint, pinning | how the SSH client knows it talks to the right server | `main/ssh.c` |
 | WireGuard, lwIP | the tunnel, and the TCP/IP stack it runs in | `main/vpn.c` |
 | AddressSanitizer, fuzzing | how the PC tests catch memory errors and hostile input | `test/fuzz.c`, `test/run.sh` |
