@@ -215,6 +215,8 @@ check("its own check takes the genuine pair", not refused(manifest, manifest2, p
 check("it refuses a changed Ed25519 signature or text",
       refused(flip(manifest, 40), manifest2, public, public_pq)
       and refused(flip(manifest, len(manifest) - 10), manifest2, public, public_pq))
+check("it refuses an Ed25519 signature that isn't base64",
+      refused(manifest[:-10] + b"@" + manifest[-9:], manifest2, public, public_pq))
 check("it refuses manifest2 with a changed bit, a byte less or more, or another manifest in front",
       refused(manifest, flip(manifest2, len(manifest2) - 1), public, public_pq) and refused(manifest, manifest2[:-1], public, public_pq)
       and refused(manifest, manifest2 + b"x", public, public_pq) and refused(manifest, flip(manifest2, 3), public, public_pq))

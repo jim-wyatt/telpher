@@ -274,7 +274,11 @@ def signature_valid(public, message, sig, context=None):
 def check_signatures(manifest, manifest2, public, public_pq):
     """Exits unless both signatures are good, checked as a reader of the two files would."""
     text, _, line = manifest.rpartition(b"\nsig ")
-    if not signature_valid(public, text + b"\n", base64.b64decode(line.strip())):
+    try:
+        sig = base64.b64decode(line.strip(), validate=True)
+    except ValueError:
+        sig = b""  # damaged: no signature at all
+    if not signature_valid(public, text + b"\n", sig):
         sys.exit("The Ed25519 signature just made doesn't check out: nothing was published")
     n = len(manifest)
     if (manifest2[:n] != manifest or len(manifest2) != n + PQ_SIG_BYTES
