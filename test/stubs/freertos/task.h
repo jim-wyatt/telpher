@@ -15,6 +15,11 @@ BaseType_t xTaskCreate(TaskFunction_t fn, const char *name, uint32_t stack, void
 void vTaskDelete(TaskHandle_t task);          // NULL: the calling task. Calls stub_on_task_end
 TickType_t xTaskGetTickCount(void);           // stub_now_us in ticks
 
+// Only voice.c uses these three; the test fakes them (voice_unit.c).
+BaseType_t xTaskCreateWithCaps(TaskFunction_t fn, const char *name, uint32_t stack, void *arg,
+                               UBaseType_t priority, TaskHandle_t *handle, uint32_t caps);
+uint32_t ulTaskNotifyTake(BaseType_t clear, TickType_t ticks);
+BaseType_t xTaskNotifyGive(TaskHandle_t task);
 // Also on core core (0 or 1); remembered as xTaskCreate() does.
 BaseType_t xTaskCreatePinnedToCore(TaskFunction_t fn, const char *name, uint32_t stack, void *arg,
                                    UBaseType_t priority, TaskHandle_t *handle, BaseType_t core);

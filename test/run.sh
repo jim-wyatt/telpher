@@ -11,7 +11,7 @@
 #     The format is described in host_test.c)
 # The PC's gcc builds the same main/*.c files the app uses (no ESP-IDF needed);
 # test/host_test.c stands in for the screen and keyboard. shell.c, net.c, keyboard.c, touch.c,
-# ping.c, wifi_ui.c, board.c and screen.c, which call ESP-IDF, build with the stand-ins in test/stubs; the
+# ping.c, voice.c, wifi_ui.c, board.c and screen.c, which call ESP-IDF, build with the stand-ins in test/stubs; the
 # test/*_unit.c and shell_test.c fake the rest of the app (net_unit.c also the Wi-Fi chip and
 # the networks around it, keyboard_unit.c the keyboard and the USB cable, board_unit.c the settings
 # store in flash, screen_unit.c the panel). seams_test.c is the other way round: the real keyboard.c,
@@ -57,6 +57,8 @@ else
     "$b/touch_unit"
     "${unit[@]}" "$here/ping_unit.c" "$here/stubs/stubs.c" "$l/main/ping.c" -o "$b/ping_unit"
     "$b/ping_unit"
+    "${unit[@]}" "$here/voice_unit.c" "$here/stubs/stubs.c" "$l"/main/voice.c -o "$b/voice_unit"
+    "$b/voice_unit"
     "${unit[@]}" "$here/battery_unit.c" "$l/main/battery_rule.c" -lm -o "$b/battery_unit"
     "$b/battery_unit"
     "${unit[@]}" -I"$l/components/ina226/include" -I"$l/components/rx8130/include" "$here/board_unit.c" "$here/stubs/stubs.c" \

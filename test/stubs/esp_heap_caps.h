@@ -10,3 +10,4 @@
 
 size_t heap_caps_get_free_size(uint32_t caps);
 void *heap_caps_calloc(size_t n, size_t size, uint32_t caps); // calloc(); NULL if stub_heap_fails
+void heap_caps_free(void *p);
