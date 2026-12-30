@@ -26,6 +26,9 @@
  *   off        only while `passphrase off` runs: the data key, readable. From
  *              that one write on there is no passphrase, and a start that finds
  *              it finishes the job (settle()).
+ *   on         only while `passphrase set` runs: "the secrets are all sealed, their
+ *              readable copies may go". A start that finds it next to a lock
+ *              deletes them (settle()); without a lock it means nothing.
  *   ssh.key, vpn.priv, vpn.psk   the secrets, encrypted
  * Without a passphrase they are where they always were: ssh/key, vpn/priv and
  * vpn/psk (the WireGuard preshared key, if there is one).
@@ -104,7 +107,7 @@ typedef struct {
 static pthread_mutex_t s_mutex = PTHREAD_MUTEX_INITIALIZER;
 static bool s_open;             // the data key is in RAM: secrets can be read
 static uint8_t s_data_key[KEY]; // valid only while s_open
-static bool s_settled;          // looked for a `passphrase off` that a power cut stopped
+static bool s_settled;          // looked for a `passphrase off` or `set` that a power cut stopped
 
 /* ---- Encryption ---------------------------------------------------------------- */
 // `about` says what it is: a sealed text only opens as what it was made for.
@@ -232,9 +235,15 @@ static bool forget_off(void)
     return !setting_exists("vault", "off") || setting_set("vault", "off", NULL);
 }
 
+// The same for the note of a `passphrase set`.
+static bool forget_on(void)
+{
+    return !setting_exists("vault", "on") || setting_set("vault", "on", NULL);
+}
+
 // Readable copies have no place next to a passphrase. They are there when it
-// has just been set, after a power cut in that moment, or when an older version
-// of this app, which knows nothing of all this, has run and made itself new keys.
+// has just been set, or when an older version of this app, which knows nothing
+// of all this, has run and made itself new keys.
 // The data key itself, from a `passphrase off` that failed, goes last: until
 // then a restart can still finish what was begun.
 static bool remove_readable(const uint8_t data_key[KEY])
@@ -251,7 +260,27 @@ static bool remove_readable(const uint8_t data_key[KEY])
     for (size_t i = 0; i < N_SECRETS; i++) setting_purge(SECRETS[i].ns);
     sodium_memzero(value, sizeof(value));
     sodium_memzero(there, sizeof(there));
-    return ok && forget_off();
+    return ok && forget_off() && forget_on();
+}
+
+// The same after a power cut in `passphrase set`, when nobody has typed the
+// passphrase yet: without the data key it can't be seen whether a sealed copy
+// opens. It needn't: vault_protect() opened them all before it wrote "on".
+static void finish_set(void)
+{
+    bool ok = true;
+    if (locked_away()) {
+        for (size_t i = 0; i < N_SECRETS; i++) {
+            char name[16];
+            name_of(SECRETS[i].ns, SECRETS[i].key, name);
+            // One that is not sealed is not from then: the only copy
+            if (setting_exists(SECRETS[i].ns, SECRETS[i].key) && setting_exists("vault", name))
+                ok = setting_set(SECRETS[i].ns, SECRETS[i].key, NULL) && ok;
+        }
+        for (size_t i = 0; i < N_SECRETS; i++)
+            setting_purge(SECRETS[i].ns);
+    }
+    if (ok) forget_on(); // else the next start tries again
 }
 
 /* ---- Taking the passphrase away ---------------------------------------------------- */
@@ -304,6 +333,7 @@ static bool take_off(const uint8_t data_key[KEY])
 }
 
 // Once after a start: finishes a `passphrase off` that a power cut stopped.
+// (And then a `passphrase set`: an "off" next to its "on" is the later one.)
 // Only with a data key that opens what is sealed: with any other one the
 // secrets would be lost, so then it is just deleted, and the lock stays.
 static void settle(void)
@@ -311,7 +341,10 @@ static void settle(void)
     char b64[sodium_base64_ENCODED_LEN(KEY, sodium_base64_VARIANT_ORIGINAL)];
     uint8_t data_key[KEY];
     size_t n = 0;
-    if (!setting_exists("vault", "off")) return;
+    if (!setting_exists("vault", "off")) {
+        if (setting_exists("vault", "on")) finish_set();
+        return;
+    }
     if (locked_away() && setting_get("vault", "off", b64, sizeof(b64)) &&
         sodium_base642bin(data_key, KEY, b64, strlen(b64), NULL, &n, NULL,
                           sodium_base64_VARIANT_ORIGINAL) == 0 &&
@@ -321,6 +354,7 @@ static void settle(void)
         forget_off();
     sodium_memzero(data_key, sizeof(data_key));
     sodium_memzero(b64, sizeof(b64));
+    if (setting_exists("vault", "on")) finish_set();
 }
 
 // Takes s_mutex. Every way in uses this, except vault_looks_locked(), which must never wait.
@@ -463,7 +497,9 @@ bool vault_unlock(const char *passphrase)
 }
 
 // No passphrase yet: make a data key, seal the secrets with it, then write the
-// lock, and only then delete the readable copies. Already one: write a new
+// lock, and only then delete the readable copies. "on" is written just before
+// the lock, so that a power cut between the two leaves no readable key behind a
+// passphrase for longer than until the next start. Already one: write a new
 // lock for the same data key, the secrets stay as they are.
 bool vault_protect(const char *passphrase)
 {
@@ -487,10 +523,15 @@ bool vault_protect(const char *passphrase)
                                                                                  : setting_set("vault", name, NULL);
         }
         sodium_memzero(value, sizeof(value));
+        ok = ok && opens_all(s_data_key) && setting_set("vault", "on", "1");
         // From here on the encrypted ones count. A power cut before this changes nothing.
         s_open = ok = ok && write_lock(passphrase, s_data_key);
-        if (ok) ok = remove_readable(s_data_key);
-        else sodium_memzero(s_data_key, sizeof(s_data_key));
+        if (ok) {
+            ok = remove_readable(s_data_key);
+        } else {
+            forget_on();
+            sodium_memzero(s_data_key, sizeof(s_data_key));
+        }
     }
     pthread_mutex_unlock(&s_mutex);
     return ok;
@@ -518,8 +559,12 @@ bool vault_off(void)
 bool vault_forget(void)
 {
     enter();
-    bool ok = drop_lock();
-    for (size_t i = 0; ok && i < N_SECRETS; i++) ok = setting_set(SECRETS[i].ns, SECRETS[i].key, NULL);
+    bool ok = true;
+    // Readable ones first (from an older version of this app): after the lock,
+    // a power cut in between would leave them to whoever only forgot it.
+    for (size_t i = 0; i < N_SECRETS; i++)
+        ok = setting_set(SECRETS[i].ns, SECRETS[i].key, NULL) && ok;
+    ok = ok && drop_lock();
     pthread_mutex_unlock(&s_mutex);
     return ok;
 }

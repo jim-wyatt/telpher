@@ -11,6 +11,13 @@
  * ssh.c takes it for the hub. The chip is open only from the press until
  * voice_stop(); otherwise nothing is read. In docs/how-it-works.md this is
  * `main/voice.c`; talk.c decides when, ssh.c sends.
+ *
+ * The task also looks for itself, before it keeps each piece, whether the keys
+ * are still held (allowed()). The shell's task, which would say voice_stop(),
+ * may be waiting for the hub just then, and a hub that takes its time must not
+ * hear what is said after they were let go.
+ *
+ * test/voice_unit.c runs this file on the PC, with a chip that isn't one.
  */
 #include <string.h>
 
@@ -22,6 +29,8 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "keymap.h"
+#include "talk.h"
 #include "target.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -157,7 +166,16 @@ fail:
     return false;
 }
 
-// From the press to voice_stop(): open, drop the burst, then read into the ring.
+// May this piece, read_ms after the press, be kept? Not after voice_stop(), and
+// not once the keys are up, the Tab5 is locked or the time is over.
+static bool allowed(int read_ms)
+{
+    if (s_want && (!keymap_talk_held() || keys_locked() || read_ms > TALK_MAX_MS)) s_want = false;
+    return s_want;
+}
+
+// From the press to voice_stop() (or until allowed() says no): open, drop the
+// burst, then read into the ring.
 static void voice_task(void *arg)
 {
     int16_t *const two = arg, *const one = two + FRAMES * 2;
@@ -174,14 +192,15 @@ static void voice_task(void *arg)
             continue;
         }
         bool ok = true;
-        for (int ms = 0; ok && s_want && ms < SKIP_MS; ms += PIECE_MS)
+        int ms = 0;
+        for (; ok && allowed(ms) && ms < SKIP_MS; ms += PIECE_MS)
             ok = esp_codec_dev_read(s_m.dev, two, two_size) == ESP_CODEC_DEV_OK;
-        s_live = ok && s_want;
-        while (ok && s_want) {
+        s_live = ok && allowed(ms);
+        for (; ok && allowed(ms); ms += PIECE_MS) {
             ok = esp_codec_dev_read(s_m.dev, two, two_size) == ESP_CODEC_DEV_OK;
             for (int i = 0; i < FRAMES; i++)
                 one[i] = (int16_t)(((int32_t)two[2 * i] + two[2 * i + 1]) / 2);
-            if (ok) ring_put((const uint8_t *)one, one_size);
+            if (ok && allowed(ms)) ring_put((const uint8_t *)one, one_size);
         }
         s_live = false;
         close_mic();

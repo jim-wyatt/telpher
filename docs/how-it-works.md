@@ -226,6 +226,16 @@ goes in between, the next start finds `vault/off` and finishes (`settle()` in
 `vault.c`); if the flash is full, it undoes everything instead, and the
 passphrase stays.
 
+`passphrase set` has the same trouble the other way round: the lock is written
+before the readable keys are deleted, or a power cut could lose them. So just
+before the lock it writes `vault/on`, which says that every key is there
+encrypted. If the power goes after the lock, the next start finds the note and
+deletes the readable keys, without waiting for the passphrase.
+
+`passphrase forget` deletes the saved hosts and the other settings that say whom
+the Tab5 trusts first, and the passphrase last. Whoever pulls the plug in the
+middle finds the passphrase still there.
+
 This is not the ESP32's own flash encryption, which can't be undone and would
 make installing over USB difficult. So it doesn't stop somebody from installing
 other software on the Tab5.

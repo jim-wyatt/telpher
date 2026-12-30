@@ -43,6 +43,13 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
 - `passphrase off` can't leave readable keys next to a passphrase any more. A power cut in the middle used to: the
   Tab5 started locked, with copies of the keys in flash that needed no passphrase. Now one write decides; if the
   power goes after it, the next start finishes the job.
+- The same for `passphrase set`: after a power cut at the wrong moment, the readable copies of the keys stayed in
+  flash until somebody typed the passphrase. Now the next start deletes them, before the passphrase is asked for.
+- `passphrase forget` takes the passphrase away last. A power cut in the middle could leave a Tab5 with no passphrase
+  and the saved hosts, `auto`, `voice` or the update host still there, for anybody at the console to change. If one of
+  them can't be deleted, the passphrase stays and it says so.
+- The microphone closes when you let go of Ctrl+Space, or at the lock, also when the server is slow to answer. Before,
+  a server that waited could keep it open, and got the last half second of what it heard once it went on.
 - Wrong guesses of the passphrase that can't be counted, because the settings memory is full or failed, each wait
   60 seconds, also after a restart. Before, switching off and on gave the next guess at once.
 - While the keys are locked, saying yes to a new server's key counts for that connection only. It used to be saved

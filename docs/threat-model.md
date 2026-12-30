@@ -180,7 +180,10 @@ server.
   (`TALK_MAX_MS` in `talk.c`), when the session ends, and at the lock
   (`engage_lock()` calls `voice_stop()`). While locked it can't open: the session
   goes on underneath, so `talk_held()` in `ssh.c` asks `keys_locked()` as well
-  as the keys, and again right after the start (tested in `test/ssh.sh`). `MIC` on red in the status bar shows
+  as the keys, and again right after the start (tested in `test/ssh.sh`). The
+  reading task asks both too, for every 20 ms piece (`allowed()` in `voice.c`,
+  tested in `test/voice_unit.c`), so a server that keeps `ssh.c` waiting can't
+  hold the microphone open. `MIC` on red in the status bar shows
   it is open, and is never dropped from a full row. The sound goes on a second
   channel of the session that is already checked and encrypted; nothing new is
   trusted. The reading task wipes its own buffers after use; the last half
@@ -373,6 +376,9 @@ skipped with Ctrl+C).
     folder, `voice`, and the update host (`update from`): what is left plainly starts
     over, and the owner notices. Other settings stay (`usb keys`, `lock after`,
     Wi-Fi networks, the VPN settings, without which the tunnel would stop).
+    The passphrase itself goes last, and only if all of that could be deleted:
+    pulling the plug in the middle leaves it in place (`cmd_passphrase()`,
+    tested in `test/shell_test.c`).
   - Logging in to a server with a password works, as it should.
 
 **(c) Unlocked.**

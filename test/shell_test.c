@@ -534,9 +534,14 @@ bool vault_off(void)
     s_vault = VAULT_OFF;
     return true;
 }
+static bool s_forgot_last; // what `passphrase forget` deletes was gone by then
 bool vault_forget(void)
 {
+    char v[8];
     s_forgets_all++;
+    s_forgot_last = !setting_get("hosts", "hub", v, sizeof(v)) &&
+                    !setting_get(MY_SETTINGS, "voice", v, sizeof(v)) &&
+                    !setting_get(MY_SETTINGS, "update", v, sizeof(v));
     s_vault = VAULT_OFF;
     s_damaged = false;
     return true;
@@ -1888,7 +1893,14 @@ static void test_passphrase(void)
     setting_set(MY_SETTINGS, "update", "hub");
     setting_set("vpn", "endpoint", "192.0.2.1:51820");
     setting_set(MY_SETTINGS, "font", "2");
+    s_flash_broken = true;
+    shell("passphrase forget" ENTER "yes" ENTER);
+    s_flash_broken = false;
+    CHECK("passphrase forget: the hosts can't be deleted, so the passphrase stays",
+          s_forgets_all == 0 && s_vault == VAULT_LOCKED && saw("That did not work."));
+    s_vpn_restarts = 0;
     shell("passphrase forget" ENTER "Yes" ENTER);
+    CHECK("passphrase forget: the passphrase goes last", s_forgot_last);
     CHECK("passphrase forget: yes, also when damaged", s_forgets_all == 1 && s_vault == VAULT_OFF &&
                                                            s_vpn_restarts == 1 &&
                                                            saw("No passphrase:"));
