@@ -576,8 +576,9 @@ static void cmd_passphrase(int argc, char **argv)
         // name, `auto`, `voice`, `claude` or the updates to a server of their own. What
         // is left plainly starts over. The VPN settings stay: without them the
         // tunnel, and updates that come through it, would stop until `vpn set`.
-        bool ok = vault_forget();
-        ok = setting_clear("hosts") && ok;
+        // The passphrase goes last, and only once all of that is gone: whoever
+        // pulls the plug in the middle finds it still there.
+        bool ok = setting_clear("hosts");
         ok = setting_clear("sshhosts") && ok;
         ok = setting_clear("sshpins") && ok;
         ok = setting_set(MY_SETTINGS, "auto", NULL) && ok;
@@ -585,6 +586,7 @@ static void cmd_passphrase(int argc, char **argv)
         ok = setting_set(MY_SETTINGS, "claude", NULL) && ok;
         ok = setting_set(MY_SETTINGS, "claude_dir", NULL) && ok;
         ok = setting_set(MY_SETTINGS, "update", NULL) && ok;
+        ok = ok && vault_forget();
         if (!ok) con_printf(C_ERR "That did not work." C_0 "\n");
         vpn_restart();
     } else if (argc != 1) {

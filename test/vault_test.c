@@ -143,10 +143,13 @@ static bool power_cuts(bool (*step)(void), bool starts_protected)
         s_writes_left = n;
         const bool done = step();
         restart();
-        // Taking it off: a passphrase that is still asked for must still protect
-        if (step == vault_off && vault_state() == VAULT_LOCKED &&
-            (flash_has(PEM) || flash_has(WG) || flash_has(PSK))) {
+        // A passphrase that is asked for must protect, also before it is typed
+        if (vault_state() == VAULT_LOCKED && (flash_has(PEM) || flash_has(WG) || flash_has(PSK))) {
             printf("     locked, but readable after %d writes\n", n);
+            return false;
+        }
+        if (slot("vault", "on") >= 0 || slot("vault", "off") >= 0) {
+            printf("     a note is left after %d writes\n", n);
             return false;
         }
         if (vault_state() == VAULT_LOCKED && !vault_unlock(PASS) && !vault_unlock("another passphrase")) return false;
@@ -161,6 +164,32 @@ static bool power_cuts(bool (*step)(void), bool starts_protected)
 }
 static bool do_protect(void) { return vault_protect(PASS); }
 static bool do_change(void) { return vault_protect("another passphrase"); }
+
+// `passphrase forget`, with a readable key there from an older version of this
+// app: whatever the moment of the power cut, no key can be read without the
+// passphrase, and once that is gone no key is there.
+static bool power_cuts_forget(void)
+{
+    for (int n = 0; n < 30; n++) {
+        fresh();
+        if (!vault_protect(PASS)) return false;
+        restart();
+        setting_set("ssh", "key", "older-version");
+        s_writes_left = n;
+        const bool done = vault_forget();
+        const bool locked = slot("vault", "lock") >= 0;
+        restart();
+        if (vault_state() != (locked ? VAULT_LOCKED : VAULT_OFF)) return false;
+        if (!locked && (flash_has("older-version") ||
+                        secret_get("ssh", "key", s_out, sizeof(s_out)) != SECRET_NONE)) {
+            printf("     no passphrase, but a key after %d writes\n", n);
+            return false;
+        }
+        if (locked && (!vault_unlock(PASS) || !both())) return false;
+        if (done) return n > 0 && !locked;
+    }
+    return false;
+}
 
 int main(int argc, char **argv)
 {
@@ -523,6 +552,48 @@ int main(int argc, char **argv)
               ok && vault_state() == VAULT_LOCKED && vault_unlock(PASS) && both());
     }
 
+    {
+        // Power cut right after the lock is written: the next start deletes the
+        // readable keys, before anybody has typed the passphrase
+        fresh();
+        ok = false;
+        for (int n = 1; !ok && n < 10; n++) {
+            fresh();
+            s_writes_left = n;
+            vault_protect(PASS);
+            ok = slot("vault", "lock") >= 0;
+        }
+        ok = ok && flash_has(PEM) && flash_has(WG) && flash_has(PSK) && slot("vault", "on") >= 0;
+        memcpy(s_saved, s_flash, sizeof(s_flash));
+        restart();
+        check("power cut in set: the next start deletes the readable keys, without the passphrase",
+              ok && vault_state() == VAULT_LOCKED && !flash_has(PEM) && !flash_has(WG) &&
+                  !flash_has(PSK) && slot("vault", "on") < 0);
+        check("  and it opens", vault_unlock(PASS) && both());
+        // That start can't write either: the one after it does
+        memcpy(s_flash, s_saved, sizeof(s_flash));
+        restart();
+        s_writes_left = 1;
+        ok = vault_state() == VAULT_LOCKED && slot("vault", "on") >= 0;
+        restart();
+        check("  a second power cut: the start after that one does it",
+              ok && vault_state() == VAULT_LOCKED && !flash_has(PEM) && !flash_has(WG) &&
+                  !flash_has(PSK) && slot("vault", "on") < 0 && vault_unlock(PASS) && both());
+        // A readable key with no encrypted one is the only copy
+        memcpy(s_flash, s_saved, sizeof(s_flash));
+        restart();
+        setting_set("vault", "vpn.psk", NULL);
+        check("  a readable key that isn't encrypted stays, and is at the unlock",
+              vault_state() == VAULT_LOCKED && flash_has(PSK) && !flash_has(PEM) &&
+                  vault_unlock(PASS) && both() && !flash_has(PSK));
+        // The note alone, without a lock, deletes no key
+        fresh();
+        setting_set("vault", "on", "1");
+        restart();
+        check("the note without a passphrase: deleted, the keys stay",
+              vault_state() == VAULT_OFF && slot("vault", "on") < 0 && both() && flash_has(PEM));
+    }
+
     // Guesses that can't be counted, because the flash is full: the longest
     // wait, also after each start, but the owner still gets in
     fresh();
@@ -565,6 +636,7 @@ int main(int argc, char **argv)
     check("power cut while setting it", power_cuts(do_protect, false));
     check("power cut while changing it", power_cuts(do_change, true));
     check("power cut while removing it", power_cuts(vault_off, true));
+    check("power cut while forgetting it", power_cuts_forget());
     puts(s_failed ? "FAILED" : "all passed");
     return s_failed != 0;
 }

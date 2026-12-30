@@ -71,7 +71,9 @@ a key is held. The key is **Ctrl+Space**. When it goes down:
 4. the status bar shows `[MIC]`.
 
 Letting go stops all of it at once; the hub ends the recording when meta+k
-stops coming.
+stops coming. The capture task looks at the keys and the lock itself, for every
+20 ms piece: the shell's task may be waiting for the hub just then, and a hub
+that takes its time must not keep the microphone open.
 
 The pace matters. Measured on the hub: a gap of 150 ms in the repeats is fine,
 one of 300 ms counts as letting go, and in hold mode the words after it are
@@ -202,7 +204,9 @@ sends every dictation of 3 or more words at once, which is why it isn't used.
   held, stopping when the microphone stops, Alt+K held back, Ctrl+Space only
   from the Tab5's keyboard) and the `MIC` marks in the status bar;
   `test/shell_test.c` for the `voice` setting, the passphrase, `forget` and the
-  lock. `voice.c` itself (the chip and its ring) is checked on the board only.
+  lock; `test/voice_unit.c` for `voice.c` with a faked chip (letting go, the lock
+  and the 30 s limit each stop it, with nobody calling `voice_stop()`, and nothing
+  after that is kept). The real chip is checked on the board only.
 - `test/ssh.sh`: a real sshd with a `voice` command that keeps what arrives: the
   sound comes on the second channel as sent, meta+k and nothing else on the
   terminal's; Ctrl+Space not held is still NUL; Alt+K held back only in a voice

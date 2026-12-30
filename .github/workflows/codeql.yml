@@ -62,7 +62,7 @@ jobs:
                -I"$na/port_include" -I"$na/port_include/sodium"
                -I"$na/libsodium/src/libsodium/include" -I"$na/libsodium/src/libsodium/include/sodium")
           mkdir -p "$RUNNER_TEMP/o"
-          for f in main/{term,render,keymap,clock_rule,statusbar,gesture,usbkeys,manifest,ssh,vault,shell,update,net,vpn,keyboard,touch,ping,wifi_ui,board,screen,main}.c components/rx8130/rx8130_decode.c components/libvterm/src/*.c components/mldsa/mldsa_verify.c components/mldsa/mldsa/src/{,fips202/}*.c; do
+          for f in main/{term,render,keymap,clock_rule,statusbar,gesture,usbkeys,manifest,ssh,vault,shell,update,net,vpn,keyboard,touch,ping,wifi_ui,board,screen,voice,talk,main}.c components/rx8130/rx8130_decode.c components/libvterm/src/*.c components/mldsa/mldsa_verify.c components/mldsa/mldsa/src/{,fips202/}*.c; do
             gcc -funsigned-char -O1 -g -w "${inc[@]}" -c "$f" -o "$RUNNER_TEMP/o/$(basename "$f").o"
           done
       - name: Analyze
