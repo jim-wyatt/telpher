@@ -65,9 +65,9 @@ repos:
         always_run: true
       - id: no-key-files
         name: no update key, no *.pem or *.key
-        entry: key files must never be committed (main/update_key.h, *.pem, *.key)
+        entry: key files must never be committed (main/update_key.h, main/update_key_pq.h, *.pem, *.key)
         language: fail
-        files: ^main/update_key\.h$|\.(pem|key)$
+        files: ^main/update_key(_pq)?\.h$|\.(pem|key)$
       - id: cppcheck
         name: cppcheck (main/)
         # The wheel carries cppcheck 2.22.0. The -D lines stand in for what ESP-IDF's headers define.

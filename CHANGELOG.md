@@ -16,6 +16,11 @@ follow [Semantic Versioning](https://semver.org/) ([how releases are made](docs/
   failed` say for 3 seconds why it isn't. It stops when you let go, after 30 seconds, and at the lock, and never
   starts from keys typed over USB. In that session Alt+K typed by hand is held back, so it doesn't start listening.
   What the host needs: [docs/design-voice.md](docs/design-voice.md#on-the-hub-for-the-hub-admin-not-telpher).
+- Publishing signs every update a second time, with ML-DSA-65, and puts it on the server as a third file,
+  `manifest2`. The firmware does not check it yet; `manifest` is as before. With an existing key, run
+  `tools/publish.py --key-pq` once; publishing now needs OpenSSL 3.5 or later, and a server where the Tab5's
+  key may run only one command needs a case for `cyberdeck-update manifest2`
+  ([docs/updates.md](docs/updates.md#the-second-signature)).
 - When `auto` stops, it says why and when, so a Tab5 found at its console later tells what put it there:
   `Stopped connecting by itself at 02:54 UTC: a key was pressed. auto hub starts it again.` The reasons are a
   key, a session that ended without an error, a refused login, no Wi-Fi it knows, and a Wi-Fi chip that didn't start.

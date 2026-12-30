@@ -70,7 +70,7 @@ uvx pre-commit run --all-files  # everything, without committing
   fuzz tests (`test/run.sh fuzz` and `test/fuzz.sh`), `test/update.sh`,
   `test/vault.sh`, `test/mldsa.sh` and `test/ssh.sh`.
   `test/ssh.sh` runs a real `sshd` on your computer, so it needs `openssh-server`,
-  `libssh-dev`, `libsodium-dev`, `openssl` and `tmux`, and a firmware build
+  `libssh-dev`, `libsodium-dev`, `openssl` (3.5 or later) and `tmux`, and a firmware build
   before it (that build downloads libsodium's sources).
 - **Private words:** if you keep a list of words that must not appear in
   anything you publish (your own host or network names, say) in
@@ -102,7 +102,7 @@ your pull request changes; the hook brings the same version along (18.1.8, pinne
 
 ## Two things never to do
 
-1. **Never commit `main/update_key.h`, or any key** (`*.pem`, `*.key`, SSH keys).
+1. **Never commit `main/update_key.h`, `main/update_key_pq.h`, or any key** (`*.pem`, `*.key`, SSH keys).
    The file is ignored by git, and a hook refuses it. If a key was ever committed
    or pushed, treat it as lost, and tell the maintainer through
    [SECURITY.md](SECURITY.md).

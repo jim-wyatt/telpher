@@ -7,11 +7,20 @@
 # Uses a throw-away key and tools/publish.py's own signing code.
 # So the same manifest text that publishing makes is what the test checks: the
 # PC signs as publish.py would, and test/update_test.c reads it with main/manifest.c.
-# Also checks how publish.py compares sdkconfig with sdkconfig.defaults.
+# Also checks how publish.py compares sdkconfig with sdkconfig.defaults, how it
+# makes the two keys, and the second signature, `manifest2` (test/update_publish.py).
+# Needs OpenSSL 3.5 or later, the first here to have ML-DSA.
 # Needs libsodium's headers from a firmware build (managed_components/) and the
 # PC's libsodium library (Debian/Ubuntu: libsodium23).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; l="$here/.."; b="$(mktemp -d)"; trap 'rm -rf "$b"' EXIT
+# Publishing signs with ML-DSA-65. Without it these tests can't run, so they fail
+# and say so rather than pass with a part left out.
+algorithms="$(openssl list -signature-algorithms)"
+if [[ $algorithms != *ML-DSA-65* ]]; then
+    echo "test/update.sh: $(openssl version) has no ML-DSA-65: install OpenSSL 3.5 or later" >&2; exit 1
+fi
+export HOME="$b/home" # no key of yours is read or written
 na="$l/managed_components/esphome__libsodium"
 sodium=(-I"$na/port_include" -I"$na/port_include/sodium" -I"$na/libsodium/src/libsodium/include" -I"$na/libsodium/src/libsodium/include/sodium")
 # Plain char is unsigned on the ESP32-P4 and signed on a PC: test it the way the board has it.
@@ -56,6 +65,28 @@ assert publish.sdkconfig_differences("CONFIG_A=y\nCONFIG_GONE=y\n", good) == ["C
 assert publish.idf_version(bytes(144) + b"v6.1.1" + bytes(26)) == "v6.1.1"
 P
 "$b/t" "$b/pub" "$b/good" "$b/forged"
+# The keys and the three published files, with publish.py itself
+q="$b/pq"; mkdir "$q"
+HOME="$q/home" python3 "$here/update_publish.py" "$l/tools" "$q"
+# manifest is still what the Tab5's code accepts
+"$b/t" "$q/pub" "$q/out/manifest" "$b/forged"
+# manifest2, checked with openssl alone: manifest byte for byte, then the signature
+m="$q/out/manifest"; m2="$q/out/manifest2"; n="$(stat -c %s "$m")"
+cmp -n "$n" "$m" "$m2"
+[[ $(stat -c %s "$m2") -eq $((n + 3309)) ]]
+tail -c 3309 "$m2" > "$q/sig"
+verify() { # message, signature, [context]
+    local opt=(); [[ -n ${3:-} ]] && opt=(-pkeyopt "context-string:$3")
+    openssl pkeyutl -verify -rawin -pubin -inkey "$q/pub-pq" "${opt[@]}" -in "$1" -sigfile "$2" >/dev/null 2>&1
+}
+flip() { python3 -c 'import sys; d = bytearray(open(sys.argv[1], "rb").read()); d[int(sys.argv[3])] ^= 1; open(sys.argv[2], "wb").write(d)' "$@"; }
+flip "$m" "$q/m.bit" 30; flip "$q/sig" "$q/sig.bit" 1000
+verify "$m" "$q/sig" telpher-update-pq-1 || { echo "FAIL openssl refuses the genuine ML-DSA signature"; exit 1; }
+for bad in "$m $q/sig telpher-update-pq-2" "$m $q/sig" "$q/m.bit $q/sig telpher-update-pq-1" "$m $q/sig.bit telpher-update-pq-1"; do
+    read -r -a args <<< "$bad"
+    if verify "${args[@]}"; then echo "FAIL openssl accepts: $bad"; exit 1; fi
+done
+echo "ok   openssl: manifest2's signature holds with its context only, and not with a bit changed"
 # update.c includes "update_key.h". A quoted #include looks in the file's own
 # folder first, main/, where a real key may be. -I- turns that off: then the
 # only one found is the throw-away key's (gcc's note that the option is old is
