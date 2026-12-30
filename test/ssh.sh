@@ -6,6 +6,9 @@
 # Needs libsodium (after a build), sshd and libssh's headers. Without installing them system-wide:
 #   apt-get download openssh-server libssh-dev; for d in *.deb; do dpkg -x $d DIR; done
 #   DEBROOT=DIR test/ssh.sh
+# The parts (functions below) run at the same time; test/ssh.sh PART... runs only those:
+#   sessions silence hosts login talk
+# They use the ports 2299 to 2303 of 127.0.0.1, or five from PORT on.
 # How: test/ssh_test.c runs the real main/ssh.c on the PC. For the key login a real OpenSSH
 # server (sshd) runs as you, on 127.0.0.1 only, with a throw-away host key; for what sshd can't
 # do, test/ssh_server.c plays the server. run() takes ANSWERS, KEYS and a command (see
@@ -17,16 +20,17 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; l="$here/.."; root="${DEBROOT:-}"; b="$(mktemp -d)"
 USER="${USER:-$(id -un)}"   # unset in a container
 na="$l/managed_components/esphome__libsodium"
-trap 'kill $(cat "$b/pid" "$b/spid" 2>/dev/null) 2>/dev/null || true; rm -rf "$b"' EXIT
+jobs=()
+trap 'kill "${jobs[@]}" 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$b"' EXIT
 gcc -O1 -g -w -DLOGIN_S=3 -I"$l/main" -I"$l/components/libvterm/include" -I"$l/components/libvterm/src" -I"$root/usr/include" \
     -DQUIET_S=3 -I"$na/port_include" -I"$na/port_include/sodium" -I"$na/libsodium/src/libsodium/include" -I"$na/libsodium/src/libsodium/include/sodium" \
-    "$here/ssh_test.c" "$l"/main/{ssh,term,vault,talk}.c "$l"/components/libvterm/src/*.c -l:libssh.so.4 -l:libsodium.so.23 -lpthread -Wl,--wrap=close -o "$b/t"
+    "$here/ssh_test.c" "$l"/main/{ssh,term,vault,talk}.c "$l"/components/libvterm/src/*.c -l:libssh.so.4 -l:libsodium.so.23 -lpthread -Wl,--wrap=close -o "$b/t" &
 # The same client and our own server again, with the sanitizers: for what servers send us
 gcc -O1 -g -w -DLOGIN_S=3 -fsanitize=address,undefined -fno-sanitize-recover=undefined -I"$l/main" -I"$l/components/libvterm/include" -I"$l/components/libvterm/src" -I"$root/usr/include" \
     -DQUIET_S=3 -I"$na/port_include" -I"$na/port_include/sodium" -I"$na/libsodium/src/libsodium/include" -I"$na/libsodium/src/libsodium/include/sodium" \
     "$here/ssh_test.c" "$l"/main/{ssh,term,vault,talk}.c "$l"/components/libvterm/src/*.c -l:libssh.so.4 -l:libsodium.so.23 -lpthread -Wl,--wrap=close -o "$b/ta" &
 gcc -O1 -g -Wall -Wno-deprecated-declarations -fsanitize=address,undefined -I"$root/usr/include" "$here/ssh_server.c" -l:libssh.so.4 -o "$b/srv" &
-wait %1 %2
+for i in 1 2 3; do wait "%$i"; done
 mkdir -m700 "$b/set"; export SETTINGS="$b/set"
 ssh-keygen -q -t ed25519 -N "" -f "$b/host1"; ssh-keygen -q -t ed25519 -N "" -f "$b/host2"
 "$b/t" key | grep -ao 'ssh-ed25519 .* tab5' > "$b/auth"; chmod 600 "$b/auth"
@@ -53,30 +57,14 @@ check() { if grep -aq "^\[LEAK" <<<"$3"; then echo "FAIL $1: a session left a fi
     if grep -aq "^\[CLOSED TWICE" <<<"$3"; then echo "FAIL $1: a socket was closed twice"; grep -a "^\[CLOSED TWICE" <<<"$3"; exit 1; fi
     if grep -aq -- "$2" <<<"$3"; then echo "ok   $1"; else echo "FAIL $1"; echo "$3" | grep -av "^\[20" | head -60; tail -5 "$b/log"; exit 1; fi; }
 never() { if grep -aqF -- "$1" <<<"$2"; then echo "FAIL this must not happen: $1"; echo "$2" | grep -av "^\[20" | head -40; exit 1; fi; }
+same() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: '$2'"; exit 1; fi; } # what, is, should be
+# The parts. They don't depend on each other: each runs in a process of its own, at the same
+# time as the others, with its own folder ($b), settings and port, because most of the time here is
+# waiting (20 silent seconds, say). What a part's tests change stays in that part.
+sessions() {
 server "$b/host1"
 o=$(run "no" "" "echo hi");                       check "unknown server: asks, 'no' stops" "result 2" "$o"; never "|hi" "$o"
 o=$(run "yes" "" 'echo "$TERM $(stty size)"');    check "key login, terminal type and size" "|xterm-256color 29 106" "$o"
-# The known key is saved with its name. An entry without one (from an older version)
-# counts and gets it; another server's entry in the same slot is not used or replaced.
-kh=("$b"/set/sshhosts.*); me="127.0.0.1:${PORT:-2299}"; saved=$(cat "${kh[0]}")
-same() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: '$2'"; exit 1; fi; } # what, is, should be
-same "known key: saved with its name" "${#kh[@]} ${saved:0:7} ${saved#* }" "1 SHA256: $me"
-printf '%s' "${saved%% *}" > "${kh[0]}"
-o=$(run "" "" "echo hi");                         check "known key without a name: counts" "|hi" "$o"; never "Trust it" "$o"
-same "  and gets its name" "$(cat "${kh[0]}")" "$saved"
-printf '%s other.example:22' "${saved%% *}" > "${kh[0]}"
-o=$(run "no" "" "echo hi");                       check "another server's entry in the slot: not used" "Trust it" "$o"; never "|hi" "$o"
-o=$(run "yes" "" "echo hi");                      check "  nor replaced" "other.example:22 has its place" "$o"; check "  but this time connects" "|hi" "$o"
-same "  the entry is unchanged" "$(cat "${kh[0]}")" "${saved%% *} other.example:22"
-printf '%s' "$saved" > "${kh[0]}"
-# Keys locked (Ctrl+C at the passphrase question; a lock that can't be read counts as locked too):
-# a yes counts this once, but nothing is saved for the owner to trust later.
-rm "${kh[0]}"; printf 'locked' > "$b/set/vault.lock"
-o=$(run "yes" "" "echo hi");                      check "keys locked, new server: asks" "Trust it" "$o"; check "  says it isn't saved" "Not saved, because the keys are locked" "$o"
-same "  and saves nothing" "$(ls "$b"/set/sshhosts.* 2>/dev/null)" ""
-printf '%s' "${saved%% *}" > "${kh[0]}"
-o=$(run "" "" "echo hi");                         never "Trust it" "$o"; same "keys locked, known key without a name: left as it is" "$(cat "${kh[0]}")" "${saved%% *}"
-rm "$b/set/vault.lock"; printf '%s' "$saved" > "${kh[0]}"
 o=$(run "" $'~%~stty size\n~exit\n' "");          check "login shell; new size after a font change" "|22 80" "$o"
 o=$(run "" $'~sleep 60\n~^c~echo back$((1+1))\n~exit\n' ""); check "Ctrl+C reaches the other side" "|back2" "$o"
 o=$(run "" $'~vi -u NONE\n~~!' "");               check "disconnect key, leaves the full-screen program" "result 0" "$o"
@@ -86,15 +74,20 @@ o=$(run "" "" "exit 1");                          check "ends with an error: wor
 for sig in HUP TERM KILL; do
     o=$(run "" "" "kill -$sig \$\$");           check "killed by SIG$sig: worth retrying" "result 3" "$o"
 done
-o=$(run "" "" "sleep 8; echo still here");        check "quiet for longer than the keepalive: stays" "|still here" "$o"
-o=$(run "" "" 'p=$PPID; (sleep 1; kill -STOP $p; sleep 20; kill -CONT $p) >/dev/null 2>&1 & sleep 60')
-check "server hangs: noticed, worth retrying" "result 1" "$o"
 tm="tmux -L tab5test-$$ -f /dev/null"
 if command -v tmux >/dev/null; then                # as on a server with a permanent session
     $tm new-session -d -s x; o=$(run "" '~~' "(sleep 2; $tm detach-client -s x) & $tm attach -t x"); check "tmux: you detach" "result 0" "$o"
     o=$(run "" '~~' "(sleep 2; $tm kill-server) & $tm attach -t x"); check "tmux: its server goes away" "result 3" "$o"
     o=$(run "" "" "$tm attach -t x");             check "tmux: not started yet" "result 3" "$o"
 fi
+}
+
+silence() { # servers that say nothing for long, and downloads
+server "$b/host1"
+o=$(run "yes" "" "echo hi");                      check "a server we know from here on" "|hi" "$o"
+o=$(run "" "" "sleep 8; echo still here");        check "quiet for longer than the keepalive: stays" "|still here" "$o"
+o=$(run "" "" 'p=$PPID; (sleep 1; kill -STOP $p; sleep 20; kill -CONT $p) >/dev/null 2>&1 & sleep 60')
+check "server hangs: noticed, worth retrying" "result 1" "$o"
 fetch() { timeout 30 "$b/t" fetch "$USER" "${PORT:-2299}" "$1" "${KEYS:--}" "$2" 2>&1; }
 head -c 3000000 /dev/urandom > "$b/blob"          # every byte value, also the ones a terminal would change
 sum=$(python3 -c 'import sys
@@ -116,6 +109,31 @@ t0=$SECONDS; o=$(fetch 9999999 "echo start; sleep 28; echo late")
 check "fetch: 20 silent seconds end it" "The server stopped answering." "$o"; check "  as lost, worth trying again" "result 1" "$o"
 check "  with what came before the silence" "fetch 0, 6 bytes" "$o"
 if [ $((SECONDS - t0)) -le 25 ]; then echo "ok   fetch: gave up after $((SECONDS - t0)) s"; else echo "FAIL fetch: took $((SECONDS - t0)) s to give up"; exit 1; fi
+}
+
+hosts() { # known and pinned server keys, algorithms, servers that break off
+server "$b/host1"
+o=$(run "yes" "" "echo hi");                      check "a server we know from here on" "|hi" "$o"
+# The known key is saved with its name. An entry without one (from an older version)
+# counts and gets it; another server's entry in the same slot is not used or replaced.
+kh=("$b"/set/sshhosts.*); me="127.0.0.1:${PORT:-2299}"; saved=$(cat "${kh[0]}")
+same "known key: saved with its name" "${#kh[@]} ${saved:0:7} ${saved#* }" "1 SHA256: $me"
+printf '%s' "${saved%% *}" > "${kh[0]}"
+o=$(run "" "" "echo hi");                         check "known key without a name: counts" "|hi" "$o"; never "Trust it" "$o"
+same "  and gets its name" "$(cat "${kh[0]}")" "$saved"
+printf '%s other.example:22' "${saved%% *}" > "${kh[0]}"
+o=$(run "no" "" "echo hi");                       check "another server's entry in the slot: not used" "Trust it" "$o"; never "|hi" "$o"
+o=$(run "yes" "" "echo hi");                      check "  nor replaced" "other.example:22 has its place" "$o"; check "  but this time connects" "|hi" "$o"
+same "  the entry is unchanged" "$(cat "${kh[0]}")" "${saved%% *} other.example:22"
+printf '%s' "$saved" > "${kh[0]}"
+# Keys locked (Ctrl+C at the passphrase question; a lock that can't be read counts as locked too):
+# a yes counts this once, but nothing is saved for the owner to trust later.
+rm "${kh[0]}"; printf 'locked' > "$b/set/vault.lock"
+o=$(run "yes" "" "echo hi");                      check "keys locked, new server: asks" "Trust it" "$o"; check "  says it isn't saved" "Not saved, because the keys are locked" "$o"
+same "  and saves nothing" "$(ls "$b"/set/sshhosts.* 2>/dev/null)" ""
+printf '%s' "${saved%% *}" > "${kh[0]}"
+o=$(run "" "" "echo hi");                         never "Trust it" "$o"; same "keys locked, known key without a name: left as it is" "$(cat "${kh[0]}")" "${saved%% *}"
+rm "$b/set/vault.lock"; printf '%s' "$saved" > "${kh[0]}"
 mv "$b/auth" "$b/auth.ok"; : > "$b/auth"          # the server doesn't know our key, and takes no passwords
 o=$(run "" "" "echo hi");                         check "key not accepted: refused, not worth retrying" "result 2" "$o"; never "|hi" "$o"
 mv "$b/auth.ok" "$b/auth"
@@ -241,15 +259,18 @@ sleep 0.5; o=$(timeout 30 "$b/t" run "$USER" "${PORT:-2299}" "" "" "" 2>&1)
 check "a stranger's message is shown" "trust me" "$o"; never $'\x1b[?1049h' "$o"; echo "ok   without its escape codes"
 check "  a key exchange that fails: lost (not our fault), worth retrying" "result 1," "$o"
 wait $!
+}
+
+login() { # passwords and prompts, from our own server
 # Password and keyboard-interactive: OpenSSH can't check a password without root, and its prompts
 # are fixed, so our own server (test/ssh_server.c) takes the other side. It accepts "correct-horse-test".
-P2=$((${PORT:-2299} + 1)); pw="correct-horse-test"
+P2=$PORT; pw="correct-horse-test"
 srv() { # mode
     local old; old=$(cat "$b/spid" 2>/dev/null || true)
     # gone before the new one starts, or the check below may reach the old one
     if [ -n "$old" ]; then kill "$old" 2>/dev/null || true; wait "$old" 2>/dev/null || true; fi
     "$b/srv" "$P2" "$b/host1" "$1" "$b/auth" 2>"$b/slog" & echo $! >"$b/spid"
-    for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$P2) 2>/dev/null && return; sleep 0.1; done
+    for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/"$P2") 2>/dev/null && return; sleep 0.1; done
 }
 runs() { SSHLOG=1 timeout 40 "${BIN:-$b/ta}" run "$USER" "$P2" "$@" 2>&1 | sed 's/\x1b\[[0-9;]*m//g'; }
 clean() { never "ERROR: AddressSanitizer" "$1"; never "runtime error" "$1"; never "CONTROL IN PROMPT" "$1"
@@ -323,13 +344,16 @@ check "  and it ends normally" "result 0," "$o"; never "Connection lost" "$o"; c
 # (unread, it kept the session open until runs() gave up)
 srv stderr; o=$(runs "yes|$pw" "" "echo hi" || true)
 check "error output sent apart: shown" "|error output" "$o"; check "  and the session ends" "result 0," "$o"; clean "$o"
+}
+
+talk() {
 # Push-to-talk (main/talk.c, and the voice channel in ssh.c): in a session to the voice host,
 # Ctrl+Space held on the Tab5's keyboard opens a second channel running `voice` and sends the
 # microphone's sound there; meta+k (ESC k) goes to the terminal at an even pace while held, and
 # nothing else. Here `voice` is a script that keeps what comes, as the hub's pipes it on.
 mkdir -p "$b/bin"; printf '#!/bin/sh\ncat > %s/voice.out\n' "$b" > "$b/bin/voice"; chmod +x "$b/bin/voice"
-PORT=2298 server "$b/host1" "SetEnv PATH=$b/bin:/usr/bin:/bin"
-o=$(VOICE=1 PORT=2298 run "yes" "~@~#~" "stty raw -echo; timeout --foreground 7 cat > $b/keys.out; true")
+server "$b/host1" "SetEnv PATH=$b/bin:/usr/bin:/bin"
+o=$(VOICE=1 run "yes" "~@~#~" "stty raw -echo; timeout --foreground 7 cat > $b/keys.out; true")
 check "push-to-talk: the microphone opens" "\[voice start\]" "$o"; check "  and closes when let go" "\[voice stop\]" "$o"
 check "  the session ends normally" "result 0," "$o"; never "[voice refused]" "$o"
 n=$(grep -ao $'\x1bk' "$b/keys.out" | wc -l); rest=$(tr -d '\033k' < "$b/keys.out" | wc -c)
@@ -340,38 +364,62 @@ if [ "$size" -ge 30000 ] && [ "$size" -le 80000 ] && [ "$odd" -eq 0 ]; then echo
 else echo "FAIL push-to-talk: $size bytes of sound, $odd not as sent"; exit 1; fi
 # The space bar first, then Ctrl (pressed together, the keyboard often reports them so): one
 # plain space goes out, then it is push-to-talk all the same
-o=$(VOICE=1 PORT=2298 run "" "~<~#~" "stty raw -echo; timeout --foreground 6 cat > $b/keys5.out; true")
+o=$(VOICE=1 run "" "~<~#~" "stty raw -echo; timeout --foreground 6 cat > $b/keys5.out; true")
 check "push-to-talk, the space bar first: the microphone opens" "\[voice start\]" "$o"
 n=$(grep -ao $'\x1bk' "$b/keys5.out" | wc -l); first=$(head -c1 "$b/keys5.out" | od -An -tx1 | tr -d ' ')
 if [ "$n" -ge 30 ] && [ "$first" = "20" ]; then echo "ok   push-to-talk, the space bar first: one space, then $n meta+k"
 else echo "FAIL space bar first: $n meta+k, first byte $first"; od -c "$b/keys5.out" | head -3; exit 1; fi
 # Locked, the session goes on underneath: Ctrl+Space must not open the microphone then, and the
 # lock ends a press under way, also with the keys still down
-o=$(VOICE=1 PORT=2298 run "" "~>@~#~" "stty raw -echo; timeout --foreground 6 cat > $b/keys6.out; true")
+o=$(VOICE=1 run "" "~>@~#~" "stty raw -echo; timeout --foreground 6 cat > $b/keys6.out; true")
 never "[voice start]" "$o"
 if [ ! -s "$b/keys6.out" ]; then echo "ok   push-to-talk while locked: no microphone, nothing typed"
 else echo "FAIL typed while locked:"; od -c "$b/keys6.out" | head -3; exit 1; fi
-o=$(VOICE=1 PORT=2298 run "" "~@~>~~#~" "stty raw -echo; timeout --foreground 10 cat > $b/keys7.out; true")
+o=$(VOICE=1 run "" "~@~>~~#~" "stty raw -echo; timeout --foreground 10 cat > $b/keys7.out; true")
 n=$(grep -ao $'\x1bk' "$b/keys7.out" | wc -l); starts=$(grep -c "^\[voice start\]" <<<"$o" || true)
 if [ "$starts" -eq 1 ] && [ "$n" -ge 30 ] && [ "$n" -le 70 ]; then echo "ok   push-to-talk: the lock ends it with the keys still down ($n meta+k, one start)"
 else echo "FAIL locked while talking: $starts starts, $n meta+k"; exit 1; fi
 # Not held on the keyboard (typed over USB): Ctrl+Space is what it always was (NUL), and no
 # microphone. Alt+K typed by hand is held back in a voice session, and goes out elsewhere.
-o=$(VOICE=1 PORT=2298 run "" "~^ &x~" "stty raw -echo; timeout --foreground 3 cat > $b/keys2.out; true")
+o=$(VOICE=1 run "" "~^ &x~" "stty raw -echo; timeout --foreground 3 cat > $b/keys2.out; true")
 never "[voice start]" "$o"
 if [ "$(od -An -tx1 "$b/keys2.out" | tr -d ' \n')" = "0078" ]; then echo "ok   push-to-talk: Ctrl+Space not held is NUL; Alt+K held back in a voice session"
 else echo "FAIL voice session keys:"; od -c "$b/keys2.out"; exit 1; fi
-o=$(PORT=2298 run "" "~&~" "stty raw -echo; timeout --foreground 3 cat > $b/keys3.out; true")
+o=$(run "" "~&~" "stty raw -echo; timeout --foreground 3 cat > $b/keys3.out; true")
 if [ "$(od -An -tx1 "$b/keys3.out" | tr -d ' \n')" = "1b6b" ]; then echo "ok   push-to-talk: Alt+K goes out in other sessions"
 else echo "FAIL Alt+K elsewhere:"; od -c "$b/keys3.out"; exit 1; fi
 # The hub has no `voice` (or refuses it): said, not asked again in that session, no meta+k sent,
 # and the session goes on
 rm "$b/bin/voice"
-o=$(VOICE=1 PORT=2298 run "" "~@~#@#~" "stty raw -echo; timeout --foreground 6 cat > $b/keys4.out; true")
+o=$(VOICE=1 run "" "~@~#@#~" "stty raw -echo; timeout --foreground 6 cat > $b/keys4.out; true")
 r=$(grep -c "^\[voice refused\]" <<<"$o" || true)
 if [ "$r" -eq 2 ] && [ ! -s "$b/keys4.out" ]; then echo "ok   push-to-talk: no voice on the server: refused, twice, nothing typed"
 else echo "FAIL refused voice: $r refusals"; od -c "$b/keys4.out" | head -3; exit 1; fi
 check "  and the session ends normally" "result 0," "$o"
-kill "$(cat "$b/pid")"
-kill "$(cat "$b/spid")"
+}
+
+# Runs one part, in the background and so in a process of its own: what is set here stays here.
+# It gets a copy of the programs and of what the parts share: the client's key, the servers' keys.
+part() { # name, how many ports after the first
+    mkdir "$b/$1"; cp -R "$b"/{t,ta,srv,set,auth,host1,host1.pub,host2,host2.pub} "$b/$1"
+    b="$b/$1"; export SETTINGS="$b/set"; PORT=$((${PORT:-2299} + $2))
+    trap 'kill $(cat "$b/pid" "$b/spid" 2>/dev/null) 2>/dev/null || true' EXIT
+    "$1"
+}
+all=(sessions silence hosts login talk); parts=("$@"); [[ $# -gt 0 ]] || parts=("${all[@]}")
+for p in "${parts[@]}"; do
+    n=0; while [[ $n -lt ${#all[@]} && "${all[$n]}" != "$p" ]]; do n=$((n + 1)); done
+    [[ $n -lt ${#all[@]} ]] || { echo "no such part: $p (there are: ${all[*]})" >&2; exit 2; }
+    part "$p" "$n" >"$b/$p.log" 2>&1 &
+    jobs+=($!)
+done
+failed=0
+for i in "${!parts[@]}"; do
+    rc=0; wait "${jobs[$i]}" || rc=$?
+    echo "== ${parts[$i]}"; cat "$b/${parts[$i]}.log"
+    # A part that ends early without a FAIL line (set -e) must not look like one that passed
+    [[ $rc -eq 0 ]] || { echo "FAIL part ${parts[$i]} (exit code $rc); by itself: test/ssh.sh ${parts[$i]}"; failed=1; }
+done
+jobs=()
+[[ $failed -eq 0 ]] || exit 1
 echo "all passed"
