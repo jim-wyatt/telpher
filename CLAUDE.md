@@ -20,12 +20,12 @@ Console, SSH client and WireGuard for the M5Stack Tab5 (ESP32-P4, ESP-IDF v6.1.1
   Arguments like `@2` wait. It must be at its console, not in a session.
 - Install: `idf.py flash` over USB, or `tools/publish.py "what is new"` and then
   `update` on the Tab5.
-- `main/update_key.h` is local and ignored by git. A build without it can't
-  install updates: never install one like that on a Tab5 that is updated
-  over the network.
-- `main/update_key_pq.h`, the second (ML-DSA-65) key that `tools/publish.py`
-  signs `manifest2` with, is local and ignored too. The firmware doesn't check
-  that signature yet (`docs/design-update-pq.md`).
+- `main/update_key.h` (Ed25519) and `main/update_key_pq.h` (ML-DSA-65) are local
+  and ignored by git; an update needs both signatures. A build without them
+  can't install updates: never install one like that on a Tab5 that is updated
+  over the network. With only one of the two the build stops.
+- `app_notes` in `main/update.c` is read by other versions, at a fixed place in
+  the image: don't change its fields, only add at the end.
 - The bootloader must stay under 24 KB (it has about 900 bytes left).
 - The project was first called cyberdeck. That name stays where Tab5s and servers
   already use it: the settings group (`MY_SETTINGS`), the update header

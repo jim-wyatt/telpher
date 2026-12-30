@@ -215,6 +215,8 @@ check("its own check takes the genuine pair", not refused(manifest, manifest2, p
 check("it refuses a changed Ed25519 signature or text",
       refused(flip(manifest, 40), manifest2, public, public_pq)
       and refused(flip(manifest, len(manifest) - 10), manifest2, public, public_pq))
+check("it refuses an Ed25519 signature that isn't base64",
+      refused(manifest[:-10] + b"@" + manifest[-9:], manifest2, public, public_pq))
 check("it refuses manifest2 with a changed bit, a byte less or more, or another manifest in front",
       refused(manifest, flip(manifest2, len(manifest2) - 1), public, public_pq) and refused(manifest, manifest2[:-1], public, public_pq)
       and refused(manifest, manifest2 + b"x", public, public_pq) and refused(manifest, flip(manifest2, 3), public, public_pq))
@@ -230,6 +232,9 @@ check("wrong three times: nothing published", why and not out.exists())
 subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", b / "other"], check=True)
 subprocess.run(["openssl", "genpkey", "-algorithm", "ML-DSA-65", "-out", b / "other-pq"], check=True)
 others = (publish.public_der(b / "other")[-32:], publish.public_der(b / "other-pq")[-1952:])
+# For test/update_test.c: this update, its Ed25519 signature from the other key, the ML-DSA one from ours
+forged = publish.signed_manifest(image, "20261218.204512", "fix the status bar", b / "other")
+(b / "forged2").write_bytes(publish.signed_manifest2(forged, passphrase=passphrase))
 for name, header, write, pub, other in (("update_key.h", HEADER, publish.write_header, PUB, others[0]),
                                         ("update_key_pq.h", HEADER_PQ, publish.write_header_pq, PUB_PQ, others[1])):
     write(other)

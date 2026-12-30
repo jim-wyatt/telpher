@@ -1,8 +1,8 @@
 # mldsa
 
 Checks ML-DSA-65 signatures (FIPS 204), which quantum computers are not known to
-be able to forge. It is for the second signature on updates
-([design-update-pq.md](../../docs/design-update-pq.md)); nothing in `main/` uses it yet.
+be able to forge. `main/manifest.c` checks the second signature on updates with it
+([design-update-pq.md](../../docs/design-update-pq.md)).
 
 `mldsa/` is a copy of the C code of
 <https://github.com/pq-code-package/mldsa-native>, version 2.1.0 (commit

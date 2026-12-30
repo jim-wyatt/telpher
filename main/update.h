@@ -10,6 +10,8 @@
 // console, Wi-Fi, the tunnel and the update path have worked.
 void update_start(void);          // call once at startup, before screen and network
 bool update_on_trial(void);       // a new version that has not proved itself yet
+// The signatures it wants on an update, in words. NULL: built without keys, updates are off.
+const char *update_signatures(void);
 // Tries to fetch the signed manifest, as the next update would. Goes back to
 // the version before only if the right server itself says this one is broken.
 // Does nothing when there is no trial or it has already been decided.

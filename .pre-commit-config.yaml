@@ -114,7 +114,7 @@ repos:
         entry: test/fuzz.sh
         language: system
         stages: [pre-push]
-        files: ^(main/(term|render|manifest|clock_rule|statusbar|target|ssid|usbkeys|vault|vpn|ssh)\.[ch]|components/rx8130/rx8130_decode\.[ch]|components/(libvterm|mldsa)/|test/(fuzz\.sh|libfuzzer/|stubs/|mldsa_sample\.h))
+        files: ^(main/(term|render|manifest|clock_rule|statusbar|target|ssid|usbkeys|vault|vpn|ssh)\.[ch]|components/rx8130/rx8130_decode\.[ch]|components/(libvterm|mldsa)/|test/(fuzz\.sh|libfuzzer/|stubs/|mldsa_(sample|signer|build)))
         pass_filenames: false
       - id: update-test
         name: update signatures (test/update.sh)

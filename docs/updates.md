@@ -5,8 +5,8 @@ on your computer. You build and **sign** it there (a signature is a code that on
 the holder of your private key can make), put three files on a server, and type `update`.
 The files are the **image**, the program itself; the **manifest**, a small
 signed text that says which version it is, how big, and its checksum; and **manifest2**, the same
-text with a second signature added. The firmware does not check that second one yet
-([below](#the-second-signature)). The flash holds two copies of the program
+text with a second signature added ([below](#the-second-signature)). The Tab5 reads `manifest2` and
+checks both signatures; `manifest` is for versions from before the second one. The flash holds two copies of the program
 ([partitions.csv](../partitions.csv)): the one that runs downloads the other, then restarts
 into it. The old version stays until the new one has proved itself (it is "on trial", below).
 
@@ -15,7 +15,7 @@ your computer: build, sign  --ssh-->  server: three files  --ssh-->  Tab5: check
 ```
 
 Until you have made a signing key, updates are switched off and `update` says
-`Updates are off: it was built without a signing key`. Everything about the key is in
+`Updates are off: it was built without signing keys`. Everything about the keys is in
 [getting-started.md](getting-started.md#7-the-update-key-recommended).
 
 ## Set it up once
@@ -34,7 +34,7 @@ should work, and on Windows use WSL.
    Tab5 can only be updated over USB. The public halves go into `main/update_key.h` and
    `main/update_key_pq.h`, which git ignores. If you made your key with an older version of the script, see
    [below](#the-second-signature).
-2. `idf.py flash` over USB, so that the Tab5 knows that public half. Saved
+2. `idf.py flash` over USB, so that the Tab5 knows those public halves. Saved
    networks, hosts and keys stay.
 3. Put the arguments `ssh` needs to reach your server into
    `~/.config/tab5/publish`, one line, for example `-i ~/.ssh/some-key me@pc.local`. It
@@ -75,23 +75,29 @@ the account the Tab5 logs in to.
 A large quantum computer, which does not exist today, could forge an Ed25519 signature. So every
 update is also signed with ML-DSA-65, which such a computer is not known to break
 ([the design](design-update-pq.md)). `manifest2` is `manifest` byte for byte with that signature
-added. **The firmware does not check it yet:** a Tab5 still installs on the Ed25519 signature alone,
-and reads `manifest` and `image` only. A later version will demand both.
+added. **A Tab5 needs both:** it reads `manifest2` and `image`, and installs nothing if either signature
+is missing or wrong. `info` on the Tab5 says so in the line `updates`. A version from before this still
+reads `manifest` and checks Ed25519 alone; `publish.py` keeps writing that file, so such a Tab5
+installs the newest version directly, however many it skipped.
 
-If you have the first key only, `publish.py` stops before the build and says so. Then:
+If you have the first key only, `publish.py` stops before the build and says so, and `idf.py build` stops
+with `main/update_key.h is there, but main/update_key_pq.h is not`. Then:
 
 1. `tools/publish.py --key-pq` asks for the passphrase of the first key and makes the second under the
    same one. It needs `openssl` 3.5 or later. (A first key with no passphrase needs one before that; the
    script prints the `openssl` command that adds it.) Back up `cyberdeck-signing-pq.pem` with the first.
 2. If the Tab5's key may run only one command on the server, add the `manifest2` case
    ([below](#if-the-tab5s-key-may-only-run-one-command)).
-3. Publish as usual. No USB is needed, and Tab5s in use notice nothing.
+3. Publish as usual and type `update` on the Tab5. No USB is needed.
+4. After that, publish and install **once more**, soon. The Tab5 keeps the version before in its other slot, and
+   that one still checks a single signature: `update back` would return to it (it warns you). The second
+   update puts a version there that checks both.
 
 ## What keeps it safe
 
-- **Who is trusted.** Only your signing key. The server just stores the files:
-  the manifest has an Ed25519 signature (the one the Tab5 checks today) and the image's SHA-256, and the Tab5
-  installs nothing that isn't signed with your key or isn't newer than what it
+- **Who is trusted.** Only your two signing keys. The server just stores the files:
+  the manifest has the image's SHA-256 and two signatures, Ed25519 and ML-DSA-65, and the Tab5
+  installs nothing that doesn't carry both, from your keys, or isn't newer than what it
   runs.
 - **On trial.** The bootloader (the small program that starts the app) starts a new version once. It is kept when you
   type `update keep`, or by itself once both of these are true:
@@ -103,8 +109,6 @@ If you have the first key only, `publish.py` stops before the build and says so.
 
   While a version is on trial, `update` doesn't look for a newer one: it says that the version is on trial and what keeps it.
 
-  If it crashes before that, the next start is the old version again; if one
-  attempt of the check hangs for three minutes, it restarts into the old one.
   If it crashes before that, the next start is the old version again; if the
   check hangs, nothing moving for a minute, it restarts into the old one. A
   slow check that keeps moving is no hang, however long it takes.
@@ -118,6 +122,11 @@ If you have the first key only, `publish.py` stops before the build and says so.
     key, said that this version fails: it takes the Tab5's key but not its
     signature, or what it sent is not the signed manifest. The Tab5 restarts
     into the old version, which installs this one again only if you ask it to.
+  - `It can't: the server has no manifest2. Going back to the version before,
+    restarting...` The server has your genuine `manifest`, but not the file with
+    both signatures, so this version could never update from it. Publish with
+    the current `tools/publish.py`, or add the case
+    [below](#if-the-tab5s-key-may-only-run-one-command), and `update` again.
   - `Could not try it out.` Nobody answered at the server's address, the
     network went away, the key exchange failed or the connection broke off,
     the server's identity is unknown or has changed, it wants a password or
@@ -146,6 +155,8 @@ If you have the first key only, `publish.py` stops before the build and says so.
   says so when the version before is one of them: answer `no`, type
   `vpn psk off`, remove `PresharedKey` from the Tab5's `[Peer]` on the hub,
   and go back then. The same holds for an older image installed over USB.
+  It also warns when the version before checks one signature only
+  ([above](#the-second-signature)).
 - **USB.** The bootloader and the flash layout can only be changed over USB,
   which also remains the way out if everything else fails.
 
@@ -155,7 +166,7 @@ If you have the first key only, `publish.py` stops before the build and says so.
 that servers and Tab5s already set up keep working.)
 
 With `command="..."` in `authorized_keys`, that command has to answer three
-requests itself. When `$SSH_ORIGINAL_COMMAND` is exactly
+requests. When `$SSH_ORIGINAL_COMMAND` is exactly
 `cyberdeck-update manifest`, `cyberdeck-update manifest2` or `cyberdeck-update image`, print the file
 `cyberdeck/manifest`, `cyberdeck/manifest2` or `cyberdeck/image`:
 
@@ -167,5 +178,6 @@ case "$SSH_ORIGINAL_COMMAND" in
 esac
 ```
 
-No Tab5 asks for `manifest2` yet, but add its case now: a version that checks the second signature
-will need it. An ordinary account needs nothing of the kind.
+The Tab5 asks for `manifest2`; versions from before the second signature ask for `manifest`, and so does a
+new version on trial that finds no `manifest2`, to tell whether only that is missing. An ordinary account needs
+nothing of the kind.

@@ -1,7 +1,6 @@
 # mldsa-native (MIT): checks ML-DSA-65 signatures, in plain C. mldsa/ is a copy
 # of theirs, unchanged; mldsa_verify.c and mldsa_native_config.h are ours (README.md).
-# Nothing in main/ uses it yet (docs/design-update-pq.md, step 4), so the
-# firmware's build leaves it out.
+# main/manifest.c uses it, for the second signature on updates.
 idf_component_register(SRCS mldsa_verify.c
                             mldsa/src/ct.c mldsa/src/debug.c mldsa/src/packing.c mldsa/src/poly.c
                             mldsa/src/poly_kl.c mldsa/src/polyvec.c mldsa/src/polyvec_lazy.c mldsa/src/sign.c

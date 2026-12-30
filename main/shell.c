@@ -1100,9 +1100,9 @@ static void cmd_info(int argc, char **argv)
     const uint32_t up = esp_timer_get_time() / 1000000;
     int rows, cols;
     term_get_size(&rows, &cols);
-    const char *L[] = {" ▗▄▄▄▄▄▄▄▄▄▖ ", " ▐ >_      ▌ ", " ▐         ▌ ",
-                       " ▝▀▀▀▀▀▀▀▀▀▘ ", " ▟▒▒▒▒▒▒▒▒▒▙ ", " ▜▒▒▒▒▒▒▒▒▒▛ ",
-                       "             ", "             ", "             "};
+    const char *L[] = {" ▗▄▄▄▄▄▄▄▄▄▖ ", " ▐ >_      ▌ ", " ▐         ▌ ", " ▝▀▀▀▀▀▀▀▀▀▘ ",
+                       " ▟▒▒▒▒▒▒▒▒▒▙ ", " ▜▒▒▒▒▒▒▒▒▒▛ ", "             ", "             ",
+                       "             ", "             "};
     int used, room;
 #define ROW(i, label, ...) do { con_printf("\x1b[38;2;255;112;67m%s" C_0 "  " C_HI "%-9s" C_0, L[i], label); con_printf(__VA_ARGS__); con_printf("\n"); } while (0)
     ROW(0, "board", "M5Stack Tab5, keyboard %s", keyboard_present() ? "attached" : "not attached");
@@ -1125,12 +1125,16 @@ static void cmd_info(int argc, char **argv)
     else ROW(5, "power", "no battery reading");
     ROW(6, "uptime", "%lu h %lu min, ESP-IDF %s", (unsigned long)up / 3600, (unsigned long)up / 60 % 60, esp_get_idf_version());
     ROW(7, "version", "%s%s", update_version(), update_on_trial() ? ", on trial (see: update)" : "");
+    if (update_signatures())
+        ROW(8, "updates", "need two signatures, %s", update_signatures());
+    else
+        ROW(8, "updates", "off (built without signing keys)");
     // When it is full, nothing new can be saved (docs/troubleshooting.md)
     if (setting_room(&used, &room)) {
         const char *note = used * 10 >= room * 9 ? ", nearly full (see troubleshooting)" : "";
-        ROW(8, "settings", "%d of %d entries used%s", used, room, note);
+        ROW(9, "settings", "%d of %d entries used%s", used, room, note);
     } else {
-        ROW(8, "settings", "no reading");
+        ROW(9, "settings", "no reading");
     }
 #undef ROW
 }

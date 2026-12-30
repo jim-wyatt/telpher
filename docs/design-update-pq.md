@@ -1,10 +1,13 @@
 # Design: a second, post-quantum signature on updates
 
-Status: the choices are made (2026-12-28, see the end). The library is in the
-repository (step 2 of the rollout); the firmware doesn't use it yet.
+Status: the choices are made (2026-12-28, see the end). The library,
+publishing and the check in the firmware are built (steps 2 to 4 of the
+rollout). Where the code differs from the plan below, see
+[As built](#as-built).
 
 It answers code scanning alert #14 (CWE-327): `manifest_read()` in
-`main/manifest.c` checks updates with Ed25519 only.
+`main/manifest.c` checked updates with Ed25519 only. The text below was written
+before the change, so "today" means before it.
 
 ## What it is for
 
@@ -302,10 +305,37 @@ back.
 Step 3 before step 4 matters: a version with the check finds its `manifest2`
 only if the server already has it.
 
+## As built
+
+- **An empty answer counts as "no such file".** The `case` for the Tab5's key
+  that [updates.md](updates.md) shows says nothing, and ends well, when it is
+  asked for a name it doesn't know. So the trial and `update` then say that
+  `manifest2` is missing, not that a signature is wrong.
+- **`update back` asks the other version itself.** Each image has a small record
+  behind its app description, where ESP-IDF leaves room for one: how many
+  signatures it wants on an update (`app_notes` in `update.c`). A version from
+  before the change has none. A date to compare with, as for the preshared key,
+  would have had to be guessed before the change was merged.
+- **`info`** has a line of its own for it, `updates`.
+- **Stack and time, measured on the board** on 2026-12-29 (in the shell task,
+  at start-up, with a manifest2 of the test's own keys): both checks together
+  take 21 to 22 ms, 7 ms of that for Ed25519, and 47 KB of stack. 34 KB of the
+  task's 80 were never used; an SSH session leaves 30. So the library keeps its
+  default memory setting, and ML-DSA-65 stays.
+- **The way over, on the board** on 2026-12-30, from a version before the change
+  and with a server that had `manifest` and `image` only: it installed, looked
+  for `manifest2` three times in 40 seconds, said why, and went back by itself.
+  With `manifest2` there, the same update installed again, found it genuine and
+  was kept. `update back` then warned that the version before checks one
+  signature.
+- **The verifier's fuzz target** is `mldsa`, from step 2. The `manifest` target
+  signs with both keys; its library is built without the sanitizers, or
+  signing would leave about one in fifteen of the inputs.
+
 ## Not verified
 
-- Everything on the board: stack, time, free memory. The stack figures are the
-  compiler's frame sizes.
+- On the board: an update from a version that checks both signatures to the next
+  one. That needs a second version; so far it is tested on the PC only.
 - Which OpenSSL version first had ML-DSA. 3.5.5 has it.
 - The NSA advisory the alert names. From memory, not looked up: CNSA 2.0 names
   ML-DSA-87, and LMS or XMSS for firmware. This design follows neither to the

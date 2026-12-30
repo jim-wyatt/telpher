@@ -8,18 +8,26 @@
  *   note fix the status bar
  *   sig <Ed25519 signature of everything above, in base64>
  *
+ * That is the file `manifest`, which versions that know one signature read. The
+ * file this version reads, `manifest2`, is the same and then 3309 bytes more: a
+ * second signature, ML-DSA-65, of everything before it, the sig line too.
+ *
  * Ed25519 is a signature scheme: whoever has the private key can sign a text,
  * and anyone with the public key can check that it was signed by that key and
- * not changed since. The private key stays on the computer that builds
- * updates (tools/publish.py); the public key is built into the app
- * (main/update_key.h). A SHA-256 hash is a 32-byte fingerprint of data: change
- * a single byte, and it comes out completely different.
+ * not changed since. ML-DSA (FIPS 204) is another one, built so that a quantum
+ * computer is not known to be able to forge it, which one day may forge
+ * Ed25519. It is young, so both must be right: whoever breaks one still can't
+ * install anything (docs/design-update-pq.md). The private keys stay on the
+ * computer that builds updates (tools/publish.py); the public keys are built
+ * into the app (main/update_key.h, main/update_key_pq.h). A SHA-256 hash is a
+ * 32-byte fingerprint of data: change a single byte, and it comes out
+ * completely different.
  *
- * The signature covers the hash and the hash covers the image, so one small
- * signature vouches for megabytes. The order of the lines is fixed: the less a
- * parser accepts, the less can go wrong. Nothing is read before the signature
- * has been checked. The first line keeps the project's first name: published
- * updates stay valid.
+ * The signatures cover the hash and the hash covers the image, so a few
+ * kilobytes vouch for megabytes. The order of the lines is fixed: the less a
+ * parser accepts, the less can go wrong. No field is read before both
+ * signatures have been checked. The first line keeps the project's first name:
+ * published updates stay valid.
  *
  * update.c calls manifest_read(); test/update.sh feeds it good and bad ones on
  * the PC. docs/how-it-works.md lists it under updates.
@@ -58,26 +66,45 @@ static bool field(const char **p, const char *name, char *out, size_t cap)
     return true;
 }
 
-// The signature is the last line and covers everything before it. It is found
-// and checked first; only then are the other lines read, in their fixed order.
-bool manifest_read(const char *data, size_t len, const uint8_t public_key[32], manifest_t *out)
+// Copies the len bytes of a `manifest` into text, as a string, and checks its
+// Ed25519 signature: the last line, which covers everything before it. The
+// start of that line, or NULL if the signature is not right.
+static const char *signed_until(char text[MANIFEST_MAX + 1], const void *data, size_t len,
+                                const uint8_t public_key[32])
 {
-    char text[MANIFEST_MAX + 1], value[100], *end;
+    char value[100];
     uint8_t sig[crypto_sign_BYTES];
     size_t n = 0;
-    memset(out, 0, sizeof(*out));
-    if (len > MANIFEST_MAX || memchr(data, '\0', len)) return false;
+    if (len > MANIFEST_MAX || memchr(data, '\0', len)) return NULL;
     memcpy(text, data, len);
     text[len] = '\0';
 
-    char *s = strstr(text, "\nsig ");
-    if (!s) return false;
+    const char *s = strstr(text, "\nsig ");
+    if (!s) return NULL;
     const char *p = ++s;
-    if (!field(&p, "sig", value, sizeof(value)) || *p) return false; // nothing may follow it
-    if (sodium_base642bin(sig, sizeof(sig), value, strlen(value), NULL, &n, NULL, sodium_base64_VARIANT_ORIGINAL) != 0 || n != sizeof(sig)) return false;
-    if (crypto_sign_ed25519_verify_detached(sig, (const unsigned char *)text, s - text, public_key) != 0) return false;
+    if (!field(&p, "sig", value, sizeof(value)) || *p) return NULL; // nothing may follow it
+    if (sodium_base642bin(sig, sizeof(sig), value, strlen(value), NULL, &n, NULL,
+                          sodium_base64_VARIANT_ORIGINAL) != 0 ||
+        n != sizeof(sig))
+        return NULL;
+    return crypto_sign_ed25519_verify_detached(sig, (const unsigned char *)text, s - text,
+                                               public_key) == 0
+               ? s
+               : NULL;
+}
 
-    p = text;
+bool manifest_old_genuine(const char *data, size_t len, const uint8_t public_key[32])
+{
+    char text[MANIFEST_MAX + 1];
+    return signed_until(text, data, len, public_key) != NULL;
+}
+
+// The lines above the signature, in their fixed order. s: where they must end.
+static bool fields(const char *text, const char *s, manifest_t *out)
+{
+    char value[100], *end;
+    size_t n = 0;
+    const char *p = text;
     if (!field(&p, "tab5-cyberdeck-update", value, sizeof(value)) || strcmp(value, "1")) return false;
     if (!field(&p, "version", out->version, sizeof(out->version)) || !version_valid(out->version)) return false;
     if (!field(&p, "size", value, sizeof(value)) || value[0] < '1' || value[0] > '9') return false;
@@ -88,4 +115,29 @@ bool manifest_read(const char *data, size_t len, const uint8_t public_key[32], m
     if (!field(&p, "sha256", value, sizeof(value)) || strlen(value) != 64 ||
         sodium_hex2bin(out->sha256, sizeof(out->sha256), value, 64, NULL, &n, NULL) != 0 || n != 32) return false;
     return field(&p, "note", out->note, sizeof(out->note)) && p == s;
+}
+
+// Where the signature starts follows from the length alone, so nothing has to
+// be read to find it. Both are always checked, so that the log can say which
+// one is wrong.
+bool manifest_read(const void *data, size_t len, const uint8_t public_key[32],
+                   const uint8_t public_key_pq[MLDSA65_KEY_LEN], manifest_t *out, const char **why)
+{
+    char text[MANIFEST_MAX + 1];
+    memset(out, 0, sizeof(*out));
+    *why = "wrong length";
+    if (len <= MLDSA65_SIG_LEN || len > MANIFEST2_MAX) return false;
+    const size_t n = len - MLDSA65_SIG_LEN;
+    const char *s = signed_until(text, data, n, public_key);
+    const bool pq =
+        mldsa65_verify((const uint8_t *)data + n, MLDSA65_SIG_LEN, data, n, MANIFEST2_CONTEXT,
+                       strlen(MANIFEST2_CONTEXT), public_key_pq, MLDSA65_KEY_LEN);
+    *why = !s && !pq ? "both signatures are wrong"
+           : !s      ? "the Ed25519 signature is wrong"
+                     : "the ML-DSA signature is wrong";
+    if (!s || !pq) return false;
+    *why = "signed, but not a manifest this version can read";
+    if (!fields(text, s, out)) return false;
+    *why = NULL;
+    return true;
 }

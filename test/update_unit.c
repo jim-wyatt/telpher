@@ -5,11 +5,12 @@
  * update.c is built unchanged, as on the Tab5: the headers in test/stubs stand
  * in for ESP-IDF and FreeRTOS, and this file for the rest of the app (the
  * console, SSH, settings, Wi-Fi, the tunnel, the vault) and for the OTA slots.
- * The real manifest.c and libsodium are linked, and update.c has a throw-away
- * public key that test/update.sh made (tools/publish.py writes its header).
- * The manifests here are signed with that key's private half, in the format
- * publish.py writes: the test first checks that its own signing gives the very
- * bytes publish.py gave for the same image.
+ * The real manifest.c, components/mldsa and libsodium are linked, and update.c
+ * has two throw-away public keys that test/update.sh made (tools/publish.py
+ * writes their headers). The manifests here are signed with those keys' private
+ * halves, in the format publish.py writes: the test first checks that its own
+ * signing gives the very text publish.py gave for the same image, and that
+ * mldsa-native makes the same ML-DSA key from the seed as openssl.
  *
  * The fake OTA slot remembers what was written to it and every call, in order.
  * What matters most: every way a download can be wrong ends with nothing made
@@ -25,9 +26,10 @@
  *
  *   update_unit FOLDER [nokey]
  *
- * FOLDER has seed (the throw-away key's 32-byte private seed), new.img and
- * new.man (an image and the manifest publish.py signed for it). nokey: update.c
- * was built without a key, run only the tests for that.
+ * FOLDER has seed and seed-pq (the throw-away keys' 32-byte private seeds),
+ * new.img, new.man2 and new.man (an image, and the manifest2 and manifest
+ * publish.py signed for it). nokey: update.c was built without keys, run only
+ * the tests for that.
  */
 #define _GNU_SOURCE
 #include <setjmp.h>
@@ -42,9 +44,11 @@
 #include "app.h"
 #include "esp_ota_ops.h"
 #include "manifest.h"
+#include "mldsa_signer.h"
 #include "stubs.h"
 #include "update.h"
-#include "update_key.h" // the throw-away one in test/update.sh's folder, as for update.c
+#include "update_key.h" // the throw-away ones in test/update.sh's folder, as for update.c
+#include "update_key_pq.h"
 #include "vault.h"
 #include "vpn.h"
 
@@ -54,9 +58,11 @@
 #define OLDER   "20261101.120000"
 #define NOTE    "faster screen"
 
-#define WAY1_MANIFEST "cyberdeck-update manifest"
+#define WAY1_MANIFEST "cyberdeck-update manifest2"
+#define WAY1_OLD      "cyberdeck-update manifest"
 #define WAY1_IMAGE    "cyberdeck-update image"
-#define WAY2_MANIFEST "cat cyberdeck/manifest"
+#define WAY2_MANIFEST "cat cyberdeck/manifest2"
+#define WAY2_OLD      "cat cyberdeck/manifest"
 #define WAY2_IMAGE    "cat cyberdeck/image"
 
 /* ---- Checks ------------------------------------------------------------------ */
@@ -344,7 +350,7 @@ static bool s_have_other, s_have_failed, s_rollback_possible;
 static char s_failed_version[32]; // of the version that was given up, in the other slot
 static esp_ota_img_states_t s_state;
 static esp_err_t s_state_err, s_begin_err, s_end_err, s_desc_err, s_boot_err, s_valid_err,
-    s_back_err;
+    s_back_err, s_read_err;
 static size_t s_write_fails_at; // the first byte the flash can't take (SIZE_MAX: none)
 static bool s_write_failed;
 static uint8_t s_flash[1 << 20]; // what was written into the other slot
@@ -437,6 +443,15 @@ esp_err_t esp_ota_get_partition_description(const esp_partition_t *partition, es
     if (s_desc_err) return s_desc_err;
     if (s_written < 4 + VERSION_LEN || memcmp(s_flash, "IMG ", 4)) return ESP_ERR_NOT_FOUND;
     memcpy(d->version, s_flash + 4, VERSION_LEN);
+    return ESP_OK;
+}
+// What the slot holds: here everything that was written to it, or before_is() put there
+esp_err_t esp_partition_read(const esp_partition_t *partition, size_t src_offset, void *dst,
+                             size_t size)
+{
+    if (partition != &s_other || src_offset + size > sizeof(s_flash)) s_misuse++;
+    if (s_read_err) return s_read_err;
+    memcpy(dst, s_flash + src_offset, size);
     return ESP_OK;
 }
 esp_err_t esp_ota_get_state_partition(const esp_partition_t *partition, esp_ota_img_states_t *state)
@@ -545,9 +560,12 @@ static int run_task(int seconds)
 static uint8_t s_image[200000]; // new.img: "IMG " NEW "\n" and then bytes
 static size_t s_image_len;
 static uint8_t s_image_hash[32];
-static char s_publish_manifest[MANIFEST_MAX]; // what publish.py signed for it
+static char s_publish_manifest[MANIFEST2_MAX]; // the manifest2 that publish.py signed for it
 static size_t s_publish_len;
+static char s_publish_old[MANIFEST_MAX]; // and the manifest for older versions
+static size_t s_publish_old_len;
 static uint8_t s_sk[64], s_forger_sk[64]; // the throw-away key, and a key nobody trusts
+static uint8_t s_sk_pq[SIGNER_SECRET_LEN], s_forger_sk_pq[SIGNER_SECRET_LEN]; // the same for ML-DSA
 
 static size_t load(const char *dir, const char *name, void *out, size_t cap)
 {
@@ -563,8 +581,9 @@ static size_t load(const char *dir, const char *name, void *out, size_t cap)
     return n;
 }
 
-// A manifest as tools/publish.py writes it: these lines, then the signature of
-// all of them with sk.
+// A manifest2 as tools/publish.py writes it: these lines, then the signature of
+// all of them with sk, then the ML-DSA signature of all that with s_sk_pq. So
+// with a forger's sk, the second signature is still right.
 static size_t sign(char *out, size_t cap, const char *body, const uint8_t *sk)
 {
     uint8_t sig[crypto_sign_BYTES];
@@ -572,7 +591,12 @@ static size_t sign(char *out, size_t cap, const char *body, const uint8_t *sk)
     crypto_sign_detached(sig, NULL, (const uint8_t *)body, strlen(body), sk);
     sodium_bin2base64(b64, sizeof(b64), sig, sizeof(sig), sodium_base64_VARIANT_ORIGINAL);
     const int n = snprintf(out, cap, "%ssig %s\n", body, b64);
-    return n > 0 && (size_t)n < cap ? (size_t)n : 0;
+    if (n <= 0 || (size_t)n + MLDSA65_SIG_LEN > cap) {
+        printf("no room for a signed manifest\n");
+        exit(2);
+    }
+    signer_sign((uint8_t *)out + n, out, n, MANIFEST2_CONTEXT, s_sk_pq);
+    return n + MLDSA65_SIG_LEN;
 }
 
 // Signed for an image of size bytes with this hash.
@@ -589,7 +613,7 @@ static size_t manifest_for(char *out, size_t cap, const char *version, size_t si
 
 // The manifest of `update` in this test, with the image or not. Static: ssh_fetch()
 // hands it over after the function that made it has returned.
-static char s_man[MANIFEST_MAX + 100];
+static char s_man[MANIFEST2_MAX + 100];
 static size_t s_man_len;
 
 static void offer(const char *version, size_t size, const uint8_t hash[32], const char *note,
@@ -657,10 +681,12 @@ static void downloaded_nothing_good(int line)
 /* ---- The tests: what is installed --------------------------------------------- */
 static void t_signer_is_publish(void)
 {
-    // Ed25519 signatures are deterministic: same key, same text, same bytes.
-    char m[MANIFEST_MAX];
+    // Ed25519 signatures are deterministic: same key, same text, same bytes. ML-DSA's
+    // as openssl makes them are not, so only that part differs.
+    char m[MANIFEST2_MAX];
     const size_t n = manifest_for(m, sizeof(m), NEW, s_image_len, s_image_hash, NOTE, s_sk);
-    CHECK(n == s_publish_len && !memcmp(m, s_publish_manifest, n));
+    CHECK(n == s_publish_len && !memcmp(m, s_publish_manifest, n - MLDSA65_SIG_LEN));
+    CHECK(n - MLDSA65_SIG_LEN == s_publish_old_len && !memcmp(m, s_publish_old, s_publish_old_len));
 }
 
 static void t_installs_a_genuine_update(void)
@@ -717,19 +743,27 @@ static void t_no_manifest(void)
         CHECK(!update(""));
         CHECK(s_fetches == 1); // the server is there: no second way
         CHECK(shown("No update information from builds.\n"));
+        CHECK(!shown("manifest2")); // we don't know that it isn't there
     }
-    again();
-    reply(SSH_FAILED, "", 0, NULL);
-    reply(SSH_FAILED, "", 0, NULL);
-    CHECK(!update(""));
-    CHECK(s_fetches == 2 && shown("No update information from builds.\n"));
+    // Not there: the command failed, or a server's `case` without it said nothing.
+    // The old manifest is not even asked for, although it would come.
+    for (int i = 0; i < 2; i++) {
+        again();
+        reply(i ? SSH_ENDED : SSH_FAILED, "", 0, NULL);
+        reply(i ? SSH_ENDED : SSH_FAILED, "", 0, NULL);
+        reply(SSH_ENDED, s_publish_old, s_publish_old_len, NULL);
+        CHECK(!update(""));
+        CHECK(s_fetches == 2 && shown("No update information from builds.\n"));
+        CHECK(!strcmp(s_commands[0], WAY1_MANIFEST) && !strcmp(s_commands[1], WAY2_MANIFEST));
+        CHECK(shown("This version needs the file " C_HI "manifest2" C_0 " there"));
+    }
     CHECK(s_begins == 0 && s_asked == 0);
     NOTHING_BOOTABLE();
 }
 
 static void t_manifest_too_long(void)
 {
-    static char big[MANIFEST_MAX + 1];
+    static char big[MANIFEST2_MAX + 1];
     memset(big, 'x', sizeof(big));
     reply(SSH_ENDED, big, sizeof(big), NULL);
     reply(SSH_ENDED, big, sizeof(big), NULL);
@@ -748,15 +782,29 @@ static void t_manifest_too_long(void)
 
 static void t_not_signed(void)
 {
-    static char texts[12][MANIFEST_MAX + 100];
-    size_t lens[12];
-    const char *whats[12];
+    static char texts[16][MANIFEST2_MAX + 100];
+    size_t lens[16];
+    const char *whats[16];
     const uint8_t other_hash[32] = {1};
     int n = 0;
     // Signed with a key that isn't ours
     lens[n] =
         manifest_for(texts[n], sizeof(texts[n]), NEW, s_image_len, s_image_hash, NOTE, s_forger_sk);
-    whats[n++] = "forged";
+    whats[n++] = "Ed25519 forged, ML-DSA right";
+    // The other way round
+    memcpy(texts[n], s_publish_old, s_publish_old_len);
+    signer_sign((uint8_t *)texts[n] + s_publish_old_len, s_publish_old, s_publish_old_len,
+                MANIFEST2_CONTEXT, s_forger_sk_pq);
+    lens[n] = s_publish_len;
+    whats[n++] = "Ed25519 right, ML-DSA forged";
+    // What someone who can forge Ed25519 would send: without the second signature
+    memcpy(texts[n], s_publish_old, s_publish_old_len);
+    lens[n] = s_publish_old_len;
+    whats[n++] = "the old manifest";
+    memcpy(texts[n], s_publish_manifest, s_publish_len);
+    memset(texts[n] + s_publish_old_len, 0, MLDSA65_SIG_LEN);
+    lens[n] = s_publish_len;
+    whats[n++] = "zeros for the second signature";
     // Ours, one bit changed
     memcpy(texts[n], s_publish_manifest, s_publish_len);
     texts[n][30] ^= 1;
@@ -786,14 +834,12 @@ static void t_not_signed(void)
     // Unsigned junk
     lens[n] = snprintf(texts[n], sizeof(texts[n]), "<html>Not found</html>\n");
     whats[n++] = "a web page";
-    lens[n] = 0;
-    whats[n++] = "empty";
     for (int i = 0; i < n; i++) {
         again();
         reply(SSH_ENDED, texts[i], lens[i], NULL);
         CHECK(!update(""));
         check(whats[i],
-              shown(C_ERR "The update is not signed with the right key." C_0
+              shown(C_ERR "The update is not signed with the right keys." C_0
                           " Not installing it.\n") &&
                   s_fetches == 1,
               __LINE__);
@@ -819,7 +865,7 @@ static void t_not_newer(void)
 // fill: signed with our key or not, it is refused, and none of it is shown.
 static void t_hostile_text(void)
 {
-    static char texts[4][MANIFEST_MAX];
+    static char texts[4][MANIFEST2_MAX];
     size_t lens[4];
     lens[0] = manifest_for(texts[0], sizeof(texts[0]), NEW, s_image_len, s_image_hash,
                            "\x1b]0;owned\x07 \x1b[2J", s_sk);
@@ -836,7 +882,7 @@ static void t_hostile_text(void)
         reply(SSH_ENDED, texts[i], lens[i], NULL);
         CHECK(!update(""));
     }
-    CHECK(times_shown("not signed with the right key") == 4);
+    CHECK(times_shown("not signed with the right keys") == 4);
     CHECK(!shown("owned") && !shown("cm0g") && !shown("caf"));
     CHECK(s_begins == 0);
     NOTHING_BOOTABLE();
@@ -1119,6 +1165,48 @@ static void before_is(const char *version)
     s_written = (size_t)snprintf((char *)s_flash, sizeof(s_flash), "IMG %s", version);
 }
 
+// A version from before the second signature, or one that can't be read: going
+// back is still possible, but only after a warning. The version says so itself,
+// at a fixed place in its image (app_notes in update.c).
+static void t_back_to_one_signature(void)
+{
+#define WARNING "The version before does not check both signatures on updates."
+    uint8_t *const notes = s_flash + 288; // behind the headers and the app description
+    s_answer = "no";
+    CHECK(!update("back"));
+    CHECK(shown(WARNING) && s_asked == 1 && s_backs == 0);
+    again();
+    s_answer = "yes";
+    CHECK(update("back"));
+    CHECK(shown(WARNING) && s_backs == 1);
+    // What this very build has there: the same bytes, so a later version finds them
+    extern const uint8_t app_notes[];
+    CHECK(!memcmp(app_notes, "telpher-app\0\2\0\0\0", 16));
+    memcpy(notes, app_notes, 16);
+    again();
+    CHECK(update("back"));
+    CHECK(!shown(WARNING) && s_backs == 2);
+    again();
+    notes[12] = 0; // built without keys
+    CHECK(update("back"));
+    CHECK(shown(WARNING));
+    again();
+    memcpy(notes, app_notes, 16);
+    notes[0] ^= 1; // something else is there
+    CHECK(update("back"));
+    CHECK(shown(WARNING));
+    again();
+    memcpy(notes, app_notes, 16);
+    s_read_err = ESP_FAIL;
+    CHECK(update("back"));
+    CHECK(shown(WARNING));
+    s_read_err = ESP_OK;
+    again();
+    s_have_other = false;
+    CHECK(update("back"));
+    CHECK(shown(WARNING));
+}
+
 // Versions before VPN_PSK_SINCE know no WireGuard preshared key: going back to
 // one is still possible, but only after a warning.
 static void t_back_with_psk(void)
@@ -1252,7 +1340,7 @@ static void t_signature_refused(void)
 }
 static void t_not_genuine(void)
 {
-    static char forged[MANIFEST_MAX];
+    static char forged[MANIFEST2_MAX];
     const size_t n =
         manifest_for(forged, sizeof(forged), NEWER, s_image_len, s_image_hash, NOTE, s_forger_sk);
     broken_three_times(SSH_ENDED, forged, n, __LINE__);
@@ -1302,8 +1390,89 @@ static void t_refused(void)
 }
 static void t_no_files(void)
 {
-    const ssh_result_t r[] = {SSH_FAILED, SSH_FAILED};
-    unsure(r, 2, 2, __LINE__); // both ways, one attempt
+    // Neither manifest2 nor the old manifest, both ways each, one attempt
+    const ssh_result_t r[] = {SSH_FAILED, SSH_FAILED, SSH_FAILED, SSH_FAILED};
+    unsure(r, 4, 4, __LINE__);
+    CHECK(!strcmp(s_commands[0], WAY1_MANIFEST) && !strcmp(s_commands[1], WAY2_MANIFEST));
+    CHECK(!strcmp(s_commands[2], WAY1_OLD) && !strcmp(s_commands[3], WAY2_OLD));
+}
+
+// One attempt at a server that has the old manifest but no manifest2: a
+// restricted one, whose `case` for our key knows only the old names (first), or
+// an account with files from before the second signature.
+static void only_old(bool restricted)
+{
+    const ssh_result_t no = restricted ? SSH_ENDED : SSH_FAILED;
+    reply(no, "", 0, NULL);
+    reply(no, "", 0, NULL);
+    if (!restricted) reply(SSH_FAILED, "", 0, NULL);
+    reply(SSH_ENDED, s_publish_old, s_publish_old_len, NULL);
+}
+static void goes_back_without_manifest2(bool restricted, int line)
+{
+    start_trial();
+    for (int i = 0; i < 3; i++)
+        only_old(restricted);
+    check("went back", trial_check() && s_backs == 1 && s_valid_calls == 0, line);
+    check("three tries", s_fetches == (restricted ? 9 : 12), line);
+    check("said why",
+          shown(C_ERR "It can't: the server has no manifest2." C_0
+                      " Going back to the version before, restarting...\n"),
+          line);
+    check("asked nothing", s_asked == 0 && s_begins == 0, line);
+}
+static void t_only_old_manifest(void)
+{
+    goes_back_without_manifest2(false, __LINE__);
+}
+static void t_only_old_manifest_restricted(void)
+{
+    goes_back_without_manifest2(true, __LINE__);
+}
+// The old manifest is not genuine: maybe not the right server, so no conclusion
+static void t_old_manifest_forged(void)
+{
+    static char forged[MANIFEST2_MAX];
+    const size_t n =
+        manifest_for(forged, sizeof(forged), NEWER, s_image_len, s_image_hash, NOTE, s_forger_sk);
+    start_trial();
+    reply(SSH_FAILED, "", 0, NULL);
+    reply(SSH_FAILED, "", 0, NULL);
+    reply(SSH_ENDED, forged, n - MLDSA65_SIG_LEN, NULL);
+    CHECK(!trial_check());
+    CHECK(s_fetches == 3 && s_backs == 0 && shown("Could not try it out."));
+    CHECK(run_task(60) == TASK_ENDED && s_valid_calls == 1);
+}
+// The server gets manifest2 between two tries (or the owner is just publishing)
+static void t_manifest2_comes(void)
+{
+    start_trial();
+    only_old(false);
+    reply(SSH_ENDED, s_publish_manifest, s_publish_len, NULL);
+    CHECK(!trial_check());
+    CHECK(shown("It can.") && s_backs == 0 && !shown("no manifest2"));
+}
+// The last try fails in another way: then that is not the reason it gives
+static void t_only_old_then_refused(void)
+{
+    start_trial();
+    only_old(false);
+    only_old(false);
+    reply(SSH_SIGNATURE_REFUSED, "", 0, NULL);
+    CHECK(trial_check());
+    CHECK(s_backs == 1 && shown("It can't." C_0 " Going back") && !shown("no manifest2"));
+}
+// The connection breaks off while it asks for the old one: the network's doing
+static void t_old_manifest_lost(void)
+{
+    start_trial();
+    for (int i = 0; i < 3; i++) {
+        reply(SSH_FAILED, "", 0, NULL);
+        reply(SSH_FAILED, "", 0, NULL);
+        reply(SSH_LOST, "", 0, NULL);
+    }
+    CHECK(!trial_check());
+    CHECK(s_fetches == 9 && s_backs == 0 && shown("Could not try it out."));
 }
 
 static void t_broken_then_works(void)
@@ -1622,9 +1791,14 @@ static void t_nokey_update(void)
 {
     offer_new();
     CHECK(!update(""));
-    CHECK(shown("Updates are off: it was built without a signing key (see docs/updates.md).\n"));
+    CHECK(shown("Updates are off: it was built without signing keys (see docs/updates.md).\n"));
     CHECK(s_fetches == 0);
+    CHECK(update_signatures() == NULL); // for `info`
     NOTHING_BOOTABLE();
+    // Nothing to lose here: no warning about the version before
+    CHECK(update("back") && !shown("both signatures"));
+    extern const uint8_t app_notes[];
+    CHECK(!memcmp(app_notes, "telpher-app\0\0\0\0\0", 16));
 }
 static void t_nokey_trial(void)
 {
@@ -1660,16 +1834,22 @@ int main(int argc, char **argv)
 {
     if (argc < 2 || sodium_init() < 0) return 2;
     uint8_t seed[32], pk[32], forger_pk[32];
+    static uint8_t pk_pq[MLDSA65_KEY_LEN], forger_pk_pq[MLDSA65_KEY_LEN];
     if (load(argv[1], "seed", seed, sizeof(seed)) != 32) return 2;
     crypto_sign_seed_keypair(pk, s_sk, seed);
     crypto_sign_keypair(forger_pk, s_forger_sk);
-    if (memcmp(pk, UPDATE_KEY, 32)) {
-        printf("update_key.h is not the throw-away key of this test\n");
+    if (load(argv[1], "seed-pq", seed, sizeof(seed)) != 32) return 2;
+    signer_keys(pk_pq, s_sk_pq, seed);
+    randombytes_buf(seed, sizeof(seed));
+    signer_keys(forger_pk_pq, s_forger_sk_pq, seed);
+    if (memcmp(pk, UPDATE_KEY, 32) || memcmp(pk_pq, UPDATE_KEY_PQ, sizeof(pk_pq))) {
+        printf("update_key.h or update_key_pq.h is not the throw-away key of this test\n");
         return 2;
     }
     s_image_len = load(argv[1], "new.img", s_image, sizeof(s_image));
     crypto_hash_sha256(s_image_hash, s_image, s_image_len);
-    s_publish_len = load(argv[1], "new.man", s_publish_manifest, sizeof(s_publish_manifest));
+    s_publish_len = load(argv[1], "new.man2", s_publish_manifest, sizeof(s_publish_manifest));
+    s_publish_old_len = load(argv[1], "new.man", s_publish_old, sizeof(s_publish_old));
     if (s_image_len < 20000 || s_image_len == sizeof(s_image) ||
         memcmp(s_image, "IMG " NEW "\n", 20))
         return 2;
@@ -1678,8 +1858,8 @@ int main(int argc, char **argv)
     if (argc > 2 && !strcmp(argv[2], "nokey")) {
         RUN(t_nokey_update);
         RUN(t_nokey_trial);
-        printf(failed ? "%d test(s) of update.c without a key failed\n"
-                      : "update.c without a key: all tests passed\n",
+        printf(failed ? "%d test(s) of update.c without keys failed\n"
+                      : "update.c without keys: all tests passed\n",
                failed);
         return failed != 0;
     }
@@ -1715,6 +1895,7 @@ int main(int argc, char **argv)
     RUN(t_usage);
     RUN(t_back);
     RUN(t_back_with_psk);
+    RUN(t_back_to_one_signature);
     RUN(t_not_a_trial);
     RUN(t_trial_starts);
     RUN(t_proved);
@@ -1728,6 +1909,12 @@ int main(int argc, char **argv)
     RUN(t_unreachable);
     RUN(t_refused);
     RUN(t_no_files);
+    RUN(t_only_old_manifest);
+    RUN(t_only_old_manifest_restricted);
+    RUN(t_old_manifest_forged);
+    RUN(t_manifest2_comes);
+    RUN(t_only_old_then_refused);
+    RUN(t_old_manifest_lost);
     RUN(t_broken_then_works);
     RUN(t_route_gone);
     RUN(t_no_key_yet);

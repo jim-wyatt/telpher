@@ -501,6 +501,10 @@ bool update_on_trial(void)
 {
     return false;
 }
+const char *update_signatures(void)
+{
+    return NULL;
+}
 const char *update_version(void)
 {
     return "20261219.120000";
